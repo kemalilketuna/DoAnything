@@ -94,15 +94,15 @@ export const pinnedFetch = ((href: string, init: { signal?: AbortSignal; method?
       .end(init.body);
   })) as typeof fetch;
 
-// Reads at most MAX_FILE bytes, whatever content-length says.
-async function readCapped(r: Response): Promise<Buffer> {
+// Reads a body of at most `max` bytes, whatever content-length says; over it the body is cancelled and tooBig() thrown.
+export async function readCapped(r: Response, max: number, tooBig: () => Error): Promise<Buffer> {
   const chunks: Buffer[] = [];
   let n = 0;
   for await (const c of r.body ?? []) {
     n += c.length;
-    if (n > MAX_FILE) {
+    if (n > max) {
       await r.body?.cancel().catch(() => {});
-      throw new Error(`over ${MAX_FILE} bytes`);
+      throw tooBig();
     }
     chunks.push(Buffer.from(c));
   }
@@ -137,7 +137,7 @@ async function downloadNow(url: string, fetchImpl: typeof fetch, lookup: typeof 
     at = new URL(next, at);
   }
   if (!r.ok) throw (await r.body?.cancel(), new Error(`HTTP ${r.status}`));
-  const buf = await readCapped(r);
+  const buf = await readCapped(r, MAX_FILE, () => new Error(`over ${MAX_FILE} bytes`));
   const want = /[#&]sha256=([^&]+)/.exec(u.hash)?.[1];
   if (want) {
     const got = crypto.createHash('sha256').update(buf);

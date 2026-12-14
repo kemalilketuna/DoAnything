@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import { errMsg } from '../shared/error.ts';
 import { homeDir, writePrivate } from '../shared/home.ts';
 import { widensCode, writeHeader } from '../shared/userscript.ts';
+import { readCapped } from './assets.ts';
 import { list, write, setEnabled, remove } from './store.ts';
 
 export type Remote = { id: string; code: string; enabled: boolean; deleted: boolean; rev: number; updated_at: number };
@@ -63,21 +64,6 @@ export const writeConfig = (cfg: { url: string; token: string }) => writeJson(sy
 
 const MAX_LIST_BYTES = 50 * 1024 * 1024;
 const MAX_ROWS = 5000;
-// res.json() with a byte cap: a hostile or broken server cannot make the host buffer without limit.
-async function readCapped(res: Response, max: number): Promise<unknown> {
-  const chunks: Uint8Array[] = [];
-  let n = 0;
-  for await (const c of res.body ?? []) {
-    n += c.length;
-    if (n > max) {
-      await res.body?.cancel().catch(() => {});
-      throw new Error(`GET /scripts: response over ${max} bytes`);
-    }
-    chunks.push(c);
-  }
-  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
-}
-
 export async function syncOnce(fetchFn: typeof fetch = globalThis.fetch): Promise<Summary> {
   const out: Summary = { pushed: 0, pulled: 0, conflicts: 0, errors: [] };
   const cfg = readJson(syncJson());
@@ -89,7 +75,7 @@ export async function syncOnce(fetchFn: typeof fetch = globalThis.fetch): Promis
   try {
     const res = await call('/scripts');
     if (!res.ok) throw new Error(`GET /scripts: HTTP ${res.status}`);
-    const rows = ((await readCapped(res, MAX_LIST_BYTES)) as { scripts: Remote[] } | null)?.scripts;
+    const rows = (JSON.parse((await readCapped(res, MAX_LIST_BYTES, () => new Error(`GET /scripts: response over ${MAX_LIST_BYTES} bytes`))).toString('utf8')) as { scripts: Remote[] } | null)?.scripts;
     if (!Array.isArray(rows)) throw new Error('GET /scripts: malformed response (scripts is not an array)');
     if (rows.length > MAX_ROWS) throw new Error(`GET /scripts: more than ${MAX_ROWS} rows`);
     const remote = new Map<string, Remote>(rows.map((r) => [r.id, r]));
