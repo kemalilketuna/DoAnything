@@ -17,7 +17,7 @@ export default defineConfig({
       : {
           name: 'DoAnything',
           key: EXTENSION_PUBLIC_KEY,
-          permissions: ['userScripts', 'nativeMessaging', 'tabs', 'storage', 'debugger', 'notifications', 'downloads', 'alarms', 'offscreen'],
+          permissions: ['userScripts', 'nativeMessaging', 'tabs', 'storage', 'debugger', 'notifications', 'downloads', 'alarms', 'offscreen', 'favicon'],
           host_permissions: ['<all_urls>'],
         },
 });
