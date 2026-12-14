@@ -1,7 +1,7 @@
 import { connectVia } from '../../shared/gm.ts';
 import { errMsg } from '../../shared/error.ts';
 import { GM_MAX_BODY } from '../../shared/protocol.ts';
-import type { GmFetchReq, GmFetchResult } from '../../shared/protocol.ts';
+import type { GmFetchReq, GmFetchResult, HostRequest, Without } from '../../shared/protocol.ts';
 import type { Status } from '../../shared/registry.ts';
 import { isValidId, parseHeader, VALUE_GRANTS } from '../../shared/userscript.ts';
 import type { Meta } from '../../shared/userscript.ts';
@@ -12,7 +12,7 @@ import { blobUrlFromB64, dispositionFromHeaders, fetchBlobUrl, launchableName } 
 // chrome.storage.local key of one script's GM values; only this module reads, writes or drops them.
 const GM_VALUES_PREFIX = 'gm:';
 
-export function initGmBridge(getScripts: () => Promise<Status['scripts']>, hostRequest: (msg: Record<string, unknown>, ms?: number) => Promise<unknown>) {
+export function initGmBridge(getScripts: () => Promise<Status['scripts']>, hostRequest: (msg: Without<HostRequest, 'id'>, ms?: number) => Promise<unknown>) {
   // ---- GM tokens: a script proves which script it is with HMAC(secret, id), baked into its own world's code ----
   let secret: Promise<CryptoKey> | undefined;
   const key = () =>
@@ -58,7 +58,7 @@ export function initGmBridge(getScripts: () => Promise<Status['scripts']>, hostR
   async function viaHost(req: GmFetchReq, ac: AbortController) {
     const key = crypto.randomUUID();
     const stop = new Promise<never>((_, no) => ac.signal.addEventListener('abort', () => (void hostRequest({ op: 'gmabort', key }).catch(() => {}), no(ac.signal.reason)), { once: true }));
-    const ask = (msg: Record<string, unknown>, ms?: number) => Promise.race([hostRequest({ key, ...msg }, ms), stop]);
+    const ask = (msg: Without<Extract<HostRequest, { key: string }>, 'id' | 'key'>, ms?: number) => Promise.race([hostRequest({ key, ...msg }, ms), stop]);
     const r = (await ask({ op: 'gmfetch', req }, 130_000)) as GmFetchResult;
     let b64 = '';
     for (let n = 0; n < r.chunks; n++) b64 += (await ask({ op: 'gmchunk', n })) as string;

@@ -94,11 +94,8 @@ export type HostRequest =
   | { id: number; op: 'useVersion'; scriptId: string; version: number }
   | { id: number; op: 'writeLib'; name: string; code: string };
 
-export type Request = ExtensionRequest | HostRequest;
-
-export type Response =
-  | { id: number; ok: true; result: unknown }
-  | { id: number; ok: false; error: string };
+// A request as its sender writes it: the transport adds the id. Distributes over the union, so each op keeps its fields.
+export type Without<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 
 // host -> extension, no id. `partial` means more `scripts` messages follow and the
 // receiver should merge by script id; the last message of a push has no `partial`.

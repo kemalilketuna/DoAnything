@@ -8,7 +8,7 @@ import { initGmBridge } from '../lib/gmbridge.ts';
 import { handleInspect } from '../lib/inspect.ts';
 import { ICON_THEME_KEY, showIcon } from '../lib/icon.ts';
 import { ACTION_OPS, capResult, CDP_OPS, EXTENSION_OPS, INSPECT_OPS, limitOpResult, REQUEST_TIMEOUT_MS } from '../../shared/protocol.ts';
-import type { ExtensionRequest, LocateRequest, LocateResult, ScriptFile } from '../../shared/protocol.ts';
+import type { ExtensionRequest, HostRequest, LocateRequest, LocateResult, ScriptFile, Without } from '../../shared/protocol.ts';
 import { buildState, createPushMerger, diffRegs } from '../../shared/registry.ts';
 import type { Reg, Status } from '../../shared/registry.ts';
 import { abortSnippet, gateCode, headerVersion, isNewer, isValidId, parseHeader, updateSource } from '../../shared/userscript.ts';
@@ -93,7 +93,7 @@ export default defineBackground(() => {
     backoff = Math.min(backoff * 2, 30_000);
   }
 
-  function hostRequest(msg: Record<string, unknown>, ms = REQUEST_TIMEOUT_MS): Promise<unknown> {
+  function hostRequest(msg: Without<HostRequest, 'id'>, ms = REQUEST_TIMEOUT_MS): Promise<unknown> {
     if (!port) return Promise.reject(new Error('host not connected'));
     const id = nextId++;
     return new Promise((resolve, reject) => {

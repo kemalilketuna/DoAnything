@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import net from 'node:net';
 import { createFrameDecoder, createLineDecoder, encodeFrame } from '../shared/framing.ts';
-import { DEVTOOLS_OPS, EXTENSION_OPS } from '../shared/protocol.ts';
-import type { LocateResult, Push, ScriptFile } from '../shared/protocol.ts';
+import { DEVTOOLS_OPS, EXTENSION_OPS, unknownOp } from '../shared/protocol.ts';
+import type { ExtensionRequest, HostRequest, LocateResult, Push, ScriptFile } from '../shared/protocol.ts';
 import { gmAbort, gmChunk, gmFetch } from './gmfetch.ts';
 import { fitMessage, MAX_NATIVE_MESSAGE, withAssets } from './assets.ts';
 import * as store from './store.ts';
@@ -24,7 +24,7 @@ const SOCK = store.sockPath(BROWSER);
 
 // Gecko only: devtools ops run over BiDi in this process; Chromium hosts never load the driver.
 const isChromium = BROWSER === 'chrome' || BROWSER === 'edge' || BROWSER === 'brave';
-type Driver = { handle(req: any): Promise<unknown>; shutdown(): Promise<void> };
+type Driver = ReturnType<typeof import('../gecko/driver.ts').createDriver>; // type only: the import stays lazy
 const driver: Promise<Driver | undefined> =
   isChromium
     ? Promise.resolve(undefined)
@@ -104,23 +104,27 @@ const libWatcher = fs.watch(store.libDir(), { recursive: true }, () => {
 libWatcher.on('error', (e) => log('lib watch error', e));
 
 // ---- requests from the extension ----
-function handleHostRequest(m: { id: number; op: string; name?: string; scriptId?: string; code?: string; enabled?: boolean; startOff?: boolean; version?: number; key?: string; n?: number; req?: Parameters<typeof gmFetch>[1] }): void {
+// Coerced again: the extension is trusted, but the frame is still data from another process.
+function handleHostRequest(m: HostRequest): void {
   if (m.op === 'gmfetch')
-    return void gmFetch(String(m.key), m.req!).then((result) => send({ id: m.id, ok: true, result }), (e) => send({ id: m.id, ok: false, error: errMsg(e) }));
+    return void gmFetch(String(m.key), m.req).then((result) => send({ id: m.id, ok: true, result }), (e) => send({ id: m.id, ok: false, error: errMsg(e) }));
   try {
     let result: unknown = null;
-    // Sent again as batched pushes: one reply holding every script and its files could pass the 1 MB message cap.
-    if (m.op === 'resend') {
-      lastPushed = '';
-      push();
-    } else if (m.op === 'write') store.write(String(m.scriptId), String(m.code), m.startOff === true);
-    else if (m.op === 'setEnabled') store.setEnabled(String(m.scriptId), !!m.enabled);
-    else if (m.op === 'remove') store.remove(String(m.scriptId));
-    else if (m.op === 'useVersion') store.useVersion(String(m.scriptId), Number(m.version));
-    else if (m.op === 'writeLib') store.writeLib(String(m.name), String(m.code));
-    else if (m.op === 'gmchunk') result = gmChunk(String(m.key), Number(m.n));
-    else if (m.op === 'gmabort') gmAbort(String(m.key));
-    else throw new Error(`unknown op: ${m.op}`);
+    switch (m.op) {
+      // Sent again as batched pushes: one reply holding every script and its files could pass the 1 MB message cap.
+      case 'resend':
+        lastPushed = '';
+        push();
+        break;
+      case 'write': store.write(String(m.scriptId), String(m.code), m.startOff === true); break;
+      case 'setEnabled': store.setEnabled(String(m.scriptId), !!m.enabled); break;
+      case 'remove': store.remove(String(m.scriptId)); break;
+      case 'useVersion': store.useVersion(String(m.scriptId), Number(m.version)); break;
+      case 'writeLib': store.writeLib(String(m.name), String(m.code)); break;
+      case 'gmchunk': result = gmChunk(String(m.key), Number(m.n)); break;
+      case 'gmabort': gmAbort(String(m.key)); break;
+      default: unknownOp(m);
+    }
     send({ id: m.id, ok: true, result });
   } catch (e) {
     send({ id: m.id, ok: false, error: errMsg(e) });
@@ -167,7 +171,7 @@ function settleAsk(id: number, m: { ok?: boolean; result?: unknown; error?: stri
 const decoder = createFrameDecoder((msg) => {
   const m = msg as { id?: number; op?: string; ok?: boolean; result?: unknown; error?: string };
   if (typeof m.id !== 'number') return;
-  if (m.op) handleHostRequest(m as Parameters<typeof handleHostRequest>[0]);
+  if (m.op) handleHostRequest(m as HostRequest);
   else if (!settleAsk(m.id, m)) settle(m.id, m as { ok: boolean });
 });
 
@@ -198,7 +202,7 @@ const server = net.createServer((sock) => {
     if (isChromium || !(DEVTOOLS_OPS as readonly string[]).includes(String(req.op))) send({ ...req, id });
     else
       void driver
-        .then((d) => d!.handle(req))
+        .then((d) => d!.handle(req as ExtensionRequest)) // only the op is checked here; the driver reads each field as data
         .then((result) => settle(id, { ok: true, result: result ?? null }))
         .catch((e) => settle(id, { ok: false, error: errMsg(e) }));
   });
