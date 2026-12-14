@@ -57,6 +57,9 @@ export const geckoManifestDir = (home: string, platform: NodeJS.Platform = proce
     ? p.join(home, 'Library', 'Application Support', 'Mozilla', 'NativeMessagingHosts')
     : p.join(home, '.mozilla', 'native-messaging-hosts');
 };
+// --home installs (useHomeLocal) ignore the real LOCALAPPDATA, so a test home never points at the user's own.
+const winLocalAppData = (home: string, env: NodeJS.ProcessEnv | undefined, useHomeLocal: boolean) =>
+  useHomeLocal ? path.win32.join(home, 'AppData', 'Local') : (env?.LOCALAPPDATA ?? path.win32.join(home, 'AppData', 'Local'));
 export function chromiumBrowserDirs(
   home: string,
   platform: NodeJS.Platform = process.platform,
@@ -65,7 +68,7 @@ export function chromiumBrowserDirs(
 ): { chrome: string[]; edge: string[]; brave: string[] } {
   if (platform === 'win32') {
     const p = path.win32;
-    const base = useHomeLocal ? p.join(home, 'AppData', 'Local') : (env?.LOCALAPPDATA ?? p.join(home, 'AppData', 'Local'));
+    const base = winLocalAppData(home, env, useHomeLocal);
     return {
       chrome: [
         p.join(base, 'Google', 'Chrome', 'User Data'),
@@ -110,7 +113,7 @@ export function chromiumBrowserBins(
 ): { chrome: string[]; edge: string[]; brave: string[] } {
   if (platform !== 'win32') return { chrome: [], edge: [], brave: [] };
   const p = path.win32;
-  const local = useHomeLocal ? p.join(home, 'AppData', 'Local') : (env?.LOCALAPPDATA ?? p.join(home, 'AppData', 'Local'));
+  const local = winLocalAppData(home, env, useHomeLocal);
   const pf = useHomeLocal ? env?.ProgramFiles : (env?.ProgramFiles ?? 'C:\\Program Files');
   const pf86 = useHomeLocal ? env?.['ProgramFiles(x86)'] : (env?.['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)');
   const under = (roots: (string | undefined)[], rel: string) =>
