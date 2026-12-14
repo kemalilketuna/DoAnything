@@ -1,9 +1,9 @@
-import { useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { ButtonHTMLAttributes, ReactNode } from 'react';
 import { resolvedTheme, setTheme } from './theme.ts';
 import { send } from './api.ts';
 import type { Status } from '../../shared/registry.ts';
-import { siteLabel } from '../../shared/matchPattern.ts';
+import { isEverySite, isValidPattern, siteLabel } from '../../shared/matchPattern.ts';
 import { fromLink, readReview } from '../../shared/userscript.ts';
 
 // The mark: the `*` wildcard of a match pattern on a sticker. Same drawing as assets/logo.svg and public/icon-*.png.
@@ -35,6 +35,29 @@ export function Icon({ d, size = 16, className = '' }: { d: string; size?: numbe
       <path d={d} />
     </svg>
   );
+}
+const faviconUrl = (page: string) => chrome.runtime.getURL(`/_favicon/?pageUrl=${encodeURIComponent(page)}&size=32`);
+const bytes = (u: string) => fetch(u).then(async (r) => new Uint8Array(await r.arrayBuffer()));
+// Chrome answers a site it holds no icon for with its own grey globe: fetch that once, and show our globe in its place.
+let chromeDefault: Promise<Uint8Array> | undefined;
+const hasIcon = new Map<string, Promise<boolean>>(); // one entry per site the scripts name
+function realFavicon(url: string): Promise<boolean> {
+  chromeDefault ??= bytes(faviconUrl('https://favicon.invalid/'));
+  if (!hasIcon.has(url)) hasIcon.set(url, Promise.all([bytes(url), chromeDefault]).then(([a, b]) => a.length !== b.length || a.some((x, i) => x !== b[i])).catch(() => false));
+  return hasIcon.get(url)!;
+}
+
+// A site's own icon from Chrome's favicon cache, so no request leaves the browser; Gecko has no such API and keeps the globe.
+export function SiteIcon({ p, size = 16 }: { p: string; size?: number }) {
+  const url = !isValidPattern(p) || isEverySite(p) || p.startsWith('file:') || import.meta.env.FIREFOX ? null : faviconUrl(`https://${siteLabel(p).split('/')[0]!.replace(/^\*\./, '')}/`);
+  const [real, setReal] = useState(false);
+  useEffect(() => {
+    let live = true;
+    setReal(false);
+    if (url) void realFavicon(url).then((r) => live && setReal(r));
+    return () => void (live = false);
+  }, [url]);
+  return url && real ? <img src={url} alt="" width={size} height={size} className="shrink-0" /> : <Icon d={isEverySite(p) ? ICON.layers : ICON.globe} size={size} className="text-muted" />;
 }
 export const ICON = {
   alert: 'M8 2.2c.5 0 .9.3 1.2.8l5 9c.5.9-.1 2-1.2 2H3c-1 0-1.7-1.1-1.2-2l5-9c.3-.5.7-.8 1.2-.8zM8 6.5v3M8 11.6v.1',
@@ -117,11 +140,13 @@ export function Button({ primary, quiet, danger, className = '', ...p }: ButtonH
 // Where a script runs, as the sites a person reads, in the measured face.
 export function Sites({ matches, excludes = [], max = 3 }: { matches: string[]; excludes?: string[]; max?: number }) {
   if (!matches.length) return <span className="text-sm text-bad">no site set</span>;
-  const shown = matches.slice(0, max).map(siteLabel);
   return (
     <span className="measured flex min-w-0 flex-wrap gap-x-3 gap-y-0.5 text-sm text-ink-2">
-      {shown.map((s, i) => (
-        <span key={i} className="truncate">{s}</span>
+      {matches.slice(0, max).map((p, i) => (
+        <span key={i} className="flex min-w-0 items-center gap-1.5">
+          <SiteIcon p={p} size={14} />
+          <span className="truncate">{siteLabel(p)}</span>
+        </span>
       ))}
       {matches.length > max && <span className="text-muted">+{matches.length - max} more</span>}
       {excludes.length > 0 && <span className="text-muted">except {excludes.length === 1 ? siteLabel(excludes[0]!) : `${excludes.length} sites`}</span>}

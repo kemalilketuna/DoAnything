@@ -1,5 +1,5 @@
 import { useId, useRef, useState } from 'react';
-import { Button, Icon, ICON } from '~/components/ui';
+import { Button, Icon, ICON, SiteIcon } from '~/components/ui';
 import { ALL_SITES, isEverySite, sharedSites, shownSites, siteLabel, toPattern } from '../../../shared/matchPattern.ts';
 import type { ScriptInfo } from '../../../shared/registry.ts';
 import { parseHeader } from '../../../shared/userscript.ts';
@@ -74,6 +74,7 @@ export function RunsOn({ code, setCode, selfId, scripts, disabled }: Props) {
         <ul aria-label={every ? 'Sites it skips' : 'Sites it runs on'} className="flex flex-wrap gap-2">
           {list.map((p) => (
             <li key={p} className="chip measured gap-1 pr-0.5 text-ink" title={p}>
+              <SiteIcon p={p} size={14} />
               {siteLabel(p)}
               <button type="button" aria-label={`Remove ${siteLabel(p)}`} disabled={disabled} onClick={() => remove(p, every)} className="grid size-6 cursor-pointer place-items-center rounded-chip text-muted hover:bg-paper-3 hover:text-ink disabled:cursor-not-allowed">
                 <Icon d={ICON.close} size={12} />
@@ -83,6 +84,7 @@ export function RunsOn({ code, setCode, selfId, scripts, disabled }: Props) {
           {!every &&
             sites.excludes.map((p) => (
               <li key={'x' + p} className="chip measured gap-1 pr-0.5 text-muted" title={p}>
+                <SiteIcon p={p} size={14} />
                 except {siteLabel(p)}
                 <button type="button" aria-label={`Stop skipping ${siteLabel(p)}`} disabled={disabled} onClick={() => remove(p, true)} className="grid size-6 cursor-pointer place-items-center rounded-chip hover:bg-paper-3 hover:text-ink disabled:cursor-not-allowed">
                   <Icon d={ICON.close} size={12} />

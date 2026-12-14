@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import '~/assets/tailwind.css';
 import { send, useStatus, useUpdates } from '~/components/api';
-import { Brand, Button, Connection, ErrorBadge, Icon, ICON, Problems, ReviewChip, Sites, ThemeToggle, Toggle } from '~/components/ui';
+import { Brand, Button, Connection, ErrorBadge, Icon, ICON, Problems, ReviewChip, Sites, SiteIcon, ThemeToggle, Toggle } from '~/components/ui';
 import { isEverySite, isValidPattern, runsOn, shownSites, siteLabel, toPattern } from '../../../shared/matchPattern.ts';
 import type { ScriptInfo } from '../../../shared/registry.ts';
 import { SITE_URL } from '../../../shared/constants.ts';
@@ -239,9 +239,6 @@ function ScriptList({ scripts, connected, toggle, q }: { scripts: ScriptInfo[]; 
   );
 }
 
-// Chrome's own favicon cache, so no request leaves the browser; Gecko has no such API and keeps the globe.
-const favicon = (label: string) => chrome.runtime.getURL(`/_favicon/?pageUrl=${encodeURIComponent(`https://${label.split('/')[0]!.replace(/^\*\./, '')}/`)}&size=32`);
-
 // Every site a script names, with every script that runs there, so two scripts fighting over one page show up side by side.
 function SiteList({ scripts, connected, toggle, skip }: { scripts: ScriptInfo[]; connected: boolean; toggle: (s: ScriptInfo, v: boolean) => void; skip: (s: ScriptInfo, site: string) => void }) {
   const bySite = new Map<string, string>();
@@ -277,11 +274,7 @@ function SiteList({ scripts, connected, toggle, skip }: { scripts: ScriptInfo[];
                   <tr key={label} className="block border-b border-rule bg-paper align-top last:border-b-0 sm:table-row">
                     <td className="block px-4 pt-3.5 sm:table-cell sm:pb-3.5">
                       <span className="flex items-center gap-2">
-                        {isEverySite(p) || p.startsWith('file:') || import.meta.env.FIREFOX ? (
-                          <Icon d={isEverySite(p) ? ICON.layers : ICON.globe} className="text-muted" />
-                        ) : (
-                          <img src={favicon(label)} alt="" width={16} height={16} className="shrink-0" />
-                        )}
+                        <SiteIcon p={p} />
                         <span className="measured min-w-0 truncate">{label}</span>
                       </span>
                       {on > 1 && <span className="chip chip--amber mt-2">{on} on together</span>}
