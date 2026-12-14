@@ -16,7 +16,7 @@ export default defineConfig({
 			// No terminal frame: its three dots draw a window title bar.
 			expressiveCode: { defaultProps: { frame: "code" }, styleOverrides: { borderRadius: "6px" } },
 			components: { Head: "./src/components/Head.astro", ThemeSelect: "./src/components/ThemeToggle.astro" },
-			logo: { light: "../extension/assets/logo-light.svg", dark: "../extension/assets/logo.svg" },
+			logo: { light: "../extension/assets/logo-page-light.svg", dark: "../extension/assets/logo-page.svg" },
 			customCss: ["./src/styles/global.css"],
 			sidebar: docsNav,
 		}),

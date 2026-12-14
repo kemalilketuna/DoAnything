@@ -11,10 +11,12 @@ const svg = (s: string) => [...s.matchAll(/(?:fill|stroke)="(oklch\([^)]*\))"/g)
 
 test('logo.svg and the favicon use the dark theme logo tokens', () => {
   assert.deepEqual(svg(read('../assets/logo.svg')), logo(dark));
+  assert.deepEqual(svg(read('../assets/logo-page.svg')), logo(dark));
   assert.equal(read('../../site/public/favicon.svg'), read('../assets/logo.svg'));
 });
 
 test('logo-light.svg and the light favicon use the light theme logo tokens', () => {
   assert.deepEqual(svg(read('../assets/logo-light.svg')), logo(light));
+  assert.deepEqual(svg(read('../assets/logo-page-light.svg')), logo(light));
   assert.equal(read('../../site/public/favicon-light.svg'), read('../assets/logo-light.svg'));
 });

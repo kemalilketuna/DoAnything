@@ -6,14 +6,14 @@ import type { Status } from '../../shared/registry.ts';
 import { siteLabel } from '../../shared/matchPattern.ts';
 import { fromLink, readReview } from '../../shared/userscript.ts';
 
-// The mark: the `*` wildcard of a match pattern on a sticker. Same drawing as assets/logo.svg and public/icon-*.png.
+// The mark: the `*` wildcard of a match pattern on a sticker, star smaller than in the favicon and toolbar icon. Same drawing as assets/logo-page.svg.
 export function Logo({ size = 22 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 128 128" aria-hidden className="shrink-0">
       <g transform="rotate(-8 64 64)">
         <rect x="10" y="16" width="108" height="104" rx="34" className="fill-logo-edge" />
         <rect x="10" y="8" width="108" height="104" rx="34" className="fill-logo" />
-        <path d="M64 30V90M38 45 90 75M38 75 90 45" className="stroke-logo-ink" strokeWidth="15" strokeLinecap="round" />
+        <path d="M64 42V78M48.4 51 79.6 69M48.4 69 79.6 51" className="stroke-logo-ink" strokeWidth="9" strokeLinecap="round" />
       </g>
     </svg>
   );
