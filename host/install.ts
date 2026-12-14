@@ -8,7 +8,8 @@ import { APPS, installed, onPath, type App } from '../gecko/apps.ts';
 import { defaultProfile, removeUserJs, userPrefs, writeUserJs } from '../gecko/profile.ts';
 import { errMsg } from '../shared/error.ts';
 import { assertPrivateHome, dataDirIn } from '../shared/home.ts';
-import { braveSharedChromeDir, chmodIfPosix, chromiumBrowserBins, chromiumBrowserDirs, geckoManifestDir, launcherPath } from './store.ts';
+import { chmodIfPosix } from './store.ts';
+import { braveSharedChromeDir, chromiumBrowserBins, chromiumBrowserDirs, geckoManifestDir, launcherPath } from './layout.ts';
 import { POWERSHELL_EXE } from '../shared/winexe.ts';
 import {
   BRAVE_OWN_REG_KEY,

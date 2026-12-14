@@ -8,6 +8,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { createFrameDecoder, encodeFrame } from '../shared/framing.ts';
 import * as store from './store.ts';
+import { launcherPath } from './layout.ts';
 
 const here = import.meta.dirname;
 // The longest any single wait may take (fast machines never get near it); tests that spawn get a larger timeout.
@@ -100,13 +101,13 @@ test('sockPath and launcherPath names (POSIX and Windows)', () => {
   process.env.DOANYTHING_HOME = 'C:\\Users\\Bob\\.doanything';
   assert.notEqual(store.sockPath('chrome', 'win32'), chromePipe);
 
-  assert.equal(store.launcherPath('/h', 'host', 'darwin'), '/h/.doanything/bin/host');
-  assert.equal(store.launcherPath('/h', 'host-edge', 'linux'), '/h/.doanything/bin/host-edge');
-  assert.equal(store.launcherPath('/h', 'host-brave', 'darwin'), '/h/.doanything/bin/host-brave');
-  assert.equal(store.launcherPath('C:\\Users\\Alice', 'host-brave', 'win32'), 'C:\\Users\\Alice\\.doanything\\bin\\host-brave.cmd');
-  assert.equal(store.launcherPath('C:\\Users\\Alice', 'host', 'win32'), 'C:\\Users\\Alice\\.doanything\\bin\\host.cmd');
-  assert.equal(store.launcherPath('C:\\Users\\Alice', 'host-edge', 'win32'), 'C:\\Users\\Alice\\.doanything\\bin\\host-edge.cmd');
-  assert.equal(store.launcherPath('C:\\Users\\Alice', 'host-gecko', 'win32'), 'C:\\Users\\Alice\\.doanything\\bin\\host-gecko.cmd');
+  assert.equal(launcherPath('/h', 'host', 'darwin'), '/h/.doanything/bin/host');
+  assert.equal(launcherPath('/h', 'host-edge', 'linux'), '/h/.doanything/bin/host-edge');
+  assert.equal(launcherPath('/h', 'host-brave', 'darwin'), '/h/.doanything/bin/host-brave');
+  assert.equal(launcherPath('C:\\Users\\Alice', 'host-brave', 'win32'), 'C:\\Users\\Alice\\.doanything\\bin\\host-brave.cmd');
+  assert.equal(launcherPath('C:\\Users\\Alice', 'host', 'win32'), 'C:\\Users\\Alice\\.doanything\\bin\\host.cmd');
+  assert.equal(launcherPath('C:\\Users\\Alice', 'host-edge', 'win32'), 'C:\\Users\\Alice\\.doanything\\bin\\host-edge.cmd');
+  assert.equal(launcherPath('C:\\Users\\Alice', 'host-gecko', 'win32'), 'C:\\Users\\Alice\\.doanything\\bin\\host-gecko.cmd');
 });
 
 // A gecko host must never fall back to a default BiDi port (9333-9346): the user's real Zen may listen there.

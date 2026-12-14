@@ -2,8 +2,10 @@ import path from 'node:path';
 import { EXTENSION_ID, FIREFOX_EXTENSION_ID, HOST_NAME } from '../shared/constants.ts';
 import { dataDirIn } from '../shared/home.ts';
 import type { Found } from '../gecko/apps.ts';
-import { braveSharedChromeDir, browserOf, chromiumBrowserBins, chromiumBrowserDirs, geckoManifestDir, launcherPath } from './store.ts';
-import type { Browser, LauncherName } from './store.ts';
+import { browserOf } from './store.ts';
+import type { Browser } from './store.ts';
+import { braveSharedChromeDir, chromiumBrowserBins, chromiumBrowserDirs, geckoManifestDir, launcherPath } from './layout.ts';
+import type { LauncherName } from './layout.ts';
 import { BRAVE_REG_KEY, CHROME_REG_KEY, EDGE_REG_KEY, MOZILLA_REG_KEY } from './winreg.ts';
 
 export interface Status { browser: string; version: string; userScriptsAvailable: boolean }
