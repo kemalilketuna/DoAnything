@@ -11,6 +11,7 @@ import { checkUrl, conflictIds, gatedList, syncConfigured, lockedSync, readStatu
 import { clean } from '../shared/clean.ts';
 import { errMsg } from '../shared/error.ts';
 import { createLineDecoder } from '../shared/framing.ts';
+import type { ExtensionRequest, Without } from '../shared/protocol.ts';
 
 const HELP = `da - DoAnything CLI
   da tabs                      list tabs: id<TAB>url<TAB>title
@@ -77,7 +78,7 @@ async function pickBrowser(): Promise<store.Browser> {
 
 const timeoutMs = store.requestTimeoutMs() + 2000;
 
-async function call(req: Record<string, unknown>): Promise<unknown> {
+async function call(req: Without<ExtensionRequest, 'id'>): Promise<unknown> {
   const b = await pickBrowser();
   const path = store.sockPath(b);
   const key = store.hostKey() ?? fail(notConnected(b));
@@ -136,7 +137,9 @@ const tabLine = (t: { id: number; url: string; title: string }) => `${t.id}\t${t
 const arg = (a: string[], i: number, usage: string) => a[i] ?? fail(`usage: da ${usage}`);
 
 // Minimal flag parser: bool flags and value flags are listed; everything else is positional.
-function flags(a: string[], bool: string[], val: string[] = []) {
+// Each flag typed by its kind: a bool flag is true or absent, a value flag a string or absent.
+function flags<B extends string, V extends string = never>(a: string[], boolFlags: readonly B[], valFlags: readonly V[] = []) {
+  const bool: readonly string[] = boolFlags, val: readonly string[] = valFlags;
   const pos: string[] = [];
   const f: Record<string, string | true> = {};
   for (let i = 1; i < a.length; i++) {
@@ -146,7 +149,7 @@ function flags(a: string[], bool: string[], val: string[] = []) {
     else if (x.startsWith('--')) fail(`unknown flag: ${x}`);
     else pos.push(x);
   }
-  return { pos, f };
+  return { pos, f: f as Partial<Record<B, true> & Record<V, string>> };
 }
 
 const summaryLine = (s: Summary) => `pushed ${s.pushed}, pulled ${s.pulled}, conflicts ${s.conflicts}, errors ${s.errors.length}`;
@@ -332,7 +335,7 @@ async function main(a: string[]): Promise<void> {
         cmd === 'listeners' ? { op: cmd, tab: t, selector: arg(pos, 1, 'listeners <tab> <selector>'), ancestors: f['--ancestors'] }
         : cmd === 'ax' ? { op: cmd, tab: t, selector: pos[1] }
         : cmd === 'source' ? { op: cmd, tab: t, query: arg(pos, 1, 'source <tab> <id|url>'), grep: f['--grep'], lines: f['--lines'] }
-        : cmd === 'coverage' ? { op: cmd, tab: t, action: ['start', 'stop'].includes(pos[0]!) ? pos[0] : fail('usage: da coverage start|stop <tab>') }
+        : cmd === 'coverage' ? { op: cmd, tab: t, action: pos[0] === 'start' || pos[0] === 'stop' ? pos[0] : fail('usage: da coverage start|stop <tab>') }
         : { op: cmd, tab: t },
       );
       if (r) say(r);
