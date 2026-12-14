@@ -2,7 +2,7 @@ import path from 'node:path';
 import { EXTENSION_ID, FIREFOX_EXTENSION_ID, HOST_NAME } from '../shared/constants.ts';
 import { dataDirIn } from '../shared/home.ts';
 import type { Found } from '../gecko/apps.ts';
-import { braveSharedChromeDir, chromiumBrowserBins, chromiumBrowserDirs, geckoManifestDir, launcherPath } from './store.ts';
+import { braveSharedChromeDir, browserOf, chromiumBrowserBins, chromiumBrowserDirs, geckoManifestDir, launcherPath } from './store.ts';
 import type { Browser, LauncherName } from './store.ts';
 import { BRAVE_REG_KEY, CHROME_REG_KEY, EDGE_REG_KEY, MOZILLA_REG_KEY } from './winreg.ts';
 
@@ -35,7 +35,6 @@ const edgeGrant = 'turn on "Allow User Scripts" (edge://extensions, DoAnything, 
 const braveGrant = 'turn on "Allow User Scripts" (brave://extensions, DoAnything, Details)';
 const extPage: Partial<Record<Browser, string>> = { chrome: 'chrome://extensions', edge: 'edge://extensions', brave: 'brave://extensions' };
 const atLeast = (v: string, min: number[]) => { const p = v.split('.').map(Number); for (let i = 0; i < 3; i++) if ((p[i] ?? 0) !== min[i]!) return (p[i] ?? 0) > min[i]!; return true; };
-const sockOf = (app: string): Browser => (app === 'zen' ? 'zen' : 'firefox');
 // Absolute, so the fix works from any directory and in a curl/irm install (~/.doanything/app) too.
 const installSh = path.join(import.meta.dirname, '..', 'install.sh');
 const installPs1 = path.join(import.meta.dirname, '..', 'install.ps1');
@@ -163,7 +162,7 @@ export async function doctor(d: Deps): Promise<Report> {
     row(a.app, !!prof && !!d.read(p.join(prof, 'user.js'))?.includes('// doanything:start'), 'user.js block', installCmd);
     if (a.app === 'zen') row(a.app, !!prof && !!d.read(p.join(prof, 'user.js'))?.includes('"xpinstall.signatures.required", false'), 'unsigned add-ons allowed', `${installCmd} --allow-unsigned`);
     row(a.app, await d.remote(d.ports[a.app] ?? a.port), 'remote control', `da start ${a.app} --restart`);
-    await live(a.app, sockOf(a.app), `da start ${a.app}`);
+    await live(a.app, browserOf(a.app), `da start ${a.app}`);
   }
   lines.push(`i sync: ${d.syncConfigured ? 'configured' : 'not configured (da sync setup <url>)'}`);
   return { lines, ok };
