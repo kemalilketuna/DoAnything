@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { assertPrivateHome, homeDir } from '../shared/home.ts';
+import { assertPrivateHome, homeDir, writePrivate } from '../shared/home.ts';
 import { isLocalRequire, isValidId, parseHeader } from '../shared/userscript.ts';
 import type { ScriptFile, Versions } from '../shared/protocol.ts';
 
@@ -27,13 +27,7 @@ export function libFile(name: string): string {
 export function writeLib(name: string, code: string): void {
   const f = libFile(name);
   if (Buffer.byteLength(code) > MAX_FILE) throw new Error(`over ${MAX_FILE} bytes`);
-  const tmp = `${f}.${process.pid}.tmp`;
-  try {
-    fs.writeFileSync(tmp, code, { mode: 0o600 });
-    fs.renameSync(tmp, f);
-  } finally {
-    fs.rmSync(tmp, { force: true });
-  }
+  writePrivate(f, code);
 }
 export function chmodIfPosix(p: string, mode: number, platform: NodeJS.Platform = process.platform): void {
   if (platform !== 'win32') fs.chmodSync(p, mode);
@@ -66,9 +60,7 @@ function readVersionStore(id: string): VersionStore | null {
 }
 function writeVersionStore(id: string, v: VersionStore): void {
   fs.mkdirSync(path.dirname(versionsFile(id)), { recursive: true, mode: 0o700 });
-  const tmp = versionsFile(id) + `.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(v), { mode: 0o600 });
-  fs.renameSync(tmp, versionsFile(id));
+  writePrivate(versionsFile(id), JSON.stringify(v));
 }
 const meta = (v: VersionStore): Versions => ({ active: v.active, list: v.list.map(({ code: _, ...m }) => m) });
 
@@ -142,14 +134,7 @@ export function write(id: string, code: string, startOff = false): void {
   if (v && active && active.code !== code) writeVersionStore(id, { ...v, list: v.list.map((x) => (x === active ? { ...x, code } : x)) });
   const disabled = fs.existsSync(file(id) + OFF) || (startOff && !fs.existsSync(file(id)));
   const target = file(id) + (disabled ? OFF : '');
-  const tmp = path.join(scriptsDir(), `.${id}.${process.pid}.tmp`); // dot-prefixed: never listed
-  try {
-    fs.writeFileSync(tmp, code, { mode: 0o600 });
-    fs.renameSync(tmp, target);
-  } catch (e) {
-    fs.rmSync(tmp, { force: true });
-    throw e;
-  }
+  writePrivate(target, code, path.join(scriptsDir(), `.${id}.${process.pid}.tmp`)); // dot-prefixed: never listed
 }
 
 export function setEnabled(id: string, enabled: boolean): void {

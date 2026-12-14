@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { errMsg } from '../shared/error.ts';
-import { assertPrivateHome, homeDir } from '../shared/home.ts';
+import { homeDir, writePrivate } from '../shared/home.ts';
 import { widensCode, writeHeader } from '../shared/userscript.ts';
 import { list, write, setEnabled, remove } from './store.ts';
 
@@ -58,14 +58,8 @@ const readJson = (p: string): any => {
     throw e;
   }
 };
-function writePrivate(p: string, data: unknown): void {
-  fs.mkdirSync(homeDir(), { recursive: true, mode: 0o700 });
-  assertPrivateHome();
-  const tmp = `${p}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(data, null, 2), { mode: 0o600 });
-  fs.renameSync(tmp, p);
-}
-export const writeConfig = (cfg: { url: string; token: string }) => writePrivate(syncJson(), cfg);
+const writeJson = (p: string, data: unknown) => writePrivate(p, JSON.stringify(data, null, 2));
+export const writeConfig = (cfg: { url: string; token: string }) => writeJson(syncJson(), cfg);
 
 const MAX_LIST_BYTES = 50 * 1024 * 1024;
 const MAX_ROWS = 5000;
@@ -168,7 +162,7 @@ export async function syncOnce(fetchFn: typeof fetch = globalThis.fetch): Promis
   } catch (e) {
     out.errors.push(errMsg(e));
   } finally {
-    writePrivate(stateJson(), base);
+    writeJson(stateJson(), base);
   }
   return out;
 }
@@ -217,10 +211,10 @@ export async function lockedSync(fetchFn?: typeof fetch): Promise<Summary | null
   if (!acquire()) return null;
   try {
     const summary = await syncOnce(fetchFn);
-    writePrivate(statusJson(), { time: Date.now(), summary, ...(summary.errors.length ? { error: summary.errors.join('; ') } : {}) } satisfies Status);
+    writeJson(statusJson(), { time: Date.now(), summary, ...(summary.errors.length ? { error: summary.errors.join('; ') } : {}) } satisfies Status);
     return summary;
   } catch (e) {
-    writePrivate(statusJson(), { time: Date.now(), error: errMsg(e) } satisfies Status);
+    writeJson(statusJson(), { time: Date.now(), error: errMsg(e) } satisfies Status);
     throw e;
   } finally {
     try { // only our own lock: past LOCK_STALE_MS another process may have taken it over
