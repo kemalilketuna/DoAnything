@@ -1,13 +1,14 @@
 import fs from 'node:fs';
 import net from 'node:net';
 import { createFrameDecoder, createLineDecoder, encodeFrame } from '../shared/framing.ts';
-import { DEVTOOLS_OPS, EXTENSION_OPS, unknownOp } from '../shared/protocol.ts';
-import type { ExtensionRequest, HostRequest, LocateResult } from '../shared/protocol.ts';
+import { EXTENSION_OPS, unknownOp } from '../shared/protocol.ts';
+import type { HostRequest } from '../shared/protocol.ts';
 import { gmAbort, gmChunk, gmFetch } from './gmfetch.ts';
 import { fitMessage, pushMessages, withAssets } from './assets.ts';
 import * as store from './store.ts';
 import * as endpoint from './endpoint.ts';
 import { lockedSync, syncConfigured } from './sync.ts';
+import { createRelay } from './relay.ts';
 import { errMsg } from '../shared/error.ts';
 
 // stdout is reserved for native-messaging frames: log to stderr only.
@@ -26,10 +27,11 @@ const SOCK = endpoint.sockPath(BROWSER);
 // Gecko only: devtools ops run over BiDi in this process; Chromium hosts never load the driver.
 const isChromium = BROWSER === 'chrome' || BROWSER === 'edge' || BROWSER === 'brave';
 type Driver = ReturnType<typeof import('../gecko/driver.ts').createDriver>; // type only: the import stays lazy
+const relay = createRelay<net.Socket>({ send, reply, timeoutMs, isChromium, driver: () => driver });
 const driver: Promise<Driver | undefined> =
   isChromium
     ? Promise.resolve(undefined)
-    : import('../gecko/driver.ts').then((m) => m.createDriver({ app: APP as Exclude<typeof APP, 'chrome' | 'edge' | 'brave'>, askExtension: ask }));
+    : import('../gecko/driver.ts').then((m) => m.createDriver({ app: APP as Exclude<typeof APP, 'chrome' | 'edge' | 'brave'>, askExtension: relay.ask }));
 driver.catch((e) => log('driver failed', e));
 
 // ---- scripts push ----
@@ -121,47 +123,15 @@ function handleHostRequest(m: HostRequest): void {
 }
 
 // ---- da CLI socket ----
-type Pending = { sock: net.Socket; cliId: unknown; timer: NodeJS.Timeout };
-const pending = new Map<number, Pending>();
-let nextId = 1;
-
 function reply(sock: net.Socket, msg: unknown): void {
   if (!sock.destroyed) sock.write(JSON.stringify(msg) + '\n');
-}
-
-function settle(id: number, msg: { ok: boolean; result?: unknown; error?: string }): void {
-  const p = pending.get(id);
-  if (!p) return;
-  pending.delete(id);
-  clearTimeout(p.timer);
-  reply(p.sock, { ...msg, id: p.cliId });
-}
-
-// Host-initiated requests to the extension (locate): answered through the same frames, same timeout.
-const asks = new Map<number, { ok: (v: LocateResult) => void; no: (e: Error) => void; timer: NodeJS.Timeout }>();
-function ask(req: { op: 'locate'; tab: number | string }): Promise<LocateResult> {
-  return new Promise((ok, no) => {
-    const id = nextId++;
-    const timer = setTimeout(() => (asks.delete(id), no(new Error('timeout: the extension did not answer'))), timeoutMs);
-    asks.set(id, { ok, no, timer });
-    send({ ...req, id });
-  });
-}
-function settleAsk(id: number, m: { ok?: boolean; result?: unknown; error?: string }): boolean {
-  const a = asks.get(id);
-  if (!a) return false;
-  asks.delete(id);
-  clearTimeout(a.timer);
-  if (m.ok) a.ok(m.result as LocateResult);
-  else a.no(new Error(m.error ?? 'locate failed'));
-  return true;
 }
 
 const decoder = createFrameDecoder((msg) => {
   const m = msg as { id?: number; op?: string; ok?: boolean; result?: unknown; error?: string };
   if (typeof m.id !== 'number') return;
   if (m.op) handleHostRequest(m as HostRequest);
-  else if (!settleAsk(m.id, m)) settle(m.id, m as { ok: boolean });
+  else relay.onReply(m.id, m as { ok: boolean });
 });
 
 const sockets = new Set<net.Socket>();
@@ -185,15 +155,7 @@ const server = net.createServer((sock) => {
       reply(sock, { id: req.id, ok: false, error: `unknown op: ${req.op}` });
       return;
     }
-    const id = nextId++;
-    const timer = setTimeout(() => settle(id, { ok: false, error: 'timeout: the extension did not answer' }), timeoutMs);
-    pending.set(id, { sock, cliId: req.id, timer });
-    if (isChromium || !(DEVTOOLS_OPS as readonly string[]).includes(String(req.op))) send({ ...req, id });
-    else
-      void driver
-        .then((d) => d!.handle(req as ExtensionRequest)) // only the op is checked here; the driver reads each field as data
-        .then((result) => settle(id, { ok: true, result: result ?? null }))
-        .catch((e) => settle(id, { ok: false, error: errMsg(e) }));
+    relay.request(sock, req);
   });
   sock.on('data', (d: string) => {
     try {
@@ -205,7 +167,7 @@ const server = net.createServer((sock) => {
   });
   const drop = () => {
     sockets.delete(sock);
-    for (const [id, p] of pending) if (p.sock === sock) (clearTimeout(p.timer), pending.delete(id));
+    relay.drop(sock);
   };
   sock.on('close', drop);
   sock.on('error', drop);
@@ -247,8 +209,7 @@ function shutdown(): void {
   watcher.close();
   clearTimeout(libDebounce);
   libWatcher.close();
-  for (const p of pending.values()) clearTimeout(p.timer);
-  pending.clear();
+  relay.close();
   for (const s of sockets) s.destroy();
   server.close();
   // A newer host (another profile, a reconnect) may have taken the path since; its socket is not ours to remove.
