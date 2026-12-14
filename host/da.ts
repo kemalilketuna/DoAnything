@@ -10,7 +10,7 @@ import * as endpoint from './endpoint.ts';
 import { blindUnsafeWindow, parseHeader, UNSAFE_WINDOW_NOTE, VERDICTS, writeHeader } from '../shared/userscript.ts';
 import { checkUrl, conflictIds, gatedList, syncConfigured, lockedSync, readStatus, writeConfig, type Summary } from './sync.ts';
 import { clean } from '../shared/clean.ts';
-import { errMsg } from '../shared/error.ts';
+import { errMsg, isBug } from '../shared/error.ts';
 import { createLineDecoder } from '../shared/framing.ts';
 import type { ExtensionRequest, Without } from '../shared/protocol.ts';
 
@@ -453,5 +453,6 @@ function takeBrowser(a: string[]): string[] {
 
 Promise.resolve().then(() => main(takeBrowser(process.argv.slice(2)))).catch((e) => {
   console.error(clean(`da: ${errMsg(e).split('\n')[0]}`));
+  if (isBug(e)) console.error(clean(String((e as Error).stack)));
   process.exit(1);
 });
