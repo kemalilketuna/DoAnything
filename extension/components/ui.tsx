@@ -13,7 +13,7 @@ export function Logo({ size = 22 }: { size?: number }) {
       <g transform="rotate(-8 64 64)">
         <rect x="10" y="16" width="108" height="104" rx="34" className="fill-logo-edge" />
         <rect x="10" y="8" width="108" height="104" rx="34" className="fill-logo" />
-        <path d="M64 42V78M48.4 51 79.6 69M48.4 69 79.6 51" className="stroke-logo-ink" strokeWidth="9" strokeLinecap="round" />
+        <path d="M64 30V90M38 45 90 75M38 75 90 45" className="stroke-logo-ink" strokeWidth="15" strokeLinecap="round" />
       </g>
     </svg>
   );
