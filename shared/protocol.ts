@@ -67,6 +67,8 @@ export const DEVTOOLS_OPS = [...CDP_OPS, ...INSPECT_OPS, ...ACTION_OPS] as const
 export const EXTENSION_OPS = [
   'tabs', 'eval', 'open', 'close', ...DEVTOOLS_OPS, 'status',
 ] as const satisfies readonly ExtensionRequest['op'][];
+// The other direction: every request op is in the list, or the host would refuse it as unknown.
+true satisfies [Exclude<ExtensionRequest['op'], (typeof EXTENSION_OPS)[number]>] extends [never] ? true : false;
 
 // GM_xmlhttpRequest allowed only by `@connect *`: the host fetches it. `gmfetch` answers with the head and the number
 // of chunks; the body (base64, GM_CHUNK raw bytes each, under Chrome's 1 MB host->extension cap) is pulled with `gmchunk`.
