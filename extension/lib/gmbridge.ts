@@ -143,7 +143,7 @@ export function initGmBridge(getScripts: () => Promise<Status['scripts']>, hostR
     };
     switch (m.op) {
       case 'values':
-        need('getValue', 'setValue', 'deleteValue', 'listValues');
+        need(...VALUE_GRANTS); // gmRuntime asks for values whenever it has any of these, listeners included
         return (await chrome.storage.local.get('gm:' + m.id))['gm:' + m.id] ?? {};
       case 'set':
         need('setValue');
