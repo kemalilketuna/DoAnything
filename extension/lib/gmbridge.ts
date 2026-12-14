@@ -9,8 +9,8 @@ import { blobUrlFromB64, dispositionFromHeaders, fetchBlobUrl, launchableName } 
 
 // GM_* API for granted scripts: tokens, values, xhr, download, notifications. Must run synchronously at worker start.
 // `getScripts` is the current script list a call is checked against.
-// chrome.storage.local key of one script's GM values; background.ts drops the keys of deleted scripts by this prefix.
-export const GM_VALUES_PREFIX = 'gm:';
+// chrome.storage.local key of one script's GM values; only this module reads, writes or drops them.
+const GM_VALUES_PREFIX = 'gm:';
 
 export function initGmBridge(getScripts: () => Promise<Status['scripts']>, hostRequest: (msg: Record<string, unknown>, ms?: number) => Promise<unknown>) {
   // ---- GM tokens: a script proves which script it is with HMAC(secret, id), baked into its own world's code ----
@@ -73,6 +73,15 @@ export function initGmBridge(getScripts: () => Promise<Status['scripts']>, hostR
       await chrome.storage.local.set({ [k]: v });
     });
     valueChain = job.catch(() => {}); // one failed write (storage full) must not fail every later one
+    return job;
+  };
+  // Drops the values of scripts not in `keep`, on the same queue as the writes, so it never runs in the middle of one.
+  const pruneValues = (keep: string[]) => {
+    const job = valueChain.then(async () => {
+      const gone = (await chrome.storage.local.getKeys()).filter((k) => k.startsWith(GM_VALUES_PREFIX) && !keep.includes(k.slice(GM_VALUES_PREFIX.length)));
+      if (gone.length) await chrome.storage.local.remove(gone);
+    });
+    valueChain = job.catch(() => {});
     return job;
   };
   // Open value ports per script id; a port is stored only after the same id+token check as a GM call.
@@ -254,5 +263,5 @@ export function initGmBridge(getScripts: () => Promise<Status['scripts']>, hostR
     return listening;
   }
   listenUserScripts();
-  return { tokenFor, listenUserScripts };
+  return { tokenFor, listenUserScripts, pruneValues };
 }

@@ -4,7 +4,7 @@ import { tabMatches } from '../../shared/page.ts';
 import { readCapped } from '../lib/gmfetch.ts';
 import { handleActions } from '../lib/actions.ts';
 import { handleCdp, initCdp } from '../lib/cdp.ts';
-import { GM_VALUES_PREFIX, initGmBridge } from '../lib/gmbridge.ts';
+import { initGmBridge } from '../lib/gmbridge.ts';
 import { handleInspect } from '../lib/inspect.ts';
 import { ICON_THEME_KEY, showIcon } from '../lib/icon.ts';
 import { ACTION_OPS, capResult, CDP_OPS, EXTENSION_OPS, INSPECT_OPS, limitOpResult, REQUEST_TIMEOUT_MS } from '../../shared/protocol.ts';
@@ -139,7 +139,7 @@ export default defineBackground(() => {
   // ---- scripts sync ----
   let live: Status['scripts'] | null = null; // this worker's view; after a restart, the stored status
   let syncQueue: Promise<unknown> = Promise.resolve();
-  const { tokenFor, listenUserScripts } = initGmBridge(async () => live ?? (await readStatus())?.scripts ?? [], hostRequest);
+  const { tokenFor, listenUserScripts, pruneValues } = initGmBridge(async () => live ?? (await readStatus())?.scripts ?? [], hostRequest);
 
   async function tabsFor(r: Reg): Promise<number[]> {
     try {
@@ -208,8 +208,7 @@ export default defineBackground(() => {
     // A deleted script's stored values go with it; a disabled one keeps them.
     // Only for a complete, non-empty push (merge() returns the list only on the final non-partial message): an empty list
     // is what a host that failed to load its scripts sends, and must not wipe every script's values.
-    const gone = !files.length ? [] : (await chrome.storage.local.getKeys()).filter((k) => k.startsWith(GM_VALUES_PREFIX) && !files.some((f) => GM_VALUES_PREFIX + f.id === k));
-    if (gone.length) await chrome.storage.local.remove(gone);
+    if (files.length) await pruneValues(files.map((f) => f.id));
     const scripts = infos.map((i) => (failed.has(i.id) ? { ...i, error: failed.get(i.id) } : i));
     await patchStatus({ userScriptsAvailable: true, scripts });
   }
