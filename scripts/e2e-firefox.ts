@@ -12,7 +12,7 @@ import { promisify } from 'node:util';
 import { HOST_NAME } from '../shared/constants.ts';
 import { dataDirIn } from '../shared/home.ts';
 import { connectBidi, newSession } from '../gecko/bidi.ts';
-import { check, eq, results, sleep, until } from './harness.ts';
+import { check, eq, results, until } from './harness.ts';
 
 const repo = path.resolve(import.meta.dirname, '..');
 const mac = process.platform === 'darwin';
