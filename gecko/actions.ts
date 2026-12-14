@@ -1,18 +1,13 @@
 import { checkNavUrl, clickedAt, covered, HIT, NAV_TIMEOUT_MS, noBox, noMatch, waitExpression, waitLimit } from '../shared/page.ts';
 import { type ACTION_OPS, type ExtensionRequest } from '../shared/protocol.ts';
 import { keyActions } from './keys.ts';
-import type { Gecko, Located } from './session.ts';
+import { evaluate, unwrap, type Gecko, type Located } from './session.ts';
 
 type Req = Extract<ExtensionRequest, { op: (typeof ACTION_OPS)[number] }>;
 
 const RECT = `function(){this.scrollIntoView({block:'center',inline:'center'});const r=this.getBoundingClientRect();return JSON.stringify({x:r.x+r.width/2,y:r.y+r.height/2,w:r.width,h:r.height})}`;
 // 0.5: insertText needs the caret at the end of a contenteditable.
 const TYPE = `function(t){this.focus();if(this.isContentEditable){const r=document.createRange();r.selectNodeContents(this);r.collapse(false);const s=getSelection();s.removeAllRanges();s.addRange(r)}document.execCommand('insertText',false,t);return typeof this.value==='string'?this.value:null}`;
-
-function unwrap(r: any): any {
-  if (r?.type === 'exception') throw new Error(r.exceptionDetails?.exception?.value ?? r.exceptionDetails?.text ?? 'script error');
-  return r?.result?.value;
-}
 
 async function node(g: Gecko, context: string, selector: string): Promise<{ sharedId: string }> {
   const r = await g.send('browsingContext.locateNodes', { context, locator: { type: 'css', value: selector }, maxNodeCount: 1 });
@@ -58,9 +53,6 @@ async function key(g: Gecko, context: string, name: string): Promise<string> {
   }
   return `pressed ${name}`;
 }
-
-const evaluate = (g: Gecko, context: string, expression: string) =>
-  g.send('script.evaluate', { expression, target: { context }, awaitPromise: true, resultOwnership: 'none' }).then(unwrap);
 
 async function nav(g: Gecko, context: string, url: string): Promise<{ url: string; title: string }> {
   checkNavUrl(url);

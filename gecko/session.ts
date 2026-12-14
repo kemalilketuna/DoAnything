@@ -216,6 +216,14 @@ export function createGecko(open: () => Promise<Opened>) {
 }
 export type Gecko = ReturnType<typeof createGecko>;
 
+// A script result's value; a page exception becomes the error, with its message.
+export function unwrap(r: any): any {
+  if (r?.type === 'exception') throw new Error(r.exceptionDetails?.exception?.value ?? r.exceptionDetails?.text ?? 'script error');
+  return r?.result?.value;
+}
+export const evaluate = (g: Gecko, context: string, expression: string) =>
+  g.send('script.evaluate', { expression, target: { context }, awaitPromise: true, resultOwnership: 'none' }).then(unwrap);
+
 export const geckoFor = (app: App): Gecko => createGecko(async () => {
   const cfg = readConfig(), port = portFor(app, cfg), bin = cfg[app]?.bin;
   // Only the port recorded by `da start` is checked against its recorded binary; a hand-set port has none to compare.

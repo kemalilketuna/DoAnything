@@ -2,7 +2,7 @@ import { cap, frameUrls, inspectReport, pickScript, PAGE_INFO, readSource, sourc
 import { decodeBase64 } from '../shared/netlog.ts';
 import type { Script as BaseScript } from '../shared/page.ts';
 import { type INSPECT_OPS, type ExtensionRequest } from '../shared/protocol.ts';
-import type { Gecko, Located, Tab } from './session.ts';
+import { evaluate, type Gecko, type Located, type Tab } from './session.ts';
 import { getData } from './watch.ts';
 import { errMsg } from '../shared/error.ts';
 
@@ -16,12 +16,6 @@ const NO = {
   coverage: 'no debugger API)',
 } as const;
 
-function unwrap(r: any): any {
-  if (r?.type === 'exception') throw new Error(r.exceptionDetails?.exception?.value ?? r.exceptionDetails?.text ?? 'script error');
-  return r?.result?.value;
-}
-const evaluate = (g: Gecko, context: string, expression: string) =>
-  g.send('script.evaluate', { expression, target: { context }, awaitPromise: true, resultOwnership: 'none' }).then(unwrap);
 const json = async (g: Gecko, context: string, expression: string) => JSON.parse(await evaluate(g, context, `Promise.resolve(${expression}).then((r) => JSON.stringify(r))`));
 
 // <script> elements in document order, then resource-timing scripts no element names (dynamic ones removed after load).
