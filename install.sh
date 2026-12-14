@@ -200,9 +200,14 @@ if has firefox; then
   fi
 fi
 
-if [ -z "${NO_OPEN:-}" ] && [ -n "$CHROME" ]; then
+# One extensions page, like install.ps1: Brave if installed, then Chrome, then Edge.
+if [ -z "${NO_OPEN:-}" ] && { [ -n "$CHROME" ] || [ -n "$BRAVE" ] || [ -n "$EDGE" ]; }; then
   case "$(uname -s)" in
-    Darwin) open -a "Google Chrome" "chrome://extensions" 2>/dev/null || true; open -R "$EXT" 2>/dev/null || true ;;
+    Darwin)
+      if [ -n "$BRAVE" ]; then open -a "Brave Browser" "brave://extensions" 2>/dev/null || true
+      elif [ -n "$CHROME" ]; then open -a "Google Chrome" "chrome://extensions" 2>/dev/null || true
+      else open -a "Microsoft Edge" "edge://extensions" 2>/dev/null || true; fi
+      open -R "$EXT" 2>/dev/null || true ;;
     *) xdg-open "$EXT" >/dev/null 2>&1 || true ;;
   esac
 fi

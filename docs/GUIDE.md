@@ -13,7 +13,7 @@ The installer gets the extension, registers the host for every browser it finds 
 
 ### Chrome
 
-Once, in Chrome (the script opens `chrome://extensions` and shows the folder on macOS and Windows):
+Once, in Chrome (on macOS and Windows the script opens the extensions page of Brave, else Chrome, else Edge, and shows the folder):
 
 1. Turn on "Developer mode".
 2. "Load unpacked" and pick the folder the installer prints (`~/.doanything/app/extension/.output/chrome-mv3`, or `extension/.output/chrome-mv3` in a clone).
