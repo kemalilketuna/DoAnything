@@ -48,18 +48,21 @@ export function createFrameDecoder(onMessage: (msg: unknown) => void): { push(ch
 }
 
 // The CLI socket's wire format: one JSON object per '\n'-terminated line. `onLine` returning true stops reading
-// the rest of the chunk (the caller has closed the socket).
-export function createLineDecoder(onLine: (line: string) => boolean | void): { push(chunk: string): void } {
+// the rest of the chunk (the caller has closed the socket). push throws once an unfinished line passes `max` chars.
+export function createLineDecoder(onLine: (line: string) => boolean | void, max = MAX_FRAME): { push(chunk: string): void } {
   let buf = '';
   return {
     push(chunk) {
-      buf += chunk;
       let i;
-      while ((i = buf.indexOf('\n')) >= 0) {
-        const line = buf.slice(0, i);
-        buf = buf.slice(i + 1);
+      // only the new chunk is searched, so a long line costs linear time, not a rescan per chunk
+      while ((i = chunk.indexOf('\n')) >= 0) {
+        const line = buf + chunk.slice(0, i);
+        buf = '';
+        chunk = chunk.slice(i + 1);
         if (onLine(line) === true) return;
       }
+      buf += chunk;
+      if (buf.length > max) throw new Error(`line too long: over ${max} chars`);
     },
   };
 }

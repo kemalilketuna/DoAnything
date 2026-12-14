@@ -202,7 +202,14 @@ const server = net.createServer((sock) => {
         .then((result) => settle(id, { ok: true, result: result ?? null }))
         .catch((e) => settle(id, { ok: false, error: errMsg(e) }));
   });
-  sock.on('data', (d: string) => lines.push(d));
+  sock.on('data', (d: string) => {
+    try {
+      lines.push(d);
+    } catch (e) {
+      reply(sock, { id: null, ok: false, error: errMsg(e) });
+      sock.destroy();
+    }
+  });
   const drop = () => {
     sockets.delete(sock);
     for (const [id, p] of pending) if (p.sock === sock) (clearTimeout(p.timer), pending.delete(id));

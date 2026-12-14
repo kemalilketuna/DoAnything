@@ -73,3 +73,11 @@ test('line decoder joins split chunks and stops when asked', () => {
   d.push(':2}\nstop\nafter\n');
   assert.deepEqual(got, ['{"a":1}', '{"b":2}', 'stop']);
 });
+
+test('line decoder rejects an unfinished line over its limit', () => {
+  const got: string[] = [];
+  const d = createLineDecoder((l) => void got.push(l), 8);
+  d.push('12345678\n'); // a finished line of any length is fine
+  assert.throws(() => d.push('123456789'), /line too long: over 8 chars/);
+  assert.deepEqual(got, ['12345678']);
+});

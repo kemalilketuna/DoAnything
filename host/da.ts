@@ -107,7 +107,13 @@ async function call(req: Record<string, unknown>): Promise<unknown> {
       trusted = true;
       sock.write(JSON.stringify({ id: 1, ...req }) + '\n');
     });
-    sock.on('data', (d: string) => lines.push(d));
+    sock.on('data', (d: string) => {
+      try {
+        lines.push(d);
+      } catch (e) {
+        done(() => reject(new Fail(errMsg(e))));
+      }
+    });
     sock.on('error', (e: NodeJS.ErrnoException) =>
       done(() =>
         reject(

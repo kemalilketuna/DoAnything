@@ -5,7 +5,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { createFrameDecoder, encodeFrame } from '../shared/framing.ts';
+import { createFrameDecoder, encodeFrame, MAX_FRAME } from '../shared/framing.ts';
 import * as store from './store.ts';
 
 const code = (n = 'x') => `// ==UserScript==\n// @name ${n}\n// @match https://a.com/*\n// ==/UserScript==\n`;
@@ -228,6 +228,18 @@ const sockAlive = (p: string) =>
     s.on('connect', () => (s.destroy(), r(true)));
     s.on('error', () => r(false));
   });
+
+test('a socket line with no end is cut off at MAX_FRAME, the host keeps serving', { timeout: TEST_MS }, async () => {
+  const s = net.connect(store.sockPath());
+  let got = '';
+  s.setEncoding('utf8').on('data', (d) => (got += d));
+  const closed = new Promise((r) => s.on('close', r));
+  s.on('error', () => {}); // the host may reset the socket mid-write
+  s.write('x'.repeat(MAX_FRAME + 1));
+  await closed;
+  assert.match(got, /line too long/);
+  assert.ok(await sockAlive(store.sockPath()));
+});
 
 test('stdin close removes socket and exits', { timeout: TEST_MS }, async () => {
   const sock = store.sockPath();
