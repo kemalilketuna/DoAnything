@@ -8,6 +8,9 @@ import { blobUrlFromB64, dispositionFromHeaders, fetchBlobUrl, launchableName } 
 
 // GM_* API for granted scripts: tokens, values, xhr, download, notifications. Must run synchronously at worker start.
 // `getScripts` is the current script list a call is checked against.
+// chrome.storage.local key of one script's GM values; background.ts drops the keys of deleted scripts by this prefix.
+export const GM_VALUES_PREFIX = 'gm:';
+
 export function initGmBridge(getScripts: () => Promise<Status['scripts']>, hostRequest: (msg: Record<string, unknown>, ms?: number) => Promise<unknown>) {
   // ---- GM tokens: a script proves which script it is with HMAC(secret, id), baked into its own world's code ----
   let secret: Promise<CryptoKey> | undefined;
@@ -63,7 +66,7 @@ export function initGmBridge(getScripts: () => Promise<Status['scripts']>, hostR
   let valueChain: Promise<unknown> = Promise.resolve();
   const editValues = (id: string, fn: (v: Record<string, unknown>) => void) => {
     const job = valueChain.then(async () => {
-      const k = 'gm:' + id;
+      const k = GM_VALUES_PREFIX + id;
       const v = Object.assign(Object.create(null), (await chrome.storage.local.get(k))[k]) as Record<string, unknown>; // null prototype so '__proto__' is a plain key
       fn(v);
       await chrome.storage.local.set({ [k]: v });
@@ -144,7 +147,7 @@ export function initGmBridge(getScripts: () => Promise<Status['scripts']>, hostR
     switch (m.op) {
       case 'values':
         need(...VALUE_GRANTS); // gmRuntime asks for values whenever it has any of these, listeners included
-        return (await chrome.storage.local.get('gm:' + m.id))['gm:' + m.id] ?? {};
+        return (await chrome.storage.local.get(GM_VALUES_PREFIX + m.id))[GM_VALUES_PREFIX + m.id] ?? {};
       case 'set':
         need('setValue');
         await editValues(m.id, (v) => void (v[String(m.key)] = m.value));
