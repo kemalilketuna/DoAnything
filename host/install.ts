@@ -222,6 +222,12 @@ export function install(opts: InstallOptions): void {
     c.log(r.status === 0 ? `launcher: ${out}` : `warning: osacompile failed, no launcher for ${a.name}: ${r.stderr.trim()}`);
   };
 
+  const writeManifest = (file: string, m: object) => {
+    fs.mkdirSync(fsPath(c.p.dirname(file)), { recursive: true });
+    fs.writeFileSync(fsPath(file), JSON.stringify(m, null, 2) + '\n');
+    c.log(`native host manifest: ${file}`);
+  };
+
   const installGecko = () => {
     // Windows: with one Gecko app the host knows it without the slow PowerShell parent walk (store.ts hostApp).
     // Rerun the installer after adding a second Gecko app (it also writes that app's user.js and shortcut).
@@ -235,14 +241,10 @@ export function install(opts: InstallOptions): void {
       allowed_extensions: [FIREFOX_EXTENSION_ID],
     };
     if (c.isWin) {
-      fs.mkdirSync(fsPath(c.manifestsDir), { recursive: true });
-      fs.writeFileSync(fsPath(c.winManifests.gecko), JSON.stringify(m, null, 2) + '\n');
+      writeManifest(c.winManifests.gecko, m);
       c.registry.write(MOZILLA_REG_KEY, c.winManifests.gecko);
-      c.log(`native host manifest: ${c.winManifests.gecko}`);
     } else {
-      fs.mkdirSync(fsPath(c.geckoNm), { recursive: true });
-      fs.writeFileSync(fsPath(c.manifestPath(c.geckoNm)), JSON.stringify(m, null, 2) + '\n');
-      c.log(`native host manifest: ${c.manifestPath(c.geckoNm)}`);
+      writeManifest(c.manifestPath(c.geckoNm), m);
     }
     for (const a of c.geckoApps) {
       const prof = defaultProfile(fsPath(a.profileRoot));
@@ -273,52 +275,35 @@ export function install(opts: InstallOptions): void {
   if (c.isWin) {
     fs.mkdirSync(fsPath(c.manifestsDir), { recursive: true });
     if (c.chromeFound || c.userDataDir) {
-      fs.writeFileSync(fsPath(c.winManifests.chrome), JSON.stringify(chromeManifest, null, 2) + '\n');
+      writeManifest(c.winManifests.chrome, chromeManifest);
       c.registry.write(CHROME_REG_KEY, c.winManifests.chrome);
-      c.log(`native host manifest: ${c.winManifests.chrome}`);
     }
     if (c.edgeFound) {
       writeLauncher(c.edgeLauncher, [['DOANYTHING_BROWSER', 'edge']]);
-      const edgeManifest = { ...chromeManifest, path: c.edgeLauncher };
-      fs.writeFileSync(fsPath(c.winManifests.edge), JSON.stringify(edgeManifest, null, 2) + '\n');
+      writeManifest(c.winManifests.edge, { ...chromeManifest, path: c.edgeLauncher });
       c.registry.write(EDGE_REG_KEY, c.winManifests.edge);
-      c.log(`native host manifest: ${c.winManifests.edge}`);
     }
     if (c.braveFound) {
       writeLauncher(c.braveLauncher, [['DOANYTHING_BROWSER', 'brave']]);
-      const braveManifest = { ...chromeManifest, path: c.braveLauncher };
-      fs.writeFileSync(fsPath(c.winManifests.brave), JSON.stringify(braveManifest, null, 2) + '\n');
+      writeManifest(c.winManifests.brave, { ...chromeManifest, path: c.braveLauncher });
       // Brave reads the Chromium key (winreg.ts); its own key is written for a future Brave that reads it.
       c.registry.write(BRAVE_REG_KEY, c.winManifests.brave);
       c.registry.write(BRAVE_OWN_REG_KEY, c.winManifests.brave);
-      c.log(`native host manifest: ${c.winManifests.brave}`);
     }
     if (!c.chromeFound && !c.edgeFound && !c.braveFound && !c.userDataDir) {
       c.log('warning: no Chrome/Edge/Brave/Chromium user data dir found; pass --user-data-dir <dir>');
     }
   } else {
-    for (const d of c.nmDirs) {
-      fs.mkdirSync(fsPath(d), { recursive: true });
-      fs.writeFileSync(fsPath(c.manifestPath(d)), JSON.stringify(chromeManifest, null, 2) + '\n');
-      c.log(`native host manifest: ${c.manifestPath(d)}`);
-    }
+    for (const d of c.nmDirs) writeManifest(c.manifestPath(d), chromeManifest);
     if (c.edgeNmDirs.length) {
       writeLauncher(c.edgeLauncher, [['DOANYTHING_BROWSER', 'edge']]);
       const edgeManifest = { ...chromeManifest, path: c.edgeLauncher };
-      for (const d of c.edgeNmDirs) {
-        fs.mkdirSync(fsPath(d), { recursive: true });
-        fs.writeFileSync(fsPath(c.manifestPath(d)), JSON.stringify(edgeManifest, null, 2) + '\n');
-        c.log(`native host manifest: ${c.manifestPath(d)}`);
-      }
+      for (const d of c.edgeNmDirs) writeManifest(c.manifestPath(d), edgeManifest);
     }
     if (c.braveNmDirs.length) {
       writeLauncher(c.braveLauncher, [['DOANYTHING_BROWSER', 'brave']]);
       const braveManifest = { ...chromeManifest, path: c.braveLauncher };
-      for (const d of c.braveNmDirs) {
-        fs.mkdirSync(fsPath(d), { recursive: true });
-        fs.writeFileSync(fsPath(c.manifestPath(d)), JSON.stringify(braveManifest, null, 2) + '\n');
-        c.log(`native host manifest: ${c.manifestPath(d)}`);
-      }
+      for (const d of c.braveNmDirs) writeManifest(c.manifestPath(d), braveManifest);
     }
     if (!c.nmDirs.length && !c.edgeNmDirs.length && !c.braveNmDirs.length) {
       c.log('warning: no Chrome/Chromium user data dir found; pass --user-data-dir <dir>');
