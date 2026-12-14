@@ -2,6 +2,15 @@
 
 What comes next, in order. Decisions already taken are in [DECISIONS.md](DECISIONS.md); when an item here is done, its lasting decisions move there and the item is ticked.
 
+## Known bugs and gaps
+
+Found while updating the docs (2026-12-14); fix before the next release.
+
+- [ ] `install.sh` prints `open -a Firefox <xpi>` on Linux too (`install.sh:196`); that command is macOS only. Linux needs its own line (e.g. `da start firefox --install <xpi>`, as on Windows).
+- [ ] `install.sh` opens only Chrome's extensions page on macOS; with Brave or Edge alone nothing opens. `install.ps1` opens Brave, Chrome and Edge on Windows.
+- [ ] `GM_log` and `GM_unregisterMenuCommand` work (`shared/gm.ts` `GM_NAMES`) but the Tampermonkey docs page does not list them.
+- [ ] User docs live twice: `docs/GUIDE.md` and `site/src/content/docs/`. Pick one source (e.g. GUIDE becomes a link to the site once it is deployed), or they drift again.
+
 ## Phase 0: repo hygiene
 
 Small, and each one unblocks something later.
@@ -24,7 +33,7 @@ Nobody installs by hand anymore; the user tells their agent "install DoAnything"
 ## Phase 2: show what it does
 
 - [ ] A 20–30 s demo at the top of the README: the prompt, the agent probing the page, the page changing.
-- [ ] README down to pitch, demo, the one-line install, a few examples and "Docs →". Setup details, browser differences, sync and security move to the site.
+- [x] README down to pitch, install and uninstall. Setup details, browser differences, sync and security moved to `docs/GUIDE.md` and the site.
 - [ ] A comparison with Tampermonkey / Stylus: the agent writes the script, the security model, sync on your own server.
 - [ ] 5–8 examples in `examples/`, each with the prompt that made it, a before/after image and the script: hide cookie banners, a feed without recommendations, a dark mode, file sizes on GitHub, auto-click "continue".
 

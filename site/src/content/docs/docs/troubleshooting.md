@@ -8,12 +8,14 @@ Start with `da doctor`. It checks every link, changes nothing, and prints one `F
 | Line | What is wrong | Fix |
 | --- | --- | --- |
 | `node: vX (need >= 22.18)` | Node is too old for the host | Install a newer Node |
-| `da: on PATH` | `~/.local/bin` is not on your PATH | Add the PATH line `install.sh` prints to your shell profile |
-| `chrome: native manifest` | The host is not registered for Chrome | Rerun `install.sh` |
-| `chrome: host connected` | Chrome is closed, or the extension is not loaded | Open Chrome with the extension enabled |
-| `chrome: extension version` | The loaded extension is older than the installed release | Rerun `install.sh`, then reload the extension in `chrome://extensions` |
+| `da: on PATH` | `~/.local/bin` (Windows: `%USERPROFILE%\.doanything\bin`) is not on your PATH | Add the PATH line `install.sh` prints to your shell profile; on Windows rerun `install.ps1` and open a new terminal |
+| `chrome: native manifest` (or `brave`, `edge`) | The host is not registered for that browser | Rerun the installer |
+| `chrome: host connected` | The browser is closed, or the extension is not loaded | Open the browser with the extension enabled |
+| `chrome: extension connected` | The host runs but the extension is not talking to it | Open the browser with the extension enabled; reload it in the extensions page if it is |
+| `chrome: extension version` | The loaded extension differs from the installed release | Rerun the installer, then reload the extension |
 | `chrome: userScripts granted` | "Allow User Scripts" is off | Turn it on in the extension's Details |
-| `zen: user.js block`, `firefox: user.js block` | The profile settings are missing | Rerun `install.sh` |
+| `zen: native manifest`, `firefox: native manifest` | The host is not registered for Gecko | Rerun the installer |
+| `zen: user.js block`, `firefox: user.js block` | The profile settings are missing | Rerun the installer |
 | `zen: unsigned add-ons allowed` | Needed only for an extension you built | `install.sh --allow-unsigned` |
 | `zen: remote control`, `firefox: remote control` | The browser was not started by `da start` | `da start zen --restart` (asks you to quit first) |
 
@@ -25,6 +27,6 @@ Start with `da doctor`. It checks every link, changes nothing, and prints one `F
 - **A script is written but does not apply:** "Allow User Scripts" is off in the extension's details. The popup shows the status.
 - **A script throws:** `da eval <tab> 'globalThis.__da?.errors'` lists errors of scripts in the page's world; scripts with extension grants log to `da console <tab>`.
 - **`da shot` fails:** it only captures the visible tab of a window.
-- **Several browsers connected:** pass `--browser chrome|zen|firefox`, or set `DA_BROWSER`.
+- **Several browsers connected:** pass `--browser chrome|brave|edge|zen|firefox`, or set `DA_BROWSER`.
 - **"port N is held by …" on Zen or Firefox:** another process holds the remote-control port. Free it or pass `--port`.
 - **`listeners`, `ax` or `coverage` fail on Zen or Firefox:** Firefox has no API for them. Use `da source <tab> <url> --grep addEventListener`, or `da eval` with `getComputedStyle` and `aria-*` attributes.

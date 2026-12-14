@@ -1,24 +1,30 @@
 ---
-title: Chrome
-description: Load the DoAnything extension in Chrome and allow user scripts.
+title: Chrome, Brave and Edge
+description: Load the DoAnything extension in Chrome, Brave or Edge and allow user scripts.
 ---
 
-`install.sh` registers the native host and, on macOS, opens `chrome://extensions` and shows the extension folder. Then, once:
+The installer registers the native host for every Chromium browser it finds. On macOS it opens `chrome://extensions` and shows the extension folder; on Windows `install.ps1` opens the extensions page and Explorer (Brave first, then Chrome, then Edge when several are installed); on Linux it opens the folder. Then, once per browser:
 
-1. Turn on **Developer mode** (top right of `chrome://extensions`).
-2. Click **Load unpacked** and pick `~/.doanything/app/extension/.output/chrome-mv3` (in a clone: `extension/.output/chrome-mv3`).
+1. Open `chrome://extensions` (`brave://extensions`, `edge://extensions`) and turn on **Developer mode** (top right; in Edge, the left sidebar).
+2. Click **Load unpacked** and pick the folder the installer prints: `~/.doanything/app/extension/.output/chrome-mv3` (Windows: `%USERPROFILE%\.doanything\app\extension\.output\chrome-mv3`; in a clone: `extension/.output/chrome-mv3`).
 3. Open the extension's **Details** and turn on **Allow User Scripts**.
 
-Run `da doctor`: every `chrome` line should be `✓`, and `da tabs` lists your open tabs.
+Run `da doctor`: every line for your browser should be `✓`, and `da tabs` lists your open tabs.
+
+## Several browsers
+
+Brave and Edge each get their own host, so all three can be connected at once. Pass `--browser chrome|brave|edge` (or set `DA_BROWSER`) to pick one.
+
+Where Brave looks for the host: on Windows the `HKCU\Software\Chromium\NativeMessagingHosts` key (Brave does not read a Brave-named key; a Chromium build installed next to it reads the same one), on Linux `~/.config/BraveSoftware/Brave-Browser/NativeMessagingHosts`, on macOS Chrome's folder, where Brave and Chrome share one launcher that tells them apart by the browser that started it.
 
 ## The debugging bar
 
-`watch`, `inspect`, `listeners`, `coverage` and the actions (`click`, `type`, `key`, `nav`, `wait`) use Chrome's debugger API, so Chrome shows a "DoAnything started debugging this browser" bar while attached. `da unwatch <tab>` detaches; sessions also detach after 2 minutes idle, or 15 minutes while watching. Chrome started with `--silent-debugger-extension-api` hides the bar.
+`watch`, `inspect`, `listeners`, `coverage` and the actions (`click`, `type`, `key`, `nav`, `wait`) use the browser's debugger API, so it shows a "DoAnything started debugging this browser" bar while attached. `da unwatch <tab>` detaches; sessions also detach after 2 minutes idle, or 15 minutes while watching. A browser started with `--silent-debugger-extension-api` hides the bar.
 
 ## Other Chrome profiles
 
-`install.sh --user-data-dir <dir>` also registers the host for a Chrome profile directory other than the default.
+`install.sh --user-data-dir <dir>` (or `install.ps1 --user-data-dir <dir>`) also registers the host for a Chrome profile directory other than the default.
 
 ## Updating
 
-After rerunning the installer, reload the extension in `chrome://extensions`. `da doctor` reports an extension version that differs from the installed release.
+After rerunning the installer, reload the extension in the browser's extensions page. `da doctor` reports an extension version that differs from the installed release.

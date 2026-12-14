@@ -13,13 +13,13 @@ Userscripts work the same as in Chrome. The devtools commands (`watch`, `net`, `
 da start zen --restart --install <xpi>
 ```
 
-It asks you to quit Zen (Cmd+Q; your tabs come back), starts it with remote control on and installs the extension. Click **Grant permissions** on the page the extension opens, then run `da doctor`.
+It asks you to quit Zen (Cmd+Q on macOS, Ctrl+Shift+Q on Windows and Linux; your tabs come back), starts it with remote control on and installs the extension. Click **Grant permissions** on the page the extension opens, then run `da doctor`.
 
-Daily use: open "Zen (DoAnything)" from Applications, or run `da start zen`.
+Daily use: open "Zen (DoAnything)" from Applications (macOS, Linux) or the Start Menu (Windows), or run `da start zen`.
 
 ## Firefox
 
-The installer downloads the signed XPI and prints the command to open it (`open -a Firefox <xpi>` on macOS). Confirm the install, click **Grant permissions**, then run `da doctor`. For the devtools commands start Firefox with `da start firefox`.
+The installer downloads the signed XPI and prints the command to open it (`open -a Firefox <xpi>` on macOS, `da start firefox --install <xpi>` on Windows). Confirm the install, click **Grant permissions**, then run `da doctor`. For the devtools commands start Firefox with `da start firefox`.
 
 ## What differs from Chrome
 
@@ -28,7 +28,7 @@ The installer downloads the signed XPI and prints the command to open it (`open 
 - `net` has no initiator column, and WebSocket frames are not captured.
 - While remote control is on, Firefox shows a robot icon and `navigator.webdriver` is `true` in pages; some sites treat that as a bot.
 - One automation client at a time: close other WebDriver or Marionette tools first.
-- `da start` and every command check with `lsof` that the process on the remote-control port is your browser and listens on loopback only. If not, they refuse ("port N is held by …").
+- `da start` and every command check that the process on the remote-control port is your browser, belongs to you and listens on loopback only (`lsof` on macOS and Linux, `Get-NetTCPConnection` on Windows). If not, they refuse ("port N is held by …"); without `lsof` they stop with a message.
 - `da start --restart` asks you to quit the browser yourself and waits. It never quits it for you.
 
-When several browsers are connected, pass `--browser chrome|zen|firefox` (or set `DA_BROWSER`).
+When several browsers are connected, pass `--browser chrome|brave|edge|zen|firefox` (or set `DA_BROWSER`).

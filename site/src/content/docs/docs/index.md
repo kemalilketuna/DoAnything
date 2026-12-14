@@ -39,7 +39,7 @@ Claude Code can take the skill as a plugin instead (it still needs `install.sh` 
 /plugin install doanything --marketplace kemalilketuna/DoAnything
 ```
 
-Then connect your browser: [Chrome, Brave or Edge](/docs/chrome/), or [Zen and Firefox](/docs/zen-firefox/).
+The installer ends by listing the browser steps left. Then connect your browser: [Chrome, Brave or Edge](/docs/chrome/), or [Zen and Firefox](/docs/zen-firefox/).
 
 ## Use it
 
@@ -56,6 +56,6 @@ These docs are also plain text, for an agent to read in one request:
 
 ## Update and uninstall
 
-Update: rerun the curl command (in a clone: `git pull && ./install.sh`), then reload the extension in Chrome.
+Update: rerun the install command (in a clone: `git pull && ./install.sh`, or `git pull` then `.\install.ps1` on Windows), then reload the extension in Chrome, Brave or Edge. Rerun it too after installing another browser: it registers the host only for browsers it finds.
 
-Uninstall: `~/.doanything/app/install.sh --uninstall` removes the launcher, host manifests, `da` link, skill copies and `~/.doanything/app`. Your scripts are kept. Remove the extension in the browser.
+Uninstall: `~/.doanything/app/install.sh --uninstall` removes the launcher, host manifests, `da` link, skill copies and `~/.doanything/app`. On Windows, `powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\.doanything\app\install.ps1" --uninstall` also removes the registry entries and Start Menu shortcuts. Your scripts are kept. Remove the extension in the browser.

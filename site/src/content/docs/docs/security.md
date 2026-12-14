@@ -8,7 +8,8 @@ When compatibility and security conflict, security wins. An operation DoAnything
 ## The connection
 
 - Only this extension's ID (pinned by a manifest key) can reach the native host.
-- The data directory is `0700` and the `da` socket `0600`: only your user can use them.
+- The data directory is `0700` and the `da` socket `0600`: only your user can use them. On Windows `da` talks to the host over a named pipe only your user can write to, and the data directory must be inside your user profile, whose ACL keeps it private (a `--home` or `DOANYTHING_HOME` elsewhere is refused).
+- Before `da` sends a request, the host proves it holds a secret key from the data directory (`host.key`), so a socket or pipe served by anything else gets nothing.
 - There is no page-to-extension channel: no `externally_connectable`, no web-accessible resources, no page-facing content script.
 - Every buffer has a limit. Response bodies are fetched from the browser on demand, not copied.
 - Credential headers and secret URL parameters are redacted in `da net`, `req` and `har` unless you pass `--raw`. `da inspect` never shows storage or cookie values.
@@ -21,7 +22,7 @@ When compatibility and security conflict, security wins. An operation DoAnything
 ## Requests and files
 
 - `GM_xmlhttpRequest` and `GM_download` reach only the page's own host and the hosts in `@connect`. Requests follow no redirect.
-- `@connect *` never covers localhost or private-network addresses. A request allowed only by `*` is made by the native host, which checks the address it actually connects to and sends no cookies. List a host by name to get your cookies.
+- `@connect *` never covers localhost or private-network addresses. A request allowed only by `*` is made by the native host, which checks the address it actually connects to (a name that resolves to a private address is refused) and sends no cookies. List a host by name to get your cookies.
 - `@require lib/<path>` reads only from `~/.doanything/lib` (symlinks out of it are refused). It is refused on the install page and in any script with `@downloadURL` or `@updateURL`, so a script from a link cannot read those files.
 - Other `@require` and `@resource` are https only on every redirect hop, never local addresses, capped at 2 MB, downloaded once and pinned (`#sha256=` checked). Nothing is fetched for a script that is off.
 

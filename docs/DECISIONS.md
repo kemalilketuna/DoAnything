@@ -7,7 +7,7 @@ Only the decisions taken and why. The phase plans behind them are in git history
 ### Core (phase 1)
 - **The agent writes userscripts with no approval step.** They run right away in open tabs and on every later visit.
 - **The scripts directory is the single source of truth** (`~/.doanything/scripts`). `*.user.js` means enabled, `*.user.js.disabled` means disabled. The browser UI also writes through the host, so every change takes one path.
-- **The `da` CLI talks to a Node host over a unix socket, and the host talks to the extension over native messaging.** There is no `externally_connectable`, no `web_accessible_resources` and no remote code.
+- **The `da` CLI talks to a Node host over a unix socket (a named pipe on Windows), and the host talks to the extension over native messaging.** Before `da` sends a request the host proves it holds `host.key` from the data dir. There is no `externally_connectable`, no `web_accessible_resources` and no remote code.
 - **A wrapper `AbortController` runs each script.** Re-running a script aborts the old copy, so listeners do not pile up.
 - **Node runs `.ts` directly**, so the host and CLI need no build step. The extension uses WXT, React and Tailwind.
 
@@ -21,10 +21,16 @@ Only the decisions taken and why. The phase plans behind them are in git history
 - **Gecko has no CDP, so devtools ops go through WebDriver BiDi from the native host** (the `gecko/` package). The extension cannot reach BiDi.
 - **There is one WXT extension, built twice** (`chrome-mv3`, `firefox-mv3`), rather than a second extension package.
 - **Setup is easy:** `./install.sh` plus one click, `da start` for remote control, and `da doctor` to say what is broken.
-- **Zen uses an unsigned XPI** (Zen honors `xpinstall.signatures.required=false`). Firefox release uses an AMO-signed XPI.
+- **Zen and Firefox install the release's AMO-signed XPI.** Unsigned add-ons in Zen (`xpinstall.signatures.required=false`) are opt-in, default No, only for an extension you built yourself.
 - **Ops Gecko cannot do fail with a clear error**, never a fake result: `listeners`, `ax`, `coverage`. `sources`/`source` are partial.
 - **`da start --restart` does not quit the user's browser itself:** the user quits it (Cmd+Q). `browser.close` does not quit Zen.
 - **Known risks are accepted and written down:** the remote port has no password, `navigator.webdriver` is `true`, and only one automation client can run at a time.
+
+### Windows, Brave and Edge
+- **Brave and Edge each get their own host and `--browser` name**, so all Chromium browsers can be connected at once. On macOS Brave reads Chrome's manifest folder, so the two share one launcher that tells them apart by the browser that started it.
+- **On Windows the host is registered under `HKCU`**, and the data dir must sit inside the user profile, whose ACL keeps it private; anywhere else is refused.
+- **`reg.exe` and `powershell.exe` run by absolute path**, and the Gecko port check uses `Get-NetTCPConnection` in place of `lsof`.
+- **CI runs the tests on Linux, macOS and Windows.**
 
 ### Sync
 - **The host syncs, not the extension.** Each user runs their own Cloudflare Worker + D1 (`server/`); there is no shared service.
