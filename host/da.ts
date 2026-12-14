@@ -60,7 +60,7 @@ const fail = (m: string): never => {
   throw new Fail(m);
 };
 
-let wanted: store.Browser | undefined;
+let wanted: store.Browser | undefined; // --browser / DA_BROWSER, set once by takeBrowser
 const alive = (b: store.Browser) =>
   new Promise<boolean>((r) => {
     const s = net.connect(store.sockPath(b));
@@ -69,8 +69,8 @@ const alive = (b: store.Browser) =>
   });
 const notConnected = (b?: string) => `DoAnything is not connected to ${b ?? 'a browser'}: run "da doctor"`;
 
-async function pickBrowser(): Promise<store.Browser> {
-  if (wanted) return (await alive(wanted)) ? wanted : fail(notConnected(wanted));
+async function pickBrowser(want: store.Browser | undefined): Promise<store.Browser> {
+  if (want) return (await alive(want)) ? want : fail(notConnected(want));
   const up = (await Promise.all(store.BROWSERS.map(async (b) => ((await alive(b)) ? b : null)))).filter((b) => b !== null);
   if (up.length > 1) fail(`several browsers are connected (${up.join(', ')}): pass --browser <name>`);
   return up[0] ?? fail(notConnected());
@@ -78,8 +78,8 @@ async function pickBrowser(): Promise<store.Browser> {
 
 const timeoutMs = store.requestTimeoutMs() + 2000;
 
-async function call(req: Without<ExtensionRequest, 'id'>): Promise<unknown> {
-  const b = await pickBrowser();
+async function call(req: Without<ExtensionRequest, 'id'>, browser = wanted): Promise<unknown> {
+  const b = await pickBrowser(browser);
   const path = store.sockPath(b);
   const key = store.hostKey() ?? fail(notConnected(b));
   const nonce = crypto.randomBytes(16).toString('hex');
@@ -120,7 +120,7 @@ async function call(req: Without<ExtensionRequest, 'id'>): Promise<unknown> {
         reject(
           new Fail(
             e.code === 'ENOENT' || e.code === 'ECONNREFUSED'
-              ? notConnected(wanted)
+              ? notConnected(browser)
               : e.message,
           ),
         ),
@@ -244,7 +244,7 @@ async function runDoctor(a: string[]): Promise<void> {
     read: (p) => { try { return fs.readFileSync(p, 'utf8'); } catch { return undefined; } },
     profile: defaultProfile,
     sock: alive,
-    status: async (b) => { wanted = b; try { return (await call({ op: 'status' })) as never; } catch { return undefined; } },
+    status: async (b) => { try { return (await call({ op: 'status' }, b)) as never; } catch { return undefined; } },
     remote: (await import('../gecko/launch.ts')).defaultDeps().remote,
     node: process.versions.node,
     daOnPath: !!onPath('da'),
