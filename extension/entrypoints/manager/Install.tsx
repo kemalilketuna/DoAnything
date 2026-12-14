@@ -5,7 +5,6 @@ import { shownSites } from '../../../shared/matchPattern.ts';
 import type { ScriptInfo } from '../../../shared/registry.ts';
 import { added, blindUnsafeWindow, EXT_GRANTS, isLocalRequire, loadedUrls, LOCAL_GRANTS, parseHeader, slugify, UNSAFE_WINDOW_NOTE, writeHeader } from '../../../shared/userscript.ts';
 import type { Meta } from '../../../shared/userscript.ts';
-import { readUpdates, writeUpdates } from '../../lib/status.ts';
 import { errMsg } from '../../../shared/error.ts';
 
 const MAX = 2 * 1024 * 1024;
@@ -81,12 +80,7 @@ export function Install({ url, scripts, connected, onInstalled }: Props) {
     const err = await send({ op: 'write', scriptId: id, code: kept, startOff });
     setBusy(false);
     if (err) return setError(err);
-    onInstalled(id); // the file is written: go there even if clearing the update notice fails
-    const updates = await readUpdates().catch(() => null);
-    if (updates?.[id]) {
-      delete updates[id];
-      await writeUpdates(updates).catch(() => {});
-    }
+    onInstalled(id);
   };
 
   return (

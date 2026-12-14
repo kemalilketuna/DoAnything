@@ -6,7 +6,7 @@ import { Brand, Button, Connection, ErrorBadge, Icon, ICON, Problems, ReviewChip
 import { isEverySite, isValidPattern, runsOn, shownSites, siteLabel, toPattern } from '../../../shared/matchPattern.ts';
 import type { ScriptInfo } from '../../../shared/registry.ts';
 import { SITE_URL } from '../../../shared/constants.ts';
-import { readSites, writeHeader } from '../../../shared/userscript.ts';
+import { headerVersion, isNewer, readSites, writeHeader } from '../../../shared/userscript.ts';
 import { Editor } from './Editor';
 import { Install } from './Install';
 
@@ -212,7 +212,8 @@ function ScriptList({ scripts, connected, toggle, q }: { scripts: ScriptInfo[]; 
                     </a>
                     <span className="measured block truncate text-sm text-muted">{s.id}.user.js</span>
                     <ReviewChip code={s.code} className="mt-1" />
-                    {updates[s.id] && (
+                    {/* a notice the installed code already caught up with is stale: the daily check rewrites them all */}
+                    {updates[s.id] && isNewer(updates[s.id]!.version, headerVersion(s.code)) && (
                       <a href={href('install?url=' + encodeURIComponent(updates[s.id]!.url))} className="link mt-1 block w-fit text-sm text-accent">
                         Review version {updates[s.id]!.version}
                       </a>
