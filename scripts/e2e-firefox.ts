@@ -12,6 +12,8 @@ import { promisify } from 'node:util';
 import { HOST_NAME } from '../shared/constants.ts';
 import { dataDirIn } from '../shared/home.ts';
 import { connectBidi, newSession } from '../gecko/bidi.ts';
+import { APPS } from '../gecko/apps.ts';
+import { geckoManifestDir } from '../host/layout.ts';
 import { check, eq, results, until } from './harness.ts';
 
 const repo = path.resolve(import.meta.dirname, '..');
@@ -24,7 +26,7 @@ const execP = promisify(execFile);
 const sleepSync = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
 // ---- the one thing touched outside the temp dir: the real Gecko native manifest ----
-const realNm = mac ? path.join(os.homedir(), 'Library', 'Application Support', 'Mozilla', 'NativeMessagingHosts') : path.join(os.homedir(), '.mozilla', 'native-messaging-hosts');
+const realNm = geckoManifestDir(os.homedir());
 const realManifest = path.join(realNm, `${HOST_NAME}.json`);
 const createdDirs: string[] = []; // outermost first
 let wroteManifest = false;
@@ -134,7 +136,7 @@ try {
     'user_pref("extensions.webextOptionalPermissionPrompts", false);', // no doorhanger for permissions.request
     '',
   ].join('\n'));
-  const root = path.join(home, mac ? 'Library/Application Support/zen' : '.zen');
+  const root = path.join(home, mac ? APPS.zen.mac.root : APPS.zen.linux.root);
   fs.mkdirSync(root, { recursive: true });
   fs.writeFileSync(path.join(root, 'profiles.ini'), `[Profile0]\nName=e2e\nIsRelative=0\nPath=${profile}\nDefault=1\n`);
   const env = { ...process.env, DOANYTHING_HOME: dataDir };
@@ -142,7 +144,7 @@ try {
   await node(path.join(repo, 'host/install.ts'), '--home', home, '--allow-unsigned');
 
   // ---- the real manifest, temporarily; its path is the launcher inside the temp home ----
-  const tempManifest = path.join(home, mac ? 'Library/Application Support/Mozilla/NativeMessagingHosts' : '.mozilla/native-messaging-hosts', `${HOST_NAME}.json`);
+  const tempManifest = path.join(geckoManifestDir(home), `${HOST_NAME}.json`);
   const manifestText = fs.readFileSync(tempManifest);
   if (!JSON.parse(String(manifestText)).path.startsWith(tmp)) throw new Error('manifest path is not inside the temp home');
   for (const d of missing) { fs.mkdirSync(d); createdDirs.push(d); }
