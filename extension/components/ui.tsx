@@ -6,7 +6,7 @@ import type { Status } from '../../shared/registry.ts';
 import { siteLabel } from '../../shared/matchPattern.ts';
 import { fromLink, readReview } from '../../shared/userscript.ts';
 
-// The mark: the `*` wildcard of a match pattern on a sticker, star smaller than in the favicon and toolbar icon. Same drawing as assets/logo-page.svg.
+// The mark: the `*` wildcard of a match pattern on a sticker. Same drawing as assets/logo.svg and public/icon-*.png.
 export function Logo({ size = 22 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 128 128" aria-hidden className="shrink-0">
