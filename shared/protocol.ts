@@ -73,6 +73,7 @@ export const EXTENSION_OPS = [
 export type GmFetchReq = { method: string; url: string; headers: [string, string][]; body?: { text?: string; b64?: string }; timeout: number };
 export type GmFetchResult = { status: number; statusText: string; finalUrl: string; headers: string; mime: string; chunks: number };
 export const GM_CHUNK = 589_824; // a multiple of 3, so chunks' base64 strings concatenate
+export const GM_MAX_BODY = 16 * 1024 * 1024; // the same cap whether the extension or the host fetches
 
 // extension -> host
 export type HostRequest =

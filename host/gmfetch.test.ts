@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { GM_CHUNK } from '../shared/protocol.ts';
 import { MAX_NATIVE_MESSAGE } from './assets.ts';
-import { gmAbort, gmChunk, gmFetch, MAX_BODY } from './gmfetch.ts';
+import { gmAbort, gmChunk, gmFetch } from './gmfetch.ts';
+import { GM_MAX_BODY } from '../shared/protocol.ts';
 
 const req = (url: string, o: object = {}) => ({ method: 'GET', url, headers: [] as [string, string][], timeout: 0, ...o });
 const pub = async () => ['93.184.216.34'];
@@ -44,7 +45,7 @@ test('forbidden request headers are dropped', async () => {
 });
 
 test('a body over the cap is refused', async () => {
-  const big = new ReadableStream({ pull: (c) => c.enqueue(new Uint8Array(MAX_BODY / 4 + 1)) });
+  const big = new ReadableStream({ pull: (c) => c.enqueue(new Uint8Array(GM_MAX_BODY / 4 + 1)) });
   await assert.rejects(gmFetch('k7', req('https://x.example.org/'), reply(big), pub), /response is over/);
 });
 

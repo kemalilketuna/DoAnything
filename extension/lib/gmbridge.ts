@@ -1,5 +1,6 @@
 import { connectVia } from '../../shared/gm.ts';
 import { errMsg } from '../../shared/error.ts';
+import { GM_MAX_BODY } from '../../shared/protocol.ts';
 import type { GmFetchReq, GmFetchResult } from '../../shared/protocol.ts';
 import type { Status } from '../../shared/registry.ts';
 import { isValidId, parseHeader, VALUE_GRANTS } from '../../shared/userscript.ts';
@@ -99,7 +100,6 @@ export function initGmBridge(getScripts: () => Promise<Status['scripts']>, hostR
         valuePorts.get(id)?.delete(p);
       }
     });
-  const MAX_BODY = 16 * 1024 * 1024;
   const b64 = (u8: Uint8Array) => {
     let s = '';
     for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode(...u8.subarray(i, i + 0x8000));
@@ -212,15 +212,15 @@ export function initGmBridge(getScripts: () => Promise<Status['scripts']>, hostR
           const r = await fetch(url, { method: String(q.method || 'GET'), headers, body, credentials: q.anonymous ? 'omit' : 'include', signal: ac.signal, redirect: 'error' }).catch((e) => {
             throw ac.signal.aborted ? e : new Error(`request failed (redirects are not followed): ${errMsg(e)}`);
           });
-          // read in pieces and stop past MAX_BODY, so a huge answer never sits whole in the worker's memory
+          // read in pieces and stop past GM_MAX_BODY, so a huge answer never sits whole in the worker's memory
           const parts: Uint8Array<ArrayBuffer>[] = [];
           let n = 0;
           for (const rd = r.body?.getReader(); rd; ) {
             const { done, value } = await rd.read();
             if (done) break;
-            if ((n += value.length) > MAX_BODY) {
+            if ((n += value.length) > GM_MAX_BODY) {
               void rd.cancel().catch(() => {});
-              throw new Error(`response is over ${MAX_BODY} bytes`);
+              throw new Error(`response is over ${GM_MAX_BODY} bytes`);
             }
             parts.push(value);
           }

@@ -2,11 +2,10 @@
 // checked (a worker cannot see it, so a name that re-resolves to 10.x would get through). No cookies, no redirects.
 import { isLocalHost } from '../shared/gm.ts';
 import { errMsg } from '../shared/error.ts';
-import { GM_CHUNK } from '../shared/protocol.ts';
+import { GM_CHUNK, GM_MAX_BODY } from '../shared/protocol.ts';
 import type { GmFetchReq, GmFetchResult } from '../shared/protocol.ts';
 import { pinnedFetch, resolveAll } from './assets.ts';
 
-export const MAX_BODY = 16 * 1024 * 1024;
 const MAX_MS = 120_000;
 // What fetch() refuses to send; a script setting one gets it dropped, as in the extension.
 const FORBIDDEN = /^(accept-charset|accept-encoding|access-control-request-.*|connection|content-length|cookie2?|date|dnt|expect|host|keep-alive|origin|referer|te|trailer|transfer-encoding|upgrade|via|proxy-.*|sec-.*)$/i;
@@ -61,7 +60,7 @@ export async function gmFetch(key: string, q: GmFetchReq, fetchImpl: typeof fetc
     let n = 0;
     try {
       for await (const c of r.body ?? []) {
-        if ((n += c.length) > MAX_BODY) throw new Error(`response is over ${MAX_BODY} bytes`);
+        if ((n += c.length) > GM_MAX_BODY) throw new Error(`response is over ${GM_MAX_BODY} bytes`);
         if ((used += c.length) > BUDGET) throw (void (used -= c.length), new Error('too many large @connect * responses at once; try again'));
         parts.push(Buffer.from(c));
       }
