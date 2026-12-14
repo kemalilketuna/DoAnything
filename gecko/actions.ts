@@ -1,5 +1,5 @@
 import { checkNavUrl, clickedAt, covered, HIT, NAV_TIMEOUT_ERROR, NAV_TIMEOUT_MS, noBox, noMatch, waitExpression, waitLimit } from '../shared/page.ts';
-import { type ACTION_OPS, type ExtensionRequest } from '../shared/protocol.ts';
+import { unknownOp, type ACTION_OPS, type ExtensionRequest } from '../shared/protocol.ts';
 import { keyActions } from './keys.ts';
 import { evaluate, unwrap, type Gecko, type Located } from './session.ts';
 
@@ -82,7 +82,8 @@ export function handleActions(g: Gecko, req: Req, loc: Located): Promise<unknown
       case 'type': return type(g, context, req.selector, req.text);
       case 'key': return key(g, context, req.key);
       case 'nav': return nav(g, context, req.url);
-      default: return wait(g, context, req.selector, req.ms);
+      case 'wait': return wait(g, context, req.selector, req.ms);
+      default: return unknownOp(req);
     }
   });
 }

@@ -1,6 +1,6 @@
 import { keyEvents } from '../../shared/keys.ts';
 import { checkNavUrl, clickedAt, covered, HIT, NAV_TIMEOUT_ERROR, NAV_TIMEOUT_MS, noBox, waitExpression, waitLimit } from '../../shared/page.ts';
-import { ACTION_OPS } from '../../shared/protocol.ts';
+import { ACTION_OPS, unknownOp } from '../../shared/protocol.ts';
 import type { ExtensionRequest } from '../../shared/protocol.ts';
 import { evaluate, nodeOf, withSession } from './cdp.ts';
 import type { CdpSession } from './cdp.ts';
@@ -100,7 +100,8 @@ export async function handleActions(req: Req, tabId: number): Promise<unknown> {
       case 'type': return type(s, req.selector, req.text);
       case 'key': return key(s, req.key);
       case 'nav': return nav(s, req.url);
-      default: return wait(s, req.selector, req.ms);
+      case 'wait': return wait(s, req.selector, req.ms);
+      default: return unknownOp(req);
     }
   });
 }

@@ -1,7 +1,7 @@
 import { cap, frameUrls, inspectReport, pickScript, PAGE_INFO, readSource, sourceLine } from '../shared/page.ts';
 import { decodeBase64 } from '../shared/netlog.ts';
 import type { Script as BaseScript } from '../shared/page.ts';
-import { type INSPECT_OPS, type ExtensionRequest } from '../shared/protocol.ts';
+import { unknownOp, type INSPECT_OPS, type ExtensionRequest } from '../shared/protocol.ts';
 import { evaluate, type Gecko, type Located, type Tab } from './session.ts';
 import { getData } from './watch.ts';
 import { errMsg } from '../shared/error.ts';
@@ -84,7 +84,8 @@ export function handleInspect(g: Gecko, req: Req, loc: Located): Promise<unknown
       case 'inspect': return inspect(g, s.context);
       case 'shot': return `data:image/png;base64,${(await g.send('browsingContext.captureScreenshot', { context: s.context })).data}`;
       case 'sources': return cap([NOTE, ...(await scripts(g, s.context)).map(sourceLine)].join('\n'));
-      default: return source(g, s, req.query, req.grep, req.lines);
+      case 'source': return source(g, s, req.query, req.grep, req.lines);
+      default: return unknownOp(req);
     }
   });
 }

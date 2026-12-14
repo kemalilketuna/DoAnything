@@ -72,6 +72,11 @@ export const EXTENSION_OPS = [
 // of chunks; the body (base64, GM_CHUNK raw bytes each, under Chrome's 1 MB host->extension cap) is pulled with `gmchunk`.
 export type GmFetchReq = { method: string; url: string; headers: [string, string][]; body?: { text?: string; b64?: string }; timeout: number };
 export type GmFetchResult = { status: number; statusText: string; finalUrl: string; headers: string; mime: string; chunks: number };
+// The end of an exhaustive switch over ops: a new op the switch misses fails to compile, and a forged one fails here.
+export function unknownOp(req: never): never {
+  throw new Error(`unknown op: ${(req as { op?: unknown }).op}`);
+}
+
 export const GM_CHUNK = 589_824; // a multiple of 3, so chunks' base64 strings concatenate
 export const GM_MAX_BODY = 16 * 1024 * 1024; // the same cap whether the extension or the host fetches
 

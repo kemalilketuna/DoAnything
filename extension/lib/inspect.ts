@@ -3,7 +3,7 @@ import type { AXNode } from '../../shared/ax.ts';
 import { formatCoverage } from '../../shared/coverage.ts';
 import { cap, frameUrls, inspectReport, pickScript, PAGE_INFO, readSource, sourceLine } from '../../shared/page.ts';
 import type { Script } from '../../shared/page.ts';
-import { INSPECT_OPS } from '../../shared/protocol.ts';
+import { INSPECT_OPS, unknownOp } from '../../shared/protocol.ts';
 import type { ExtensionRequest } from '../../shared/protocol.ts';
 import { evaluate, nodeOf, withSession } from './cdp.ts';
 import type { CdpSession } from './cdp.ts';
@@ -188,7 +188,8 @@ export async function handleInspect(req: Req, tab: chrome.tabs.Tab): Promise<unk
       case 'ax': return ax(s, req.selector);
       case 'sources': return withDebugger(s, async (sc) => cap(sc.map(sourceLine).join('\n') || '(no scripts)'));
       case 'source': return source(s, req.query, req.grep, req.lines);
-      default: return coverage(s, req.action);
+      case 'coverage': return coverage(s, req.action);
+      default: return unknownOp(req);
     }
   });
 }
