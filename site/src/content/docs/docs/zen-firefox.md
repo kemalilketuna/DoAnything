@@ -7,7 +7,7 @@ Userscripts work the same as in Chrome. The devtools commands (`watch`, `net`, `
 
 ## Zen
 
-`install.sh` installs the release's signed XPI. It asks "Allow unsigned add-ons in Zen? [y/N]"; the default is no, and you need yes only for an extension you built yourself (`install.sh --uninstall` reverts it). Then it runs:
+`install.sh` installs the release's signed XPI. It asks "Allow unsigned add-ons in Zen? [y/N]"; the default is no; yes sets `xpinstall.signatures.required=false` in your Zen profile, and you need it only for an extension you built yourself (`install.sh --uninstall` reverts it). Then it runs:
 
 ```sh
 da start zen --restart --install <xpi>

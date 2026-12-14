@@ -6,7 +6,7 @@ description: Load the DoAnything extension in Chrome, Brave or Edge and allow us
 The installer registers the native host for every Chromium browser it finds. On macOS it opens the extensions page (Brave first, then Chrome, then Edge when several are installed) and shows the extension folder; on Windows `install.ps1` opens the extensions page and Explorer (Brave first, then Chrome, then Edge when several are installed); on Linux it opens the folder. Then, once per browser:
 
 1. Open `chrome://extensions` (`brave://extensions`, `edge://extensions`) and turn on **Developer mode** (top right; in Edge, the left sidebar).
-2. Click **Load unpacked** and pick the folder the installer prints: `~/.doanything/app/extension/.output/chrome-mv3` (Windows: `%USERPROFILE%\.doanything\app\extension\.output\chrome-mv3`; in a clone: `extension/.output/chrome-mv3`).
+2. Click **Load unpacked** and pick the folder the installer prints: `~/.doanything/app/extension/.output/chrome-mv3` (Windows: `%USERPROFILE%\.doanything\app\extension\.output\chrome-mv3`; in a clone: `extension/.output/chrome-mv3`, on Windows `extension\.output\chrome-mv3`).
 3. Open the extension's **Details** and turn on **Allow User Scripts**.
 
 Run `da doctor`: every line for your browser should be `✓`, and `da tabs` lists your open tabs.
@@ -15,7 +15,7 @@ Run `da doctor`: every line for your browser should be `✓`, and `da tabs` list
 
 Brave and Edge each get their own host, so all three can be connected at once. Pass `--browser chrome|brave|edge` (or set `DA_BROWSER`) to pick one.
 
-Where Brave looks for the host: on Windows the `HKCU\Software\Chromium\NativeMessagingHosts` key (Brave does not read a Brave-named key; a Chromium build installed next to it reads the same one), on Linux `~/.config/BraveSoftware/Brave-Browser/NativeMessagingHosts`, on macOS Chrome's folder, where Brave and Chrome share one launcher that tells them apart by the browser that started it.
+Where Brave looks for the host: on Windows the `HKCU\Software\Chromium\NativeMessagingHosts` key (Brave does not read a Brave-named key; a Chromium build installed next to it reads the same one), on Linux `~/.config/BraveSoftware/Brave-Browser/NativeMessagingHosts`, on macOS Chrome's folder (`~/Library/Application Support/Google/Chrome/NativeMessagingHosts`), where Brave and Chrome share one launcher that tells them apart by the browser that started it.
 
 ## The debugging bar
 
