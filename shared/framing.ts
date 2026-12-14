@@ -46,3 +46,20 @@ export function createFrameDecoder(onMessage: (msg: unknown) => void): { push(ch
     },
   };
 }
+
+// The CLI socket's wire format: one JSON object per '\n'-terminated line. `onLine` returning true stops reading
+// the rest of the chunk (the caller has closed the socket).
+export function createLineDecoder(onLine: (line: string) => boolean | void): { push(chunk: string): void } {
+  let buf = '';
+  return {
+    push(chunk) {
+      buf += chunk;
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, i);
+        buf = buf.slice(i + 1);
+        if (onLine(line) === true) return;
+      }
+    },
+  };
+}

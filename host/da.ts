@@ -10,6 +10,7 @@ import { blindUnsafeWindow, parseHeader, UNSAFE_WINDOW_NOTE, VERDICTS, writeHead
 import { checkUrl, conflictIds, gatedList, syncConfigured, lockedSync, readStatus, writeConfig, type Summary } from './sync.ts';
 import { clean } from '../shared/clean.ts';
 import { errMsg } from '../shared/error.ts';
+import { createLineDecoder } from '../shared/framing.ts';
 
 const HELP = `da - DoAnything CLI
   da tabs                      list tabs: id<TAB>url<TAB>title
@@ -84,32 +85,29 @@ async function call(req: Record<string, unknown>): Promise<unknown> {
   const want = Buffer.from(store.proof(key, nonce));
   return new Promise((resolve, reject) => {
     const sock = net.connect(path);
-    let buf = '';
     let trusted = false;
     const timer = setTimeout(() => (sock.destroy(), reject(new Fail('timeout waiting for the host'))), timeoutMs);
     const done = (f: () => void) => (clearTimeout(timer), sock.destroy(), f());
     sock.setEncoding('utf8');
     // Nothing of the request goes out until the other end proves it holds our host key.
     sock.on('connect', () => sock.write(JSON.stringify({ hello: nonce }) + '\n'));
-    sock.on('data', (d: string) => {
-      buf += d;
-      let i;
-      while ((i = buf.indexOf('\n')) >= 0) {
-        const line = buf.slice(0, i);
-        buf = buf.slice(i + 1);
-        if (trusted) {
-          const r = JSON.parse(line);
-          return done(() => (r.ok ? resolve(r.result) : reject(new Fail(String(r.error)))));
-        }
-        let got: unknown;
-        try { got = JSON.parse(line).proof; } catch {}
-        const g = Buffer.from(typeof got === 'string' ? got : '');
-        if (g.length !== want.length || !crypto.timingSafeEqual(g, want))
-          return done(() => reject(new Fail(`${path} is not answered by this DoAnything host (an older host, or another program); reload the extension to restart it, then run "da doctor"`)));
-        trusted = true;
-        sock.write(JSON.stringify({ id: 1, ...req }) + '\n');
+    const lines = createLineDecoder((line) => {
+      if (trusted) {
+        const r = JSON.parse(line);
+        done(() => (r.ok ? resolve(r.result) : reject(new Fail(String(r.error)))));
+        return true;
       }
+      let got: unknown;
+      try { got = JSON.parse(line).proof; } catch {}
+      const g = Buffer.from(typeof got === 'string' ? got : '');
+      if (g.length !== want.length || !crypto.timingSafeEqual(g, want)) {
+        done(() => reject(new Fail(`${path} is not answered by this DoAnything host (an older host, or another program); reload the extension to restart it, then run "da doctor"`)));
+        return true;
+      }
+      trusted = true;
+      sock.write(JSON.stringify({ id: 1, ...req }) + '\n');
     });
+    sock.on('data', (d: string) => lines.push(d));
     sock.on('error', (e: NodeJS.ErrnoException) =>
       done(() =>
         reject(

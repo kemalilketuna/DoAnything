@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { encodeFrame, createFrameDecoder, MAX_FRAME } from './framing.ts';
+import { encodeFrame, createFrameDecoder, createLineDecoder, MAX_FRAME } from './framing.ts';
 
 const collect = () => {
   const got: unknown[] = [];
@@ -63,4 +63,13 @@ test('large frame in 64 KB chunks', () => {
   for (let i = 0; i < f.length; i += 65536) d.push(f.subarray(i, i + 65536));
   assert.equal(got.length, 1);
   assert.equal((got[0] as typeof msg).data.length, msg.data.length);
+});
+
+test('line decoder joins split chunks and stops when asked', () => {
+  const got: string[] = [];
+  const d = createLineDecoder((l) => (got.push(l), l === 'stop'));
+  d.push('{"a":');
+  d.push('1}\n{"b"');
+  d.push(':2}\nstop\nafter\n');
+  assert.deepEqual(got, ['{"a":1}', '{"b":2}', 'stop']);
 });

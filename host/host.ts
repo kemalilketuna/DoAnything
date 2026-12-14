@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import net from 'node:net';
-import { createFrameDecoder, encodeFrame } from '../shared/framing.ts';
+import { createFrameDecoder, createLineDecoder, encodeFrame } from '../shared/framing.ts';
 import { DEVTOOLS_OPS, EXTENSION_OPS } from '../shared/protocol.ts';
 import type { LocateResult, Push, ScriptFile } from '../shared/protocol.ts';
 import { gmAbort, gmChunk, gmFetch } from './gmfetch.ts';
@@ -174,41 +174,35 @@ const decoder = createFrameDecoder((msg) => {
 const sockets = new Set<net.Socket>();
 const server = net.createServer((sock) => {
   sockets.add(sock);
-  let buf = '';
   sock.setEncoding('utf8');
-  sock.on('data', (d: string) => {
-    buf += d;
-    let i;
-    while ((i = buf.indexOf('\n')) >= 0) {
-      const line = buf.slice(0, i);
-      buf = buf.slice(i + 1);
-      let req: { id?: unknown; op?: string; [k: string]: unknown };
-      try {
-        req = JSON.parse(line);
-      } catch {
-        reply(sock, { id: null, ok: false, error: 'bad json' });
-        continue;
-      }
-      // da's handshake: prove we hold the key before it trusts this socket (store.hostKey).
-      if (typeof req.hello === 'string' && req.hello.length <= 64) {
-        reply(sock, { proof: store.proof(KEY, req.hello) });
-        continue;
-      }
-      if (!(EXTENSION_OPS as readonly string[]).includes(String(req.op))) {
-        reply(sock, { id: req.id, ok: false, error: `unknown op: ${req.op}` });
-        continue;
-      }
-      const id = nextId++;
-      const timer = setTimeout(() => settle(id, { ok: false, error: 'timeout: the extension did not answer' }), timeoutMs);
-      pending.set(id, { sock, cliId: req.id, timer });
-      if (isChromium || !(DEVTOOLS_OPS as readonly string[]).includes(String(req.op))) send({ ...req, id });
-      else
-        void driver
-          .then((d) => d!.handle(req))
-          .then((result) => settle(id, { ok: true, result: result ?? null }))
-          .catch((e) => settle(id, { ok: false, error: errMsg(e) }));
+  const lines = createLineDecoder((line) => {
+    let req: { id?: unknown; op?: string; [k: string]: unknown };
+    try {
+      req = JSON.parse(line);
+    } catch {
+      reply(sock, { id: null, ok: false, error: 'bad json' });
+      return;
     }
+    // da's handshake: prove we hold the key before it trusts this socket (store.hostKey).
+    if (typeof req.hello === 'string' && req.hello.length <= 64) {
+      reply(sock, { proof: store.proof(KEY, req.hello) });
+      return;
+    }
+    if (!(EXTENSION_OPS as readonly string[]).includes(String(req.op))) {
+      reply(sock, { id: req.id, ok: false, error: `unknown op: ${req.op}` });
+      return;
+    }
+    const id = nextId++;
+    const timer = setTimeout(() => settle(id, { ok: false, error: 'timeout: the extension did not answer' }), timeoutMs);
+    pending.set(id, { sock, cliId: req.id, timer });
+    if (isChromium || !(DEVTOOLS_OPS as readonly string[]).includes(String(req.op))) send({ ...req, id });
+    else
+      void driver
+        .then((d) => d!.handle(req))
+        .then((result) => settle(id, { ok: true, result: result ?? null }))
+        .catch((e) => settle(id, { ok: false, error: errMsg(e) }));
   });
+  sock.on('data', (d: string) => lines.push(d));
   const drop = () => {
     sockets.delete(sock);
     for (const [id, p] of pending) if (p.sock === sock) (clearTimeout(p.timer), pending.delete(id));
