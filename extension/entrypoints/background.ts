@@ -16,6 +16,7 @@ import { errMsg } from '../../shared/error.ts';
 import { checkNavUrl, NAV_TIMEOUT_ERROR, NAV_TIMEOUT_MS } from '../../shared/page.ts';
 import { readStatus, STATUS_KEY, writeUpdates } from '../lib/status.ts';
 import type { Updates } from '../lib/status.ts';
+import type { Action } from '../lib/messages.ts';
 
 const log = (...a: unknown[]) => console.warn('[da]', ...a);
 
@@ -314,18 +315,26 @@ export default defineBackground(() => {
   });
 
   // ---- UI bridge (own extension pages only) ----
-  chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  // Coerced again: only our own pages get here, but the message is still data from another context.
+  function uiAction(msg: Action): Promise<unknown> | null {
+    switch (msg?.op) {
+      case 'reconnect': return reconnect();
+      case 'write': return hostRequest({ op: 'write', scriptId: String(msg.scriptId), code: String(msg.code), startOff: msg.startOff === true });
+      case 'setEnabled': return hostRequest({ op: 'setEnabled', scriptId: String(msg.scriptId), enabled: !!msg.enabled });
+      case 'remove': return hostRequest({ op: 'remove', scriptId: String(msg.scriptId) });
+      case 'useVersion': return hostRequest({ op: 'useVersion', scriptId: String(msg.scriptId), version: Number(msg.version) });
+      case 'writeLib': return hostRequest({ op: 'writeLib', name: String(msg.name), code: String(msg.code) });
+      case 'menus': return inWorld(Number(msg.tabId), String(msg.scriptId), 'globalThis.__daMenu?.list() ?? []');
+      case 'runMenu': return inWorld(Number(msg.tabId), String(msg.scriptId), `void globalThis.__daMenu?.run(${Number(msg.cmd)})`);
+      default:
+        msg satisfies never;
+        return null;
+    }
+  }
+  chrome.runtime.onMessage.addListener((msg: Action, sender, sendResponse) => {
     if (sender.id !== chrome.runtime.id || !sender.url?.startsWith(chrome.runtime.getURL(''))) return false;
-    let job: Promise<unknown>;
-    if (msg?.op === 'reconnect') job = reconnect();
-    else if (msg?.op === 'write') job = hostRequest({ op: 'write', scriptId: String(msg.scriptId), code: String(msg.code), startOff: msg.startOff === true });
-    else if (msg?.op === 'setEnabled') job = hostRequest({ op: 'setEnabled', scriptId: String(msg.scriptId), enabled: !!msg.enabled });
-    else if (msg?.op === 'remove') job = hostRequest({ op: 'remove', scriptId: String(msg.scriptId) });
-    else if (msg?.op === 'useVersion') job = hostRequest({ op: 'useVersion', scriptId: String(msg.scriptId), version: Number(msg.version) });
-    else if (msg?.op === 'writeLib') job = hostRequest({ op: 'writeLib', name: String(msg.name), code: String(msg.code) });
-    else if (msg?.op === 'menus') job = inWorld(Number(msg.tabId), String(msg.scriptId), 'globalThis.__daMenu?.list() ?? []');
-    else if (msg?.op === 'runMenu') job = inWorld(Number(msg.tabId), String(msg.scriptId), `void globalThis.__daMenu?.run(${Number(msg.cmd)})`);
-    else return false;
+    const job = uiAction(msg);
+    if (!job) return false;
     job.then(
       (result) => sendResponse({ ok: true, result }),
       (e) => sendResponse({ ok: false, error: errMsg(e) }),

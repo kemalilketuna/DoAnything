@@ -3,20 +3,22 @@ import type { Status } from '../../shared/registry.ts';
 import { errMsg } from '../../shared/error.ts';
 import { readStatus, readUpdates, STATUS_KEY, UPDATES_KEY } from '../lib/status.ts';
 import type { Updates } from '../lib/status.ts';
+import type { Action } from '../lib/messages.ts';
 
-export type Action =
-  | { op: 'write'; scriptId: string; code: string; startOff?: boolean }
-  | { op: 'setEnabled'; scriptId: string; enabled: boolean }
-  | { op: 'remove'; scriptId: string }
-  | { op: 'useVersion'; scriptId: string; version: number }
-  | { op: 'writeLib'; name: string; code: string }
-  | { op: 'reconnect' };
+export type { Action } from '../lib/messages.ts';
+
+// The background's answer; its error text becomes the thrown Error.
+export async function request<T = unknown>(action: Action): Promise<T> {
+  const r = await chrome.runtime.sendMessage(action);
+  if (!r?.ok) throw new Error(r?.error ?? 'no response from background');
+  return r.result;
+}
 
 // Resolves with the error text (or null on success); never throws.
 export async function send(action: Action): Promise<string | null> {
   try {
-    const r = await chrome.runtime.sendMessage(action);
-    return r?.ok ? null : (r?.error ?? 'no response from background');
+    await request(action);
+    return null;
   } catch (e) {
     return errMsg(e);
   }

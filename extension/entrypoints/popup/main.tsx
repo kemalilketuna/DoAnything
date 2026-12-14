@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import '~/assets/tailwind.css';
-import { send, useStatus } from '~/components/api';
+import { request, send, useStatus } from '~/components/api';
 import { Brand, Button, Connection, ErrorBadge, Icon, ICON, Problems, Sites, ThemeToggle, Toggle } from '~/components/ui';
 import { runsHere, shownSites } from '../../../shared/matchPattern.ts';
 import type { ScriptInfo } from '../../../shared/registry.ts';
@@ -39,7 +39,7 @@ function App() {
     setMenus([]);
     if (!menuScript || tab.id == null) return;
     let alive = true; // a slow answer for the script opened before must not show under this one
-    chrome.runtime.sendMessage({ op: 'menus', tabId: tab.id, scriptId: menuScript }).then((r) => alive && r?.ok && setMenus(r.result), () => {});
+    request<[number, string][]>({ op: 'menus', tabId: tab.id, scriptId: menuScript }).then((m) => alive && setMenus(m), () => {});
     return () => void (alive = false);
   }, [menuScript, tab.id]);
   if (!status) return null;
@@ -134,7 +134,7 @@ function App() {
                 {expanded && (
                   <div id={`act-${s.id}`} role="group" aria-label={`${s.name} actions`} className="border-t border-rule bg-paper-3 py-1">
                     {menus.map(([cmd, name]) => (
-                      <Action key={cmd} icon={ICON.play} label={name} onClick={() => chrome.runtime.sendMessage({ op: 'runMenu', tabId: tab.id, scriptId: s.id, cmd }).then(() => close(), () => {})} />
+                      <Action key={cmd} icon={ICON.play} label={name} onClick={() => request({ op: 'runMenu', tabId: tab.id!, scriptId: s.id, cmd }).then(() => close(), () => {})} />
                     ))}
                     {menus.length > 0 && <hr className="mx-4 my-1 border-rule" />}
                     {!onlyHere && site && (
