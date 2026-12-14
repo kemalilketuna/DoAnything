@@ -12,7 +12,7 @@ import { Readable } from 'node:stream';
 import { isLocalHost } from '../shared/gm.ts';
 import { isLocalRequire, parseHeader } from '../shared/userscript.ts';
 import { libFile, MAX_FILE } from './store.ts';
-import type { ScriptFile } from '../shared/protocol.ts';
+import type { Push, ScriptFile } from '../shared/protocol.ts';
 import { homeDir } from '../shared/home.ts';
 import { errMsg } from '../shared/error.ts';
 
@@ -24,6 +24,19 @@ export function fitMessage(s: ScriptFile): ScriptFile {
   const n = Buffer.byteLength(JSON.stringify(s));
   if (n <= MAX_NATIVE_MESSAGE) return s;
   return { id: s.id, enabled: s.enabled, code: '', error: `script and its files are ${Math.round(n / 1000)} KB; the limit is ${MAX_NATIVE_MESSAGE / 1000} KB` };
+}
+// One push as native messages under the cap (each script already passed fitMessage). Every message but the last is
+// `partial`; an empty list is still one message, which tells the extension there are no scripts.
+export function pushMessages(scripts: ScriptFile[], max = MAX_NATIVE_MESSAGE): Push[] {
+  const batches: ScriptFile[][] = [[]];
+  let size = 0;
+  for (const s of scripts) {
+    const n = Buffer.byteLength(JSON.stringify(s)) + 1;
+    if (size + n > max && batches.at(-1)!.length) (batches.push([]), (size = 0));
+    batches.at(-1)!.push(s);
+    size += n;
+  }
+  return batches.map((b, i) => (i < batches.length - 1 ? { op: 'scripts', scripts: b, partial: true } : { op: 'scripts', scripts: b }));
 }
 const RETRY_MS = 60_000;
 

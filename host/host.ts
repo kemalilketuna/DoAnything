@@ -2,9 +2,9 @@ import fs from 'node:fs';
 import net from 'node:net';
 import { createFrameDecoder, createLineDecoder, encodeFrame } from '../shared/framing.ts';
 import { DEVTOOLS_OPS, EXTENSION_OPS, unknownOp } from '../shared/protocol.ts';
-import type { ExtensionRequest, HostRequest, LocateResult, Push, ScriptFile } from '../shared/protocol.ts';
+import type { ExtensionRequest, HostRequest, LocateResult } from '../shared/protocol.ts';
 import { gmAbort, gmChunk, gmFetch } from './gmfetch.ts';
-import { fitMessage, MAX_NATIVE_MESSAGE, withAssets } from './assets.ts';
+import { fitMessage, pushMessages, withAssets } from './assets.ts';
 import * as store from './store.ts';
 import { lockedSync, syncConfigured } from './sync.ts';
 import { errMsg } from '../shared/error.ts';
@@ -39,19 +39,7 @@ function push(): void {
   const key = JSON.stringify(scripts);
   if (key === lastPushed) return;
   lastPushed = key;
-  const batches: ScriptFile[][] = [[]];
-  let size = 0;
-  for (const s of scripts) {
-    const n = Buffer.byteLength(JSON.stringify(s)) + 1;
-    if (size + n > MAX_NATIVE_MESSAGE && batches.at(-1)!.length) (batches.push([]), (size = 0));
-    batches.at(-1)!.push(s);
-    size += n;
-  }
-  batches.forEach((b, i) => {
-    const msg: Push = { op: 'scripts', scripts: b };
-    if (i < batches.length - 1) msg.partial = true;
-    send(msg);
-  });
+  for (const msg of pushMessages(scripts)) send(msg);
 }
 function safePush(): void {
   try {

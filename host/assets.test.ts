@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { download, fitMessage, MAX_NATIVE_MESSAGE, withAssets } from './assets.ts';
+import { download, fitMessage, MAX_NATIVE_MESSAGE, pushMessages, withAssets } from './assets.ts';
 
 let home: string;
 beforeEach(() => {
@@ -176,6 +176,15 @@ test('a script too large for one native message goes without its code', () => {
   assert.match(out.error!, /KB; the limit is 900 KB/);
   const many = { ...big, versions: { active: 1, list: Array.from({ length: 20_000 }, (_, i) => ({ id: i, at: i, code: 'x'.repeat(100) })) } } as never;
   assert.ok(Buffer.byteLength(JSON.stringify(fitMessage(many))) < MAX_NATIVE_MESSAGE);
+});
+
+test('a push is split into partial messages under the cap, in order', () => {
+  assert.deepEqual(pushMessages([]), [{ op: 'scripts', scripts: [] }]);
+  const s = (id: string) => ({ id, enabled: true, code: 'x'.repeat(40) });
+  const one = Buffer.byteLength(JSON.stringify(s('a'))) + 1;
+  const msgs = pushMessages([s('a'), s('b'), s('c')], one * 2);
+  assert.deepEqual(msgs.map((m) => [m.scripts.map((x) => x.id), m.partial]), [[['a', 'b'], true], [['c'], undefined]]);
+  assert.equal(pushMessages([s('a')], 1).length, 1, 'a script over the cap still goes alone, never an empty message before it');
 });
 
 test('downloads run at most 6 at a time', async () => {
