@@ -13,7 +13,7 @@ With a regex `@include`, or `@match` plus `@include`, the script runs on a match
 
 ## Grants
 
-`GM_info`, `GM_addStyle`, `GM_addElement`, `GM_setClipboard`, `GM_getResourceText`, `GM_getResourceURL`, `GM_getValue`, `GM_setValue`, `GM_deleteValue`, `GM_listValues`, `GM_addValueChangeListener`, `GM_removeValueChangeListener`, `GM_openInTab`, `GM_notification`, `GM_registerMenuCommand` (shown in the popup), `GM_xmlhttpRequest` and `GM_download`, plus their `GM.*` promise forms and `unsafeWindow`.
+`GM_info`, `GM_log` (same as `console.log`: it prints to the tab's console, readable with `da console`), `GM_addStyle`, `GM_addElement`, `GM_setClipboard`, `GM_getResourceText`, `GM_getResourceURL`, `GM_getValue`, `GM_setValue`, `GM_deleteValue`, `GM_listValues`, `GM_addValueChangeListener`, `GM_removeValueChangeListener`, `GM_openInTab`, `GM_notification`, `GM_registerMenuCommand` (shown in the popup), `GM_unregisterMenuCommand` (takes the id `GM_registerMenuCommand` returned and removes that entry), `GM_xmlhttpRequest` and `GM_download`, plus their `GM.*` promise forms and `unsafeWindow`.
 
 - A script with any `@grant` follows Tampermonkey: every frame unless `@noframes`. `@grant none` runs in the page.
 - Values are live across tabs; `remote` is true for another tab's change.
