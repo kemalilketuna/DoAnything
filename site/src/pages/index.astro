@@ -13,6 +13,7 @@ const raw = "https://raw.githubusercontent.com/kemalilketuna/DoAnything/main";
 const installs = [
 	{ id: "agent", tab: "Your agent", note: "Paste into your coding agent", text: `Install DoAnything by following ${raw}/INSTALL.md`, shell: false },
 	{ id: "curl", tab: "curl", note: "Then run da doctor", text: `curl -fsSL ${raw}/install.sh | sh`, shell: true },
+	{ id: "ps", tab: "PowerShell", note: "Windows; then run da doctor", text: `irm ${raw}/install.ps1 | iex`, shell: true },
 	{ id: "plugin", tab: "Plugin", note: "The skill only; the curl line adds da", text: "/plugin install doanything --marketplace kemalilketuna/DoAnything", shell: false },
 ];
 
@@ -52,7 +53,7 @@ const questions = [
 	["Does the agent ask before it writes?", "No. The script runs right away; da disable <id> turns it off."],
 	["Can I change a script later?", "Ask again, or edit it in the popup. Scripts are files in ~/.doanything/scripts."],
 	["Which agents work?", "Any that reads ~/.claude/skills or ~/.agents/skills: Claude Code, Codex, Cursor, OpenCode."],
-	["Windows?", "Not yet. macOS and Linux, Node 22.18 or newer."],
+	["Windows?", "Yes. macOS, Linux and Windows 10/11, Node 22.18 or newer."],
 ];
 
 // The close shows the header block only; the whole file is one link away.
@@ -203,7 +204,7 @@ const sectionHead = "text-section max-w-[16ch]";
 
 			<section class="py-section-l" aria-labelledby="faq-head">
 				<div class={`${container} grid grid-cols-1 gap-xl lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:gap-col`}>
-					<h2 id="faq-head" class={sectionHead}>No approval step, no Windows</h2>
+					<h2 id="faq-head" class={sectionHead}>No approval step</h2>
 					<dl class="m-0 border-t border-rule-2">
 						{questions.map(([q, a]) => (
 							<div class="border-b border-rule py-lg">

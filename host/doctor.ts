@@ -1,8 +1,10 @@
 import path from 'node:path';
 import { EXTENSION_ID, FIREFOX_EXTENSION_ID, HOST_NAME } from '../shared/constants.ts';
+import { dataDirIn } from '../shared/home.ts';
 import type { Found } from '../gecko/apps.ts';
-import { chromeDataDirs, geckoManifestDir, launcherPath } from './store.ts';
-import type { Browser } from './store.ts';
+import { braveSharedChromeDir, chromiumBrowserBins, chromiumBrowserDirs, geckoManifestDir, launcherPath } from './store.ts';
+import type { Browser, LauncherName } from './store.ts';
+import { BRAVE_REG_KEY, CHROME_REG_KEY, EDGE_REG_KEY, MOZILLA_REG_KEY } from './winreg.ts';
 
 export interface Status { browser: string; version: string; userScriptsAvailable: boolean }
 export interface Deps {
@@ -20,16 +22,23 @@ export interface Deps {
   daOnPath: boolean;
   repoVersion: string; // extension/package.json
   syncConfigured: boolean;
+  regRead?: (key: string) => string | undefined;
+  env?: NodeJS.ProcessEnv;
+  homeOpt?: boolean;
 }
 
 export interface Report { lines: string[]; ok: boolean }
 
 const grant = 'click "Grant permissions" in the DoAnything page';
 const chromeGrant = 'turn on "Allow User Scripts" (chrome://extensions, DoAnything, Details)';
+const edgeGrant = 'turn on "Allow User Scripts" (edge://extensions, DoAnything, Details)';
+const braveGrant = 'turn on "Allow User Scripts" (brave://extensions, DoAnything, Details)';
+const extPage: Partial<Record<Browser, string>> = { chrome: 'chrome://extensions', edge: 'edge://extensions', brave: 'brave://extensions' };
 const atLeast = (v: string, min: number[]) => { const p = v.split('.').map(Number); for (let i = 0; i < 3; i++) if ((p[i] ?? 0) !== min[i]!) return (p[i] ?? 0) > min[i]!; return true; };
 const sockOf = (app: string): Browser => (app === 'zen' ? 'zen' : 'firefox');
-// Absolute, so the fix works from any directory and in a curl install (~/.doanything/app) too.
+// Absolute, so the fix works from any directory and in a curl/irm install (~/.doanything/app) too.
 const installSh = path.join(import.meta.dirname, '..', 'install.sh');
+const installPs1 = path.join(import.meta.dirname, '..', 'install.ps1');
 
 export async function doctor(d: Deps): Promise<Report> {
   const lines: string[] = [];
@@ -38,12 +47,40 @@ export async function doctor(d: Deps): Promise<Report> {
     if (!pass) ok = false;
     lines.push(pass ? `✓ ${who}: ${what}` : `✗ ${who}: ${what} FIX: ${fix}`);
   };
-  const manifest = (dir: string, name: 'host' | 'host-gecko', key: string, id: string) => {
-    const t = d.read(path.join(dir, `${HOST_NAME}.json`));
-    try { const m = JSON.parse(t!); return m.path === launcherPath(d.home, name) && launcherOk(m.path) && (m[key] as string[]).includes(id); } catch { return false; }
-  };
+  const isWin = d.platform === 'win32';
+  const p = isWin ? path.win32 : path.posix;
+  const installCmd = isWin ? `powershell -ExecutionPolicy Bypass -File "${installPs1}"` : installSh;
+  const origin = `chrome-extension://${EXTENSION_ID}/`;
+
   // The launcher execs a node by absolute path; an upgraded or removed node leaves it dangling.
-  const launcherOk = (p: string) => { const node = d.read(p)?.match(/^exec "([^"]+)"/m)?.[1]; return !!node && d.exists(node); };
+  const launcherOk = (lp: string) => {
+    const text = d.read(lp);
+    if (!text) return false;
+    if (isWin) {
+      const nonEmpty = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+      const last = nonEmpty[nonEmpty.length - 1] ?? '';
+      const node = /^"([^"]+)"\s+"[^"]*host\.ts"\s*$/.exec(last)?.[1];
+      return !!node && d.exists(node);
+    }
+    const node = text.match(/^exec "([^"]+)"/m)?.[1];
+    return !!node && d.exists(node);
+  };
+  const manifestFile = (file: string, name: LauncherName, key: string, id: string) => {
+    const t = d.read(file);
+    try {
+      const m = JSON.parse(t!);
+      return m.path === launcherPath(d.home, name, d.platform) && launcherOk(m.path) && (m[key] as string[]).includes(id);
+    } catch {
+      return false;
+    }
+  };
+  const manifestDir = (dir: string, name: LauncherName, key: string, id: string) =>
+    manifestFile(p.join(dir, `${HOST_NAME}.json`), name, key, id);
+  const manifestReg = (regKey: string, name: LauncherName, key: string, id: string) => {
+    const mf = d.regRead?.(regKey);
+    return !!mf && manifestFile(mf, name, key, id);
+  };
+
   const live = async (who: string, b: Browser, where: string) => {
     const up = await d.sock(b);
     row(who, up, 'host connected', where);
@@ -51,29 +88,80 @@ export async function doctor(d: Deps): Promise<Report> {
     const s = await d.status(b);
     row(who, !!s, 'extension connected', where);
     if (!s) return;
-    row(who, s.version === d.repoVersion, `extension version ${s.version}${s.version === d.repoVersion ? '' : ` (repo ${d.repoVersion})`}`, b === 'chrome' ? `${installSh}, then reload the extension in chrome://extensions` : `da start ${who} --install <xpi>`);
-    row(who, s.userScriptsAvailable, 'userScripts granted', b === 'chrome' ? chromeGrant : grant);
+    const page = extPage[b];
+    const reloadFix = page ? `${installCmd}, then reload the extension in ${page}` : `da start ${who} --install <xpi>`;
+    const grantFix = b === 'chrome' ? chromeGrant : b === 'edge' ? edgeGrant : b === 'brave' ? braveGrant : grant;
+    row(who, s.version === d.repoVersion, `extension version ${s.version}${s.version === d.repoVersion ? '' : ` (repo ${d.repoVersion})`}`, reloadFix);
+    row(who, s.userScriptsAvailable, 'userScripts granted', grantFix);
   };
 
   row('node', atLeast(d.node, [22, 18, 0]), `v${d.node} (need >= 22.18)`, 'install a newer Node (https://nodejs.org)');
-  row('da', d.daOnPath, 'on PATH', `${installSh}, or add the PATH line it prints to your shell profile`);
+  row(
+    'da',
+    d.daOnPath,
+    'on PATH',
+    isWin
+      ? `${installCmd}, or add ${p.join(dataDirIn(d.home, 'win32'), 'bin')} to your User PATH`
+      : `${installSh}, or add the PATH line it prints to your shell profile`,
+  );
+
   // The same dirs install.ts registers the host in (Chromium too), so a Chromium-only setup is checked, not skipped.
-  const chromeDirs = chromeDataDirs(d.home).filter(d.exists);
-  if (!chromeDirs.length) lines.push('- chrome: not installed, skipped');
+  const dirs = chromiumBrowserDirs(d.home, d.platform, d.env, d.homeOpt);
+  const bins = chromiumBrowserBins(d.home, d.platform, d.env, d.homeOpt);
+  const braveDirs = dirs.brave.filter(d.exists);
+  const braveInstalled = braveDirs.length > 0 || (isWin && bins.brave.some(d.exists));
+  // macOS Brave reads (and creates) Chrome's manifest folder, so with Brave there that folder alone is not Chrome.
+  const shared = braveInstalled ? braveSharedChromeDir(d.home, d.platform) : undefined;
+  const chromeDirs = dirs.chrome.filter((c) => d.exists(c) && (c !== shared || d.exists(p.join(c, 'Local State'))));
+  const chromeInstalled = chromeDirs.length > 0 || (isWin && bins.chrome.some(d.exists));
+  if (!chromeInstalled) lines.push('- chrome: not installed, skipped');
   else {
     row('chrome', true, 'installed', '');
-    row('chrome', chromeDirs.some((c) => manifest(path.join(c, 'NativeMessagingHosts'), 'host', 'allowed_origins', `chrome-extension://${EXTENSION_ID}/`)), 'native manifest', installSh);
+    const okManifest = isWin
+      ? manifestReg(CHROME_REG_KEY, 'host', 'allowed_origins', origin)
+      : chromeDirs.some((c) => manifestDir(p.join(c, 'NativeMessagingHosts'), 'host', 'allowed_origins', origin));
+    row('chrome', okManifest, 'native manifest', installCmd);
     await live('chrome', 'chrome', 'open Chrome with the DoAnything extension enabled');
+  }
+
+  const edgeDirs = dirs.edge.filter(d.exists);
+  const edgeInstalled = edgeDirs.length > 0 || (isWin && bins.edge.some(d.exists));
+  if (edgeInstalled) {
+    row('edge', true, 'installed', '');
+    const okManifest = isWin
+      ? manifestReg(EDGE_REG_KEY, 'host-edge', 'allowed_origins', origin)
+      : edgeDirs.some((e) => manifestDir(p.join(e, 'NativeMessagingHosts'), 'host-edge', 'allowed_origins', origin));
+    row('edge', okManifest, 'native manifest', installCmd);
+    await live('edge', 'edge', 'open Edge with the DoAnything extension enabled');
+  } else if (isWin) {
+    lines.push('- edge: not installed, skipped');
+  }
+
+  if (braveInstalled) {
+    row('brave', true, 'installed', '');
+    const okManifest = isWin
+      ? manifestReg(BRAVE_REG_KEY, 'host-brave', 'allowed_origins', origin)
+      : shared
+        ? manifestDir(p.join(shared, 'NativeMessagingHosts'), 'host', 'allowed_origins', origin) &&
+          /^export DOANYTHING_BROWSER=chrome-or-brave$/m.test(d.read(launcherPath(d.home, 'host', d.platform)) ?? '')
+        : braveDirs.some((b) => manifestDir(p.join(b, 'NativeMessagingHosts'), 'host-brave', 'allowed_origins', origin));
+    row('brave', okManifest, 'native manifest', installCmd);
+    await live('brave', 'brave', 'open Brave with the DoAnything extension enabled');
+  } else if (isWin) {
+    lines.push('- brave: not installed, skipped');
   }
 
   if (!d.geckoApps.length) lines.push('- zen, firefox: not installed, skipped');
   const nm = geckoManifestDir(d.home, d.platform);
   for (const a of d.geckoApps) {
     row(a.app, true, 'installed', '');
-    row(a.app, manifest(nm, 'host-gecko', 'allowed_extensions', FIREFOX_EXTENSION_ID), 'native manifest', installSh);
+    const okManifest = isWin
+      ? manifestReg(MOZILLA_REG_KEY, 'host-gecko', 'allowed_extensions', FIREFOX_EXTENSION_ID)
+      : manifestDir(nm, 'host-gecko', 'allowed_extensions', FIREFOX_EXTENSION_ID);
+    row(a.app, okManifest, 'native manifest', installCmd);
     const prof = d.profile(a.profileRoot);
-    row(a.app, !!prof && !!d.read(path.join(prof, 'user.js'))?.includes('// doanything:start'), 'user.js block', installSh);
-    if (a.app === 'zen') row(a.app, !!prof && !!d.read(path.join(prof, 'user.js'))?.includes('"xpinstall.signatures.required", false'), 'unsigned add-ons allowed', `${installSh} --allow-unsigned`);
+    row(a.app, !!prof && !!d.read(p.join(prof, 'user.js'))?.includes('// doanything:start'), 'user.js block', installCmd);
+    if (a.app === 'zen') row(a.app, !!prof && !!d.read(p.join(prof, 'user.js'))?.includes('"xpinstall.signatures.required", false'), 'unsigned add-ons allowed', `${installCmd} --allow-unsigned`);
     row(a.app, await d.remote(d.ports[a.app] ?? a.port), 'remote control', `da start ${a.app} --restart`);
     await live(a.app, sockOf(a.app), `da start ${a.app}`);
   }

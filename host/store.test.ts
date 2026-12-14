@@ -1,6 +1,7 @@
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import * as store from './store.ts';
 import { homeDir } from '../shared/home.ts';
@@ -8,7 +9,7 @@ import { homeDir } from '../shared/home.ts';
 const code = (n = 'x') => `// ==UserScript==\n// @name ${n}\n// @match https://a.com/*\n// ==/UserScript==\nconsole.log(1)\n`;
 let home: string;
 beforeEach(() => {
-  home = fs.mkdtempSync('/tmp/da-');
+  home = fs.mkdtempSync(path.join(os.tmpdir(), 'da-'));
   process.env.DOANYTHING_HOME = path.join(home, 'h');
 });
 afterEach(() => fs.rmSync(home, { recursive: true, force: true }));
@@ -18,8 +19,10 @@ test('write/list/read, dirs are 0700', () => {
   store.write('a-1', code());
   assert.deepEqual(store.list(), [{ id: 'a-1', code: code(), enabled: true }]);
   assert.equal(store.read('a-1').code, code());
-  assert.equal(fs.statSync(homeDir()).mode & 0o777, 0o700);
-  assert.equal(fs.statSync(store.scriptsDir()).mode & 0o777, 0o700);
+  if (process.platform !== 'win32') {
+    assert.equal(fs.statSync(homeDir()).mode & 0o777, 0o700);
+    assert.equal(fs.statSync(store.scriptsDir()).mode & 0o777, 0o700);
+  }
 });
 
 test('enable/disable renames and write keeps state', () => {
@@ -97,10 +100,16 @@ test('writeLib edits existing lib/ files only, never through a link out of the f
   const out = path.join(home, 'out');
   fs.mkdirSync(out);
   fs.writeFileSync(path.join(out, 'b.js'), 'keep');
-  fs.symlinkSync(out, path.join(lib, 'away'));
-  fs.symlinkSync(path.join(out, 'b.js'), path.join(lib, 'b.js'));
+  fs.symlinkSync(out, path.join(lib, 'away'), process.platform === 'win32' ? 'junction' : undefined);
   assert.throws(() => store.writeLib('lib/away/b.js', 'x'), /outside the lib folder/);
-  assert.throws(() => store.writeLib('lib/b.js', 'x'), /outside the lib folder/);
+  let linkedFile = false;
+  try {
+    fs.symlinkSync(path.join(out, 'b.js'), path.join(lib, 'b.js'));
+    linkedFile = true;
+  } catch (e: any) {
+    if (process.platform !== 'win32' || e.code !== 'EPERM') throw e;
+  }
+  if (linkedFile) assert.throws(() => store.writeLib('lib/b.js', 'x'), /outside the lib folder/);
   assert.equal(fs.readFileSync(path.join(out, 'b.js'), 'utf8'), 'keep');
   assert.throws(() => store.writeLib('lib/ui/a.js', 'x'.repeat(store.MAX_FILE + 1)), /over/);
   assert.throws(() => store.writeLib('lib/ui', 'x'), /not a file/);
@@ -118,4 +127,17 @@ test('code over MAX_FILE is refused by write and newVersion', () => {
   store.write('a-1', code());
   assert.throws(() => store.newVersion('a-1', big), /over/);
   assert.equal(store.versions('a-1'), null);
+});
+
+test('hostKey: made once, 32 bytes, same on every read; a bad key file is no key', () => {
+  fs.mkdirSync(homeDir(), { recursive: true });
+  assert.equal(store.hostKey(), undefined);
+  const k = store.hostKey(true)!;
+  assert.equal(k.length, 32);
+  assert.deepEqual(store.hostKey(), k);
+  assert.deepEqual(store.hostKey(true), k);
+  assert.deepEqual(fs.readdirSync(homeDir()).filter((f) => f.startsWith('host.key')), ['host.key']);
+  fs.writeFileSync(path.join(homeDir(), 'host.key'), 'abcd');
+  assert.equal(store.hostKey(), undefined);
+  assert.notEqual(store.proof(k, 'n1'), store.proof(k, 'n2'));
 });

@@ -16,16 +16,19 @@ const timeoutMs = store.requestTimeoutMs();
 const send = (msg: unknown) => process.stdout.write(encodeFrame(msg));
 
 store.ensureDirs();
+const KEY = store.hostKey(true)!;
+// Once: on Windows a gecko host without DOANYTHING_GECKO_APP finds its app by a (slow) parent-process walk.
 const APP = store.hostApp();
-const BROWSER = store.hostBrowser();
+const BROWSER = store.browserOf(APP);
 const SOCK = store.sockPath(BROWSER);
 
-// Gecko only: devtools ops run over BiDi in this process; the Chrome host never loads the driver.
+// Gecko only: devtools ops run over BiDi in this process; Chromium hosts never load the driver.
+const isChromium = BROWSER === 'chrome' || BROWSER === 'edge' || BROWSER === 'brave';
 type Driver = { handle(req: any): Promise<unknown>; shutdown(): Promise<void> };
 const driver: Promise<Driver | undefined> =
-  BROWSER === 'chrome'
+  isChromium
     ? Promise.resolve(undefined)
-    : import('../gecko/driver.ts').then((m) => m.createDriver({ app: APP as Exclude<typeof APP, 'chrome'>, askExtension: ask }));
+    : import('../gecko/driver.ts').then((m) => m.createDriver({ app: APP as Exclude<typeof APP, 'chrome' | 'edge' | 'brave'>, askExtension: ask }));
 driver.catch((e) => log('driver failed', e));
 
 // ---- scripts push ----
@@ -186,6 +189,11 @@ const server = net.createServer((sock) => {
         reply(sock, { id: null, ok: false, error: 'bad json' });
         continue;
       }
+      // da's handshake: prove we hold the key before it trusts this socket (store.hostKey).
+      if (typeof req.hello === 'string' && req.hello.length <= 64) {
+        reply(sock, { proof: store.proof(KEY, req.hello) });
+        continue;
+      }
       if (!(EXTENSION_OPS as readonly string[]).includes(String(req.op))) {
         reply(sock, { id: req.id, ok: false, error: `unknown op: ${req.op}` });
         continue;
@@ -193,7 +201,7 @@ const server = net.createServer((sock) => {
       const id = nextId++;
       const timer = setTimeout(() => settle(id, { ok: false, error: 'timeout: the extension did not answer' }), timeoutMs);
       pending.set(id, { sock, cliId: req.id, timer });
-      if (BROWSER === 'chrome' || !(DEVTOOLS_OPS as readonly string[]).includes(String(req.op))) send({ ...req, id });
+      if (isChromium || !(DEVTOOLS_OPS as readonly string[]).includes(String(req.op))) send({ ...req, id });
       else
         void driver
           .then((d) => d!.handle(req))
@@ -208,22 +216,38 @@ const server = net.createServer((sock) => {
   sock.on('close', drop);
   sock.on('error', drop);
 });
-server.on('error', (e) => (log('socket server error', e), shutdown()));
-
-fs.rmSync(SOCK, { force: true }); // stale socket from a crashed host
+const isPipe = SOCK.startsWith('\\\\.\\pipe\\');
 let sockIno: number | undefined;
-server.listen(SOCK, () => {
-  fs.chmodSync(SOCK, 0o600);
-  sockIno = fs.statSync(SOCK).ino;
+let listenTries = 0;
+let listenRetry: NodeJS.Timeout | undefined;
+server.on('error', (e: NodeJS.ErrnoException) => {
+  if (isPipe && e.code === 'EADDRINUSE' && ++listenTries <= 5) {
+    listenRetry = setTimeout(() => {
+      if (!closing) server.listen(SOCK);
+    }, 100);
+    return;
+  }
+  log('socket server error', e);
+  shutdown();
+});
+
+if (!isPipe) fs.rmSync(SOCK, { force: true }); // stale socket from a crashed host
+server.once('listening', () => {
+  if (!isPipe) {
+    store.chmodIfPosix(SOCK, 0o600);
+    sockIno = fs.statSync(SOCK).ino;
+  }
   safePush();
   void trySync();
 });
+server.listen(SOCK);
 
 // ---- lifecycle ----
 let closing = false;
 function shutdown(): void {
   if (closing) return;
   closing = true;
+  clearTimeout(listenRetry);
   clearTimeout(debounce);
   clearInterval(syncTimer);
   watcher.close();
@@ -234,7 +258,7 @@ function shutdown(): void {
   for (const s of sockets) s.destroy();
   server.close();
   // A newer host (another profile, a reconnect) may have taken the path since; its socket is not ours to remove.
-  if (sockIno !== undefined && fs.statSync(SOCK, { throwIfNoEntry: false })?.ino === sockIno) fs.rmSync(SOCK, { force: true });
+  if (!isPipe && sockIno !== undefined && fs.statSync(SOCK, { throwIfNoEntry: false })?.ino === sockIno) fs.rmSync(SOCK, { force: true });
   // BiDi session must end before exit; capped so a stuck browser cannot hold the host.
   void Promise.race([driver.then((d) => d?.shutdown()).catch(() => {}), new Promise((r) => setTimeout(r, 2000))]).then(() => process.exit(0));
 }

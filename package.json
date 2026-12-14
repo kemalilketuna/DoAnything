@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "typecheck": "pnpm -r --workspace-concurrency=1 --filter '!@doanything/server' typecheck",
+    "typecheck": "pnpm -r --workspace-concurrency=1 --filter \"!@doanything/server\" typecheck",
     "typecheck:server": "pnpm --filter @doanything/server typecheck",
     "sync:deploy": "node server/deploy.ts",
     "test": "node --test \"shared/**/*.test.ts\" \"host/**/*.test.ts\" \"extension/lib/*.test.ts\" \"gecko/**/*.test.ts\"",

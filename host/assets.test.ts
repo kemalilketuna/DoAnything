@@ -2,12 +2,13 @@ import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { download, fitMessage, MAX_NATIVE_MESSAGE, withAssets } from './assets.ts';
 
 let home: string;
 beforeEach(() => {
-  home = fs.mkdtempSync('/tmp/da-');
+  home = fs.mkdtempSync(path.join(os.tmpdir(), 'da-'));
   process.env.DOANYTHING_HOME = path.join(home, 'h');
 });
 afterEach(() => fs.rmSync(home, { recursive: true, force: true }));
@@ -71,8 +72,14 @@ test('lib/ requires are read fresh from ~/.doanything/lib, never from outside it
     assert.match(withAssets(script('// @require lib/gone.js'), () => {}, none, pub).error!, /could not read lib\/gone.js/);
     assert.match(withAssets(script('// @downloadURL https://x/s.user.js', '// @require lib/a.js'), () => {}, none, pub).error!, /only scripts without @downloadURL/);
     fs.writeFileSync(path.join(home, 'secret'), 'S');
-    fs.symlinkSync(path.join(home, 'secret'), path.join(lib, 'link.js'));
-    assert.match(withAssets(script('// @require lib/link.js'), () => {}, none, pub).error!, /outside the lib folder/);
+    let linked = false;
+    try {
+      fs.symlinkSync(path.join(home, 'secret'), path.join(lib, 'link.js'));
+      linked = true;
+    } catch (e: any) {
+      if (process.platform !== 'win32' || e.code !== 'EPERM') throw e;
+    }
+    if (linked) assert.match(withAssets(script('// @require lib/link.js'), () => {}, none, pub).error!, /outside the lib folder/);
   })();
 });
 

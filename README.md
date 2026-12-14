@@ -12,30 +12,53 @@ Install DoAnything by following https://raw.githubusercontent.com/kemalilketuna/
 
 It runs the steps below and tells you which browser clicks are yours. Claude Code can also take the skill as a plugin: `/plugin install doanything --marketplace kemalilketuna/DoAnything` (it still needs `install.sh` for the `da` CLI and the extension).
 
-By hand: requires Node 22.18+ and macOS or Linux, with Chrome, Zen or Firefox. No git, pnpm or build:
+By hand: requires Node 22.18+ and macOS, Linux, or Windows 10/11, with Chrome, Brave, Edge, Zen or Firefox. No git, pnpm or build:
+
+macOS / Linux:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/kemalilketuna/DoAnything/main/install.sh | sh
 da doctor
 ```
 
-This puts the latest release in `~/.doanything/app` and installs from there with the prebuilt extension. The release's source tarball and Chrome zip are built by CI and checked against the release's `SHA256SUMS` (`sha256sum` or `shasum`) before anything is unpacked; a mismatch, or a release without `SHA256SUMS`, aborts. If the GitHub CLI (`gh`) is installed and logged in it also runs `gh attestation verify` (a failure aborts; if `gh` is not logged in, the installer warns and continues with the checksum only), which proves the release workflow built the files (the checksums alone cannot, since they sit in the same release).
-From a clone (`git clone https://github.com/kemalilketuna/DoAnything.git && cd DoAnything && ./install.sh`) it uses the release too, and builds only when your extension sources differ from it (e.g. unreleased changes on main; then it fetches pnpm if missing).
+Windows (PowerShell):
 
-install.sh gets the extension, registers the host for every browser it finds and prints what is left for each. `da doctor` checks every link (read-only) and prints one fix command per problem; rerun it after each step below.
+```powershell
+irm https://raw.githubusercontent.com/kemalilketuna/DoAnything/main/install.ps1 | iex
+da doctor
+```
 
-**Chrome.** Once, in Chrome (the script opens `chrome://extensions` and shows the folder on macOS):
+This puts the latest release in `~/.doanything/app` (`%USERPROFILE%\.doanything\app` on Windows) and installs from there with the prebuilt extension. The release's source tarball and Chrome zip are built by CI and checked against the release's `SHA256SUMS` (`sha256sum` or `shasum`, `Get-FileHash` on Windows) before anything is unpacked; a mismatch, or a release without `SHA256SUMS`, aborts. If the GitHub CLI (`gh`) is installed and logged in it also runs `gh attestation verify` (a failure aborts; if `gh` is not logged in, the installer warns and continues with the checksum only), which proves the release workflow built the files (the checksums alone cannot, since they sit in the same release).
+From a clone (`git clone https://github.com/kemalilketuna/DoAnything.git && cd DoAnything && ./install.sh`, or `powershell -ExecutionPolicy Bypass -File .\install.ps1` on Windows) it uses the release too, and builds only when your extension sources differ from it (e.g. unreleased changes on main; then it fetches pnpm if missing).
+
+The installer gets the extension, registers the host for every browser it finds and prints what is left for each. `da doctor` checks every link (read-only) and prints one fix command per problem; rerun it after each step below.
+
+**Chrome.** Once, in Chrome (the script opens `chrome://extensions` and shows the folder on macOS and Windows):
 
 1. Turn on "Developer mode".
-2. "Load unpacked" and pick the folder install.sh prints (`~/.doanything/app/extension/.output/chrome-mv3`, or `extension/.output/chrome-mv3` in a clone).
+2. "Load unpacked" and pick the folder the installer prints (`~/.doanything/app/extension/.output/chrome-mv3`, or `extension/.output/chrome-mv3` in a clone).
 3. In the extension's details, turn on "Allow User Scripts".
 
-**Zen.** install.sh installs the release's signed XPI. It also asks "Allow unsigned add-ons in Zen? [y/N]" (default No; yes sets `xpinstall.signatures.required=false` in your Zen profile, and `install.sh --uninstall` reverts it), needed only for an extension you built yourself. Then it runs `da start zen --restart --install <xpi>`: it asks you to quit Zen (Cmd+Q; your tabs come back), starts it with remote control on and installs the extension. Click "Grant permissions" on the page the extension opens, then run `da doctor`. Daily use: open "Zen (DoAnything)" from Applications, or run `da start zen`.
+**Brave.** Once, in Brave (on Windows `install.ps1` opens `brave://extensions` and Explorer; when several Chromium browsers are installed it opens Brave first, then Chrome, then Edge):
 
-**Firefox.** Needs a signed build: install.sh downloads the signed XPI from the release and prints the `open -a Firefox <xpi>` command. Click "Grant permissions" in the extension's page, then `da doctor`. For devtools commands start it with `da start firefox`.
+1. Open `brave://extensions` and turn on "Developer mode" (top right).
+2. "Load unpacked" and pick the folder the installer prints (`%USERPROFILE%\.doanything\app\extension\.output\chrome-mv3` on Windows, `~/.doanything/app/extension/.output/chrome-mv3` elsewhere, or `extension/.output/chrome-mv3` in a clone).
+3. In the extension's details, turn on "Allow User Scripts".
 
-Update: rerun the curl command (in a clone: `git pull && ./install.sh`), then reload the extension in Chrome. Uninstall: `~/.doanything/app/install.sh --uninstall` (in a clone: `./install.sh --uninstall`).
-Options (passed through): `--user-data-dir <dir>` to also register the host for a custom Chrome profile dir, `--home <dir>` to install into another home. `NO_OPEN=1` skips opening Chrome/Finder.
+Brave gets its own host and `da --browser brave`. Where it looks for the host: on Windows the `HKCU\Software\Chromium\NativeMessagingHosts` key (Brave is a Chromium-branded build and does not read a Brave-named key; a Chromium build installed next to Brave reads the same key), on Linux `~/.config/BraveSoftware/Brave-Browser/NativeMessagingHosts`, on macOS Chrome's folder (`~/Library/Application Support/Google/Chrome/NativeMessagingHosts`), so there Brave and Chrome share one launcher that tells them apart by the browser that started it.
+
+**Edge.** Once, in Edge (on Windows `install.ps1` opens `edge://extensions` and Explorer):
+
+1. Turn on "Developer mode" (left sidebar).
+2. "Load unpacked" and pick the folder the installer prints (`%USERPROFILE%\.doanything\app\extension\.output\chrome-mv3`, or `extension\.output\chrome-mv3` in a clone).
+3. In the extension's details, turn on "Allow User Scripts".
+
+**Zen.** The installer installs the release's signed XPI. It also asks "Allow unsigned add-ons in Zen? [y/N]" (default No; yes sets `xpinstall.signatures.required=false` in your Zen profile, and `--uninstall` reverts it), needed only for an extension you built yourself. Then it runs `da start zen --restart --install <xpi>`: it asks you to quit Zen (Cmd+Q on macOS, Ctrl+Shift+Q on Windows/Linux; your tabs come back), starts it with remote control on and installs the extension. Click "Grant permissions" on the page the extension opens, then run `da doctor`. Daily use: open "Zen (DoAnything)" from Applications (macOS/Linux) or the Start Menu (Windows), or run `da start zen`.
+
+**Firefox.** Needs a signed build: the installer downloads the signed XPI from the release and prints the install command (`open -a Firefox <xpi>` on macOS, `da start firefox --install <xpi>` on Windows). Click "Grant permissions" in the extension's page, then `da doctor`. For devtools commands start it with `da start firefox`.
+
+Update: rerun the one-liner (in a clone: `git pull && ./install.sh`, or `git pull` then `powershell -ExecutionPolicy Bypass -File .\install.ps1` on Windows), then reload the extension in Chrome, Brave or Edge. Rerun the installer too after installing another browser (it registers the host only for browsers it finds). Uninstall: `~/.doanything/app/install.sh --uninstall` (`powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\.doanything\app\install.ps1" --uninstall` on Windows; in a clone, run `./install.sh --uninstall` or `.\install.ps1 --uninstall`).
+Options (passed through): `--user-data-dir <dir>` to also register the host for a custom Chrome profile dir, `--home <dir>` to install into another home. `NO_OPEN=1` (`$env:NO_OPEN = 1` in PowerShell) skips opening the browser and file manager.
 
 Maintainers: bump `extension/package.json`, then push the tag `v<version>`; `.github/workflows/release.yml` tests, builds, signs the Firefox XPI and publishes the release (repo secrets `WEB_EXT_API_KEY` and `WEB_EXT_API_SECRET` from addons.mozilla.org). `pnpm firefox:sign` signs locally.
 
@@ -104,7 +127,7 @@ The token gives full read and write access to your scripts, and scripts run on e
 ## Security
 
 - Only this extension's ID (pinned by a manifest key) can reach the native host.
-- The data dir is 0700, the `da` socket 0600; only your user can use it.
+- The data dir is 0700, the `da` socket 0600; only your user can use it. Before `da` sends a request, the host proves it holds a secret key from the data dir (`host.key`), so a socket or pipe served by anything else gets nothing. On Windows, `da` talks to the host over a named pipe (`\\.\pipe\doanything-...`) that only your user can write to; the data dir must be inside your user profile, whose ACL keeps it private (a `--home` or `DOANYTHING_HOME` elsewhere is refused).
 - No page-to-extension channel (no `externally_connectable`, no web-accessible resources, no page-facing content script).
 - Scripts run in the isolated USER_SCRIPT world by default; `@world main` is opt-in per script.
 - Tampermonkey scripts: a script whose `@grant` needs the extension (storage, requests, tabs, notifications, menu, downloads) runs in its own user-script world and proves which script it is with an HMAC token only that world holds; each call is checked against its `@grant` list. Such grants are refused for `@world main`, where the page could reach them.
@@ -115,7 +138,7 @@ The token gives full read and write access to your scripts, and scripts run on e
 
 ## Uninstall
 
-`install.sh --uninstall` removes the launcher, host manifests, `da` symlink, skill copies and `~/.doanything/app` (scripts are kept). Remove the extension in Chrome.
+`install.sh --uninstall` removes the launcher, host manifests, `da` symlink, skill copies and `~/.doanything/app` (scripts are kept). On Windows, `install.ps1 --uninstall` removes the HKCU registry entries, `.cmd` launchers, `da.cmd` shim, Start Menu shortcuts, skill copies and `%USERPROFILE%\.doanything\app` (scripts are kept). Remove the extension in Chrome, Brave or Edge.
 
 ## Development
 

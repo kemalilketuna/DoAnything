@@ -2,14 +2,14 @@
 
 You are a coding agent (Claude Code, Codex, Cursor, OpenCode, ...) and the user asked you to install DoAnything. Do the steps below in order. Run every command yourself; only the browser clicks in step 3 need the user's hands. Do not stop after step 1: the install is done only when `da doctor` passes for the user's browser.
 
-DoAnything has three parts: the `da` CLI and a native host (installed by `install.sh`), a browser extension, and a skill that teaches you to use `da`.
+DoAnything has three parts: the `da` CLI and a native host (installed by `install.sh`, or `install.ps1` on Windows), a browser extension, and a skill that teaches you to use `da`.
 
 ## 1. Check requirements
 
-- macOS or Linux (no Windows).
-- Node.js 22.18 or newer: `node -v`. If it is missing or older, ask the user how they manage Node (Homebrew, nvm, ...) and install it that way.
-- `curl`, `unzip`, and `sha256sum` or `shasum`.
-- Chrome, Zen or Firefox. Ask the user which browser they want DoAnything in if more than one is installed.
+- macOS, Linux, or Windows 10/11.
+- Node.js 22.18 or newer: `node -v`. If it is missing or older, ask the user how they manage Node (Homebrew, nvm, winget, ...) and install it that way.
+- macOS/Linux: `curl`, `unzip`, and `sha256sum` or `shasum`. Windows: PowerShell (built in).
+- Chrome, Brave, Edge, Zen or Firefox. Ask the user which browser they want DoAnything in if more than one is installed.
 
 ## 2. Run the installer
 
@@ -17,7 +17,13 @@ DoAnything has three parts: the `da` CLI and a native host (installed by `instal
 curl -fsSL https://raw.githubusercontent.com/kemalilketuna/DoAnything/main/install.sh | sh
 ```
 
-It downloads the latest release into `~/.doanything/app` (checksum-verified), registers the native host for every browser it finds, links `da` into `~/.local/bin`, and installs the skill into:
+Windows (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/kemalilketuna/DoAnything/main/install.ps1 | iex
+```
+
+It downloads the latest release into `~/.doanything/app` (checksum-verified), registers the native host for every browser it finds, links `da` into `~/.local/bin` (Windows: `da.cmd` in `%USERPROFILE%\.doanything\bin`, added to the User PATH; open a new terminal afterwards), and installs the skill into:
 
 - `~/.claude/skills/doanything` (Claude Code, also read by Cursor and OpenCode)
 - `~/.agents/skills/doanything` (Codex, Cursor, OpenCode)
@@ -36,15 +42,15 @@ Claude Code users can take the skill from the plugin instead (it updates with th
 
 The user must click these; you cannot. Tell them exactly what to do, then wait for them to say it is done.
 
-**Chrome** (install.sh opens `chrome://extensions` on macOS):
+**Chrome, Brave or Edge** (the installer opens the extensions page on macOS and Windows; use `brave://extensions` or `edge://extensions` there):
 
 1. Turn on "Developer mode" (top right of `chrome://extensions`).
-2. Click "Load unpacked" and pick `~/.doanything/app/extension/.output/chrome-mv3`.
+2. Click "Load unpacked" and pick `~/.doanything/app/extension/.output/chrome-mv3` (`%USERPROFILE%\.doanything\app\extension\.output\chrome-mv3` on Windows).
 3. Open the extension's "Details" and turn on "Allow User Scripts".
 
 **Zen**: run `da start zen --restart --install ~/.doanything/app/dist/doanything-<version>.xpi` (the exact command is in the installer output). It asks the user to quit Zen first; tabs come back. The user clicks "Grant permissions" on the page the extension opens.
 
-**Firefox**: open the signed XPI the installer printed (`open -a Firefox <xpi>` on macOS), the user confirms the install and clicks "Grant permissions". Then `da start firefox` for the devtools commands.
+**Firefox**: open the signed XPI the installer printed (`open -a Firefox <xpi>` on macOS, `da start firefox --install <xpi>` on Windows), the user confirms the install and clicks "Grant permissions". Then `da start firefox` for the devtools commands.
 
 Never run `da start ... --restart` without asking the user: it quits their browser.
 
@@ -62,6 +68,6 @@ Tell the user:
 
 - It works now: they can ask you things like "on youtube.com hide the Shorts shelf". The skill loads in a new session of their agent, so they may need to restart it.
 - Scripts are files in `~/.doanything/scripts`; the extension's popup turns them on and off.
-- Update: rerun the curl command, then reload the extension in Chrome. Uninstall: `~/.doanything/app/install.sh --uninstall` (scripts are kept).
+- Update: rerun the install command, then reload the extension in the browser. Uninstall: `~/.doanything/app/install.sh --uninstall`, on Windows `powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\.doanything\app\install.ps1" --uninstall` (scripts are kept).
 
 Do not set up sync (`pnpm run sync:deploy`) unless the user asks: it deploys a server to their Cloudflare account.

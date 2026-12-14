@@ -127,7 +127,14 @@ SIGNED="$ROOT/dist/doanything-$VERSION.xpi"
 if [ -n "$GECKO" ]; then
   mkdir -p dist
   rm -f "$XPI" "$SIGNED"
-  [ -n "$HOME_GIVEN" ] || [ -z "$URL" ] || curl -fsSL -o "$SIGNED" "$REL/doanything-$VERSION.xpi" 2>/dev/null || rm -f "$SIGNED"
+  if [ -z "$HOME_GIVEN" ] && [ -n "$URL" ] && curl -fsSL -o "$SIGNED" "$REL/doanything-$VERSION.xpi" 2>/dev/null; then
+    # Checked like the rest: a Zen that allows unsigned add-ons would take a tampered XPI.
+    curl -fsSL -o "$SUMS" "$REL/SHA256SUMS" 2>/dev/null || die "release v$VERSION has no SHA256SUMS; refusing to use its XPI unverified"
+    verify "$SIGNED" "doanything-$VERSION.xpi" "$SUMS"
+    rm -f "$SUMS"
+  else
+    rm -f "$SIGNED"
+  fi
   if [ -n "$PREBUILT" ]; then
     [ -f "$SIGNED" ] || die "could not download $REL/doanything-$VERSION.xpi"
     XPI=$SIGNED # nothing built here, so Zen takes the signed build too
@@ -144,6 +151,29 @@ if [ -n "$GECKO" ] && [ ! -d "/Applications/Google Chrome.app" ] && ! command -v
 
 Chrome, last step (one time):
   1. Open chrome://extensions and turn on "Developer mode" (top right).
+  2. Click "Load unpacked" and pick: $EXT
+  3. Open the extension's "Details" and turn on "Allow User Scripts".
+After an update (rerun the install command) click the reload icon on the extension card.
+MSG
+
+# Brave takes the same unpacked extension (host/install.ts registers the host for it).
+BRAVE=""
+if [ -d "/Applications/Brave Browser.app" ] || command -v brave-browser >/dev/null 2>&1 || command -v brave >/dev/null 2>&1; then BRAVE=1; fi
+[ -z "$BRAVE" ] || cat <<MSG
+
+Brave, last step (one time):
+  1. Open brave://extensions and turn on "Developer mode" (top right).
+  2. Click "Load unpacked" and pick: $EXT
+  3. Open the extension's "Details" and turn on "Allow User Scripts".
+After an update (rerun the install command) click the reload icon on the extension card.
+MSG
+
+EDGE=""
+if [ -d "/Applications/Microsoft Edge.app" ] || command -v microsoft-edge >/dev/null 2>&1 || command -v microsoft-edge-stable >/dev/null 2>&1; then EDGE=1; fi
+[ -z "$EDGE" ] || cat <<MSG
+
+Edge, last step (one time):
+  1. Open edge://extensions and turn on "Developer mode" (left sidebar).
   2. Click "Load unpacked" and pick: $EXT
   3. Open the extension's "Details" and turn on "Allow User Scripts".
 After an update (rerun the install command) click the reload icon on the extension card.

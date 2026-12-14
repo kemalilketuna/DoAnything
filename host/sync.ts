@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { errMsg } from '../shared/error.ts';
-import { homeDir } from '../shared/home.ts';
+import { assertPrivateHome, homeDir } from '../shared/home.ts';
 import { widensCode, writeHeader } from '../shared/userscript.ts';
 import { list, write, setEnabled, remove } from './store.ts';
 
@@ -60,6 +60,7 @@ const readJson = (p: string): any => {
 };
 function writePrivate(p: string, data: unknown): void {
   fs.mkdirSync(homeDir(), { recursive: true, mode: 0o700 });
+  assertPrivateHome();
   const tmp = `${p}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(data, null, 2), { mode: 0o600 });
   fs.renameSync(tmp, p);

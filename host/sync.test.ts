@@ -1,6 +1,7 @@
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import * as store from './store.ts';
 import { homeDir } from '../shared/home.ts';
@@ -13,7 +14,7 @@ const B = (n: string | null, rev: number) => ({ rev, hash: n ? hashOf(L(n)) : nu
 
 let home: string;
 beforeEach(() => {
-  home = fs.mkdtempSync('/tmp/da-');
+  home = fs.mkdtempSync(path.join(os.tmpdir(), 'da-'));
   process.env.DOANYTHING_HOME = path.join(home, 'h');
 });
 afterEach(() => fs.rmSync(home, { recursive: true, force: true }));
@@ -83,7 +84,7 @@ test('syncOnce: push new, pull new, state file is 0600, second run is a no-op', 
   assert.deepEqual(await syncOnce(s.fetchFn), { pushed: 1, pulled: 1, conflicts: 0, errors: [] });
   assert.equal(s.db.get('mine')!.rev, 1);
   assert.deepEqual(store.read('theirs'), { id: 'theirs', code: code('theirs'), enabled: false });
-  assert.equal(fs.statSync(path.join(homeDir(), 'sync-state.json')).mode & 0o777, 0o600);
+  if (process.platform !== 'win32') assert.equal(fs.statSync(path.join(homeDir(), 'sync-state.json')).mode & 0o777, 0o600);
   assert.equal(state().mine.rev, 1);
   assert.deepEqual(await syncOnce(s.fetchFn), { pushed: 0, pulled: 0, conflicts: 0, errors: [] });
   assert.deepEqual(s.puts, ['mine']);

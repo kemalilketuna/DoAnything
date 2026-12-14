@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { start, type Deps } from './launch.ts';
+import { parseWinPids, start, type Deps } from './launch.ts';
 import type { Found } from './apps.ts';
 
 const f = (app: string, name: string): Found => ({ app: app as any, name, bin: `/x/${app}`, profileRoot: '/r', port: 9333 });
@@ -12,7 +12,7 @@ const setup = (over: Partial<Deps> = {}, apps = [f('zen', 'Zen')]) => {
   const out: string[] = [], spawned: string[][] = [], installs: any[] = [];
   let up = false;
   const d: Deps = {
-    installed: () => apps, pids: () => [], busy: async () => false, listeners: () => `p1\nczen\nu${process.getuid?.()}\nn127.0.0.1:9333\n`, remote: async () => up,
+    installed: () => apps, pids: () => [], busy: async () => false, listeners: () => `p1\nczen\nu${process.getuid?.() ?? 0}\nn127.0.0.1:9333\n`, remote: async () => up,
     spawn: (bin, args) => { spawned.push([bin, ...args]); up = true; return 1; },
     install: async (port, app, xpi) => { installs.push([port, app, xpi]); return 'id@x'; },
     run: (c, a) => { out.push(`run ${c} ${a.join(' ')}`); }, sleep: async () => {}, isTTY: false, log: (m) => out.push(m), ...over,
@@ -55,10 +55,16 @@ test('running with remote on / without / --restart', async () => {
   assert.equal(off.spawned.length, 0);
 
   let n = 0;
-  const rs = setup({ pids: () => (n++ < 3 ? [5] : []) });
+  const rs = setup({ pids: () => (n++ < 3 ? [5] : []), platform: 'darwin' });
   await start({ restart: true }, rs.d);
   assert.equal(rs.out[0], "Quit Zen (Cmd+Q); your tabs come back through Zen's session restore. Waiting…");
   assert.equal(rs.spawned.length, 1);
+
+  let nw = 0;
+  const rsw = setup({ pids: () => (nw++ < 2 ? [5] : []), platform: 'win32' });
+  await start({ restart: true }, rsw.d);
+  assert.equal(rsw.out[0], "Quit Zen (Ctrl+Shift+Q); your tabs come back through Zen's session restore. Waiting…");
+  assert.equal(rsw.spawned.length, 1);
 
   const stuck = setup({ pids: () => [5] });
   await assert.rejects(start({ restart: true }, stuck.d), /did not quit/);
@@ -80,17 +86,30 @@ test('--install passes the xpi; failure prints the fallback, runs it only on a T
   await start({ install: 'a.xpi' }, n.d);
   assert.ok(n.out.some((l) => /install failed: boom/.test(l) && /a\.xpi/.test(l)));
   assert.ok(!n.out.some((l) => l.startsWith('run ')));
-  const t = setup({ ...bad, isTTY: true });
+  const t = setup({ ...bad, isTTY: true, platform: 'darwin' });
   await start({ install: 'a.xpi' }, t.d);
-  assert.ok(t.out.some((l) => l.startsWith('run ')));
+  assert.ok(t.out.some((l) => l.startsWith('run open -a Zen ')));
+  const tw = setup({ ...bad, isTTY: true, platform: 'win32' });
+  await start({ install: 'a.xpi' }, tw.d);
+  assert.ok(tw.out.some((l) => l.startsWith('run /x/zen ')));
+});
+
+test('parseWinPids matches executable path case-insensitively', () => {
+  const out = [
+    '1234\tC:\\Program Files\\Zen Browser\\zen.exe',
+    '5678\tC:\\Other\\zen.exe',
+    '9012\tc:\\program files\\zen browser\\zen.exe',
+    'bad\tC:\\Program Files\\Zen Browser\\zen.exe',
+  ].join('\r\n');
+  assert.deepEqual(parseWinPids(out, 'C:\\Program Files\\Zen Browser\\zen.exe'), [1234, 9012]);
 });
 
 test('answering port held by another process, or bound wide, or unverifiable: refuse', async () => {
-  const evil = setup({ pids: () => [5], remote: async () => true, listeners: () => `p77\ncevil\nu${process.getuid?.()}\nn127.0.0.1:9333\n` });
+  const evil = setup({ pids: () => [5], remote: async () => true, listeners: () => `p77\ncevil\nu${process.getuid?.() ?? 0}\nn127.0.0.1:9333\n` });
   await assert.rejects(start({}, evil.d), /port 9333 is held by "evil" \(pid 77\), not Zen/);
-  const idle = setup({ remote: async () => true, listeners: () => `p77\ncevil\nu${process.getuid?.()}\nn127.0.0.1:9333\n` });
+  const idle = setup({ remote: async () => true, listeners: () => `p77\ncevil\nu${process.getuid?.() ?? 0}\nn127.0.0.1:9333\n` });
   await assert.rejects(start({}, idle.d), /held by "evil"/);
-  const wide = setup({ pids: () => [5], remote: async () => true, listeners: () => `p5\ncx\nu${process.getuid?.()}\nn*:9333\n` });
+  const wide = setup({ pids: () => [5], remote: async () => true, listeners: () => `p5\ncx\nu${process.getuid?.() ?? 0}\nn*:9333\n` });
   await assert.rejects(start({}, wide.d), /not loopback only/);
   const nolsof = setup({ pids: () => [5], remote: async () => true, listeners: () => { throw new Error('cannot run lsof'); } });
   await assert.rejects(start({}, nolsof.d), /cannot run lsof/);

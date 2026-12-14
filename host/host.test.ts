@@ -1,6 +1,8 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createFrameDecoder, encodeFrame } from '../shared/framing.ts';
@@ -17,7 +19,11 @@ let waiters: (() => void)[] = [];
 let exited: Promise<number | null>;
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
-async function next(pred: (m: Msg) => boolean = () => true, ms = 3000): Promise<Msg> {
+// Waits return as soon as the message arrives; the cap only matters on a loaded machine, where starting the host or
+// a `da` process can take seconds. Every test gets TEST_MS, so nothing can hang forever.
+const SLOW_MS = 30_000;
+const TEST_MS = 300_000;
+async function next(pred: (m: Msg) => boolean = () => true, ms = SLOW_MS): Promise<Msg> {
   const end = Date.now() + ms;
   for (;;) {
     const i = inbox.findIndex(pred);
@@ -30,7 +36,7 @@ const toHost = (m: unknown) => host.stdin!.write(encodeFrame(m));
 
 function da(...args: string[]): Promise<{ code: number | null; out: string; err: string }> {
   return new Promise((resolve) => {
-    const p = spawn(process.execPath, [path.join(here, 'da.ts'), ...args], { env: process.env });
+    const p = spawn(process.execPath, [path.join(here, 'da.ts'), ...args], { env: process.env, timeout: SLOW_MS });
     let out = '', err = '';
     p.stdout.on('data', (d) => (out += d));
     p.stderr.on('data', (d) => (err += d));
@@ -39,7 +45,7 @@ function da(...args: string[]): Promise<{ code: number | null; out: string; err:
 }
 
 before(async () => {
-  home = fs.mkdtempSync('/tmp/da-');
+  home = fs.mkdtempSync(path.join(os.tmpdir(), 'da-'));
   process.env.DOANYTHING_HOME = home;
   process.env.DOANYTHING_TIMEOUT_MS = '600';
   store.write('one', code());
@@ -49,11 +55,11 @@ before(async () => {
   host.stdout!.on('data', (d) => dec.push(d));
 });
 after(() => {
-  host.kill();
+  if (host.exitCode === null && host.signalCode === null) host.kill();
   fs.rmSync(home, { recursive: true, force: true });
 });
 
-test('initial push, push on change, none when unchanged', async () => {
+test('initial push, push on change, none when unchanged', { timeout: TEST_MS }, async () => {
   const m = await next();
   assert.equal(m.op, 'scripts');
   assert.deepEqual(m.scripts, [{ id: 'one', code: code(), enabled: true }]);
@@ -65,7 +71,7 @@ test('initial push, push on change, none when unchanged', async () => {
   assert.deepEqual(m2.scripts.map((s: Msg) => s.id), ['one', 'two']);
 });
 
-test('da tabs and eval round trip', async () => {
+test('da tabs and eval round trip', { timeout: TEST_MS }, async () => {
   const tabs = da('tabs');
   const req = await next((m) => m.op === 'tabs');
   toHost({ id: req.id, ok: true, result: [{ id: 5, url: 'https://a.com/', title: 'A' }] });
@@ -86,7 +92,7 @@ test('da tabs and eval round trip', async () => {
   assert.equal((await evm).out.trim(), '7');
 });
 
-test('da open and close are forwarded', async () => {
+test('da open and close are forwarded', { timeout: TEST_MS }, async () => {
   const o = da('open', 'https://b.com/');
   const q = await next((m) => m.op === 'open');
   assert.equal(q.url, 'https://b.com/');
@@ -99,7 +105,7 @@ test('da open and close are forwarded', async () => {
   assert.equal((await c).code, 0);
 });
 
-test('da watch/net/req/har/console forward and format', async () => {
+test('da watch/net/req/har/console forward and format', { timeout: TEST_MS }, async () => {
   const answer = async (op: string, result: unknown) => {
     const q = await next((m) => m.op === op);
     toHost({ id: q.id, ok: true, result });
@@ -137,7 +143,7 @@ test('da watch/net/req/har/console forward and format', async () => {
   assert.equal((await u).code, 0);
 });
 
-test('da inspection commands forward and print', async () => {
+test('da inspection commands forward and print', { timeout: TEST_MS }, async () => {
   const answer = async (op: string, result: unknown) => {
     const q = await next((m) => m.op === op);
     toHost({ id: q.id, ok: true, result });
@@ -162,7 +168,7 @@ test('da inspection commands forward and print', async () => {
   assert.equal((await da('coverage', 'pause', '5')).code, 1);
 });
 
-test('da action commands forward and print', async () => {
+test('da action commands forward and print', { timeout: TEST_MS }, async () => {
   const run = async (args: string[], op: string, result: unknown) => {
     const p = da(...args);
     const q = await next((m) => m.op === op);
@@ -185,7 +191,7 @@ test('da action commands forward and print', async () => {
   assert.equal((await da('wait', '5', '#x', 'abc')).code, 1);
 });
 
-test('extension error and request timeout', async () => {
+test('extension error and request timeout', { timeout: TEST_MS }, async () => {
   const p = da('eval', '1', 'boom');
   const q = await next((m) => m.op === 'eval');
   toHost({ id: q.id, ok: false, error: 'nope' });
@@ -199,7 +205,7 @@ test('extension error and request timeout', async () => {
   await next((m) => m.op === 'tabs');
 });
 
-test('extension write/setEnabled/remove/list requests', async () => {
+test('extension write/setEnabled/remove/list requests', { timeout: TEST_MS }, async () => {
   toHost({ id: 1, op: 'write', scriptId: 'three', code: code('z') });
   assert.deepEqual(await next((m) => m.id === 1), { id: 1, ok: true, result: null });
   toHost({ id: 2, op: 'write', scriptId: 'bad', code: 'nope' });
@@ -216,17 +222,27 @@ test('extension write/setEnabled/remove/list requests', async () => {
   assert.throws(() => store.read('three'));
 });
 
-test('stdin close removes socket and exits', async () => {
-  assert.ok(fs.existsSync(path.join(home, 'da.sock')));
+const sockAlive = (p: string) =>
+  new Promise<boolean>((r) => {
+    const s = net.connect(p);
+    s.on('connect', () => (s.destroy(), r(true)));
+    s.on('error', () => r(false));
+  });
+
+test('stdin close removes socket and exits', { timeout: TEST_MS }, async () => {
+  const sock = store.sockPath();
+  if (process.platform === 'win32') assert.ok(await sockAlive(sock));
+  else assert.ok(fs.existsSync(sock));
   host.stdin!.end();
   assert.equal(await exited, 0);
-  assert.ok(!fs.existsSync(path.join(home, 'da.sock')));
+  if (process.platform === 'win32') assert.ok(!(await sockAlive(sock)));
+  else assert.ok(!fs.existsSync(sock));
   const r = await da('tabs');
   assert.match(r.err, /not connected to a browser: run "da doctor"/);
 });
 
-test('da file ops work without a host', async () => {
-  process.env.DOANYTHING_HOME = fs.mkdtempSync('/tmp/da-');
+test('da file ops work without a host', { timeout: TEST_MS }, async () => {
+  process.env.DOANYTHING_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'da-'));
   try {
     const f = path.join(process.env.DOANYTHING_HOME, 'in.js');
     fs.writeFileSync(f, code('n'));
@@ -244,8 +260,8 @@ test('da file ops work without a host', async () => {
   }
 });
 
-test('da net-diff compares two captures without a host', async () => {
-  const d = fs.mkdtempSync('/tmp/da-');
+test('da net-diff compares two captures without a host', { timeout: TEST_MS }, async () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'da-'));
   try {
     const e = (url: string, status: number) => ({ method: 'GET', url, status, type: 'Fetch' });
     fs.writeFileSync(path.join(d, 'a.json'), JSON.stringify([e('https://a.com/x?t=1', 200), e('https://a.com/gone', 200)]));

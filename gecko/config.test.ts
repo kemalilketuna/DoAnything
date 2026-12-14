@@ -11,7 +11,7 @@ test('config round trip, mode 0600, default ports', () => {
   assert.equal(portFor('zen'), 9333);
   assert.equal(portFor('firefox'), 9334);
   writeConfig({ zen: { bin: '/z', profileRoot: '/r', port: 9400 } });
-  assert.equal(fs.statSync(configPath()).mode & 0o777, 0o600);
+  if (process.platform !== 'win32') assert.equal(fs.statSync(configPath()).mode & 0o777, 0o600);
   assert.equal(readConfig().zen?.bin, '/z');
   assert.equal(portFor('zen'), 9400);
   assert.equal(portFor('firefox'), 9334);

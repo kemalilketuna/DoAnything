@@ -17,14 +17,21 @@ The agent runs every command and tells you which browser clicks are yours. It is
 
 ## Install by hand
 
-Requires macOS or Linux, Node 22.18 or newer, and Chrome, Zen or Firefox. No git, pnpm or build:
+Requires macOS, Linux or Windows 10/11, Node 22.18 or newer, and Chrome, Brave, Edge, Zen or Firefox. No git, pnpm or build:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/kemalilketuna/DoAnything/main/install.sh | sh
 da doctor
 ```
 
-The installer puts the latest release in `~/.doanything/app`, registers the native host for every browser it finds, links `da` into `~/.local/bin`, and installs the skill into `~/.claude/skills` and `~/.agents/skills`. The release files are checked against the release's `SHA256SUMS` before anything is unpacked; a mismatch aborts. If the GitHub CLI is logged in, it also runs `gh attestation verify`.
+Windows (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/kemalilketuna/DoAnything/main/install.ps1 | iex
+da doctor
+```
+
+The installer puts the latest release in `~/.doanything/app`, registers the native host for every browser it finds, links `da` into `~/.local/bin` (Windows: `%USERPROFILE%\.doanything\bin`, added to the User PATH), and installs the skill into `~/.claude/skills` and `~/.agents/skills`. The release files are checked against the release's `SHA256SUMS` before anything is unpacked; a mismatch aborts. If the GitHub CLI is logged in, it also runs `gh attestation verify`.
 
 Claude Code can take the skill as a plugin instead (it still needs `install.sh` for `da` and the extension):
 
@@ -32,7 +39,7 @@ Claude Code can take the skill as a plugin instead (it still needs `install.sh` 
 /plugin install doanything --marketplace kemalilketuna/DoAnything
 ```
 
-Then connect your browser: [Chrome](/docs/chrome/), or [Zen and Firefox](/docs/zen-firefox/).
+Then connect your browser: [Chrome, Brave or Edge](/docs/chrome/), or [Zen and Firefox](/docs/zen-firefox/).
 
 ## Use it
 

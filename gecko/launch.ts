@@ -6,6 +6,7 @@ import { readConfig, writeConfig } from './config.ts';
 import { connectBidi, openSession } from './bidi.ts';
 import { checkListener, lsofListeners } from './listener.ts';
 import { errMsg } from '../shared/error.ts';
+import { POWERSHELL_EXE } from '../shared/winexe.ts';
 
 export interface Opts { app?: string; restart?: boolean; install?: string; port?: number; bin?: string; profile?: string }
 
@@ -21,6 +22,18 @@ export interface Deps {
   sleep: (ms: number) => Promise<void>;
   isTTY: boolean;
   log: (m: string) => void;
+  platform?: NodeJS.Platform;
+}
+
+export function parseWinPids(output: string, bin: string): number[] {
+  const want = path.win32.normalize(bin).toLowerCase();
+  return output.split(/\r?\n/).flatMap((l) => {
+    const i = l.indexOf('\t');
+    if (i < 0) return [];
+    const pid = Number(l.slice(0, i).trim());
+    const exe = l.slice(i + 1).trim();
+    return Number.isInteger(pid) && pid > 0 && exe && path.win32.normalize(exe).toLowerCase() === want ? [pid] : [];
+  });
 }
 
 const url = (port: number) => `ws://127.0.0.1:${port}/session`;
@@ -28,6 +41,12 @@ const url = (port: number) => `ws://127.0.0.1:${port}/session`;
 export const defaultDeps = (): Deps => ({
   installed,
   pids(bin) {
+    if (process.platform === 'win32') {
+      const name = path.win32.basename(bin).replace(/'/g, "''");
+      const script = `Get-CimInstance Win32_Process -Filter "Name='${name}'" | ForEach-Object { "$($_.ProcessId)\`t$($_.ExecutablePath)" }`;
+      const out = execFileSync(POWERSHELL_EXE, ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8', windowsHide: true });
+      return parseWinPids(out, bin);
+    }
     const mac = process.platform === 'darwin';
     // shortcut: Linux comm is the name cut to 15 chars, so same-named binaries elsewhere match; fine for a browser.
     const want = mac ? bin : path.basename(bin).slice(0, 15);
@@ -65,6 +84,7 @@ export const defaultDeps = (): Deps => ({
   sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
   isTTY: !!process.stdout.isTTY,
   log: (m) => console.log(m),
+  platform: process.platform,
 });
 
 function chooseApp(opts: Opts, d: Deps, saved: string[]): Found {
@@ -93,10 +113,11 @@ export async function start(opts: Opts, d: Deps = defaultDeps()): Promise<void> 
     if (e) throw new Error(e);
   };
 
+  const platform = d.platform ?? process.platform;
   if (running().length) {
     if (await d.remote(first)) { verify(first); d.log(`already running with remote control on port ${first}`); } else if (!opts.restart) throw new Error(`${a.name} is running without remote control: run "da start --restart" (tabs come back)`);
     else {
-      d.log(`Quit ${a.name} (Cmd+Q); your tabs come back through Zen's session restore. Waiting…`);
+      d.log(`Quit ${a.name} (${platform === 'darwin' ? 'Cmd+Q' : 'Ctrl+Shift+Q'}); your tabs come back through Zen's session restore. Waiting…`);
       const limit = d.isTTY ? Infinity : 120_000;
       for (let t = 0; running().length; t += 500) {
         if (t >= limit) throw new Error(`${a.name} did not quit within 2 minutes`);
@@ -122,7 +143,7 @@ export async function start(opts: Opts, d: Deps = defaultDeps()): Promise<void> 
     try {
       d.log(`installed ${await d.install(port, a.name, xpi)}`);
     } catch (e) {
-      const mac = process.platform === 'darwin';
+      const mac = platform === 'darwin';
       const [cmd, args] = mac ? ['open', ['-a', a.name, xpi]] : [a.bin, [xpi]];
       d.log(`install failed: ${errMsg(e)}\nInstall it by hand: ${[cmd, ...args].join(' ')}`);
       if (d.isTTY) d.run(cmd as string, args as string[]);

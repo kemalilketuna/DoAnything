@@ -2,6 +2,7 @@ import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import * as store from './store.ts';
@@ -14,7 +15,7 @@ let url: string;
 let stored: object[];
 
 beforeEach(async () => {
-  home = fs.mkdtempSync('/tmp/da-');
+  home = fs.mkdtempSync(path.join(os.tmpdir(), 'da-'));
   process.env.DOANYTHING_HOME = path.join(home, 'h');
   stored = [];
   srv = http.createServer((req, res) => {
@@ -35,7 +36,8 @@ afterEach(() => {
 
 function da(stdin: string | null, ...args: string[]): Promise<{ code: number | null; out: string; err: string }> {
   return new Promise((resolve) => {
-    const p = spawn(process.execPath, [path.join(import.meta.dirname, 'da.ts'), ...args], { env: process.env });
+    // timeout: a stuck da is killed, so it can never hold the test file open.
+    const p = spawn(process.execPath, [path.join(import.meta.dirname, 'da.ts'), ...args], { env: process.env, timeout: 60_000 });
     let out = '', err = '';
     p.stdout.on('data', (d) => (out += d));
     p.stderr.on('data', (d) => (err += d));
@@ -57,7 +59,7 @@ test('da sync setup reads token from stdin, writes 0600 config, syncs; status an
   assert.equal(r.code, 0, r.err);
   assert.match(r.out, /pushed 1, pulled 0, conflicts 0, errors 0/);
   const cfg = path.join(process.env.DOANYTHING_HOME!, 'sync.json');
-  assert.equal(fs.statSync(cfg).mode & 0o777, 0o600);
+  if (process.platform !== 'win32') assert.equal(fs.statSync(cfg).mode & 0o777, 0o600);
   assert.equal(JSON.parse(fs.readFileSync(cfg, 'utf8')).token, 'tok');
   r = await da(null, 'sync');
   assert.match(r.out, /pushed 0/);
