@@ -40,3 +40,7 @@ End-to-end runs are by hand for now:
 - **The skill and the CLI move together:** a new or renamed `da` command updates `skills/doanything/SKILL.md` (a test checks that every command it mentions exists).
 
 Plans and what comes next: [docs/ROADMAP.md](docs/ROADMAP.md).
+
+## Releasing
+
+Maintainers: bump `extension/package.json`, then push the tag `v<version>`; `.github/workflows/release.yml` tests, builds, signs the Firefox XPI and publishes the release (repo secrets `WEB_EXT_API_KEY` and `WEB_EXT_API_SECRET` from addons.mozilla.org). `pnpm firefox:sign` signs locally.

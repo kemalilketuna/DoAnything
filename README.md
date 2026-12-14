@@ -37,7 +37,7 @@ irm https://raw.githubusercontent.com/kemalilketuna/DoAnything/main/install.ps1 
 da doctor
 ```
 
-Then load the extension in your browser (a few clicks, see [browser setup](docs/GUIDE.md#browser-setup)) and rerun `da doctor` until it passes.
+Then load the extension in your browser (a few clicks, see [browser setup](https://doanything-site.kemalilketuna.workers.dev/docs/chrome/)) and rerun `da doctor` until it passes.
 
 Update: rerun the one-liner, then reload the extension in Chrome, Brave or Edge.
 
@@ -55,7 +55,7 @@ Your scripts in `~/.doanything/scripts` are kept. Remove the extension in your b
 
 ## Docs
 
-[docs/GUIDE.md](docs/GUIDE.md): browser setup, usage, the `da` commands, Zen/Firefox differences, sync across computers and the security model.
+[The docs site](https://doanything-site.kemalilketuna.workers.dev/docs/): browser setup, usage, the `da` commands, Zen/Firefox differences, sync across computers and the security model. [docs/GUIDE.md](docs/GUIDE.md) links every page and its source.
 
 ## Development
 

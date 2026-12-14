@@ -1,6 +1,6 @@
 # Security
 
-DoAnything runs code in your browser and talks to it through a native host, so security bugs matter here. The model is described under [Security](docs/GUIDE.md#security) in the guide.
+DoAnything runs code in your browser and talks to it through a native host, so security bugs matter here. The model is described under [Security model](https://doanything-site.kemalilketuna.workers.dev/docs/security/) page.
 
 ## Reporting
 
