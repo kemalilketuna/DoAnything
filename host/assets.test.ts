@@ -102,6 +102,18 @@ test('redirects must stay on https and off local addresses; size is capped while
   await assert.rejects(download('https://x/big.js', big, pub), /over/);
 });
 
+test('an over-cap download cancels the body instead of reading on', async () => {
+  const { download } = await import('./assets.ts');
+  let cancelled = false;
+  const body = new ReadableStream({
+    pull: (c) => c.enqueue(new Uint8Array(1024 * 1024)),
+    cancel: () => void (cancelled = true),
+  });
+  const endless = (async () => new Response(body)) as unknown as typeof fetch;
+  await assert.rejects(download('https://x/endless.js', endless, pub), /over/);
+  assert.ok(cancelled);
+});
+
 test('the connection is pinned: the socket refuses a name that resolves to a local address', async () => {
   const { pinnedFetch } = await import('./assets.ts');
   // download() would already refuse `localhost` by name; this is the lookup the socket itself does after that check.

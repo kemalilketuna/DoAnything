@@ -100,7 +100,10 @@ async function readCapped(r: Response): Promise<Buffer> {
   let n = 0;
   for await (const c of r.body ?? []) {
     n += c.length;
-    if (n > MAX_FILE) throw new Error(`over ${MAX_FILE} bytes`);
+    if (n > MAX_FILE) {
+      await r.body?.cancel().catch(() => {});
+      throw new Error(`over ${MAX_FILE} bytes`);
+    }
     chunks.push(Buffer.from(c));
   }
   return Buffer.concat(chunks);
