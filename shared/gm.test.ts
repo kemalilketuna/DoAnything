@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
-import { connectAllows, connectVia, gmRuntime, isLocalHost } from './gm.ts';
+import { connectVia, gmRuntime, isLocalHost } from './gm.ts';
 import { VALUE_GRANTS } from './userscript.ts';
 import { buildState } from './registry.ts';
 
@@ -93,6 +93,8 @@ test('a download error keeps the script unregistered and shows the error', () =>
   assert.equal(infos[0]!.error, 'could not fetch https://x/y.js');
   assert.equal(infos[0]!.name, 'G');
 });
+
+const connectAllows = (connects: string[], host: string, pageHost: string) => connectVia(connects, host, pageHost) !== null;
 
 test('connectAllows ports', () => {
   assert.ok(connectAllows([], 'localhost:3000', 'localhost:3000'));

@@ -261,4 +261,3 @@ export function connectVia(connects: string[], host: string, pageHost: string): 
   if (connects.some((c) => c !== '*' && c !== 'self' && (host === c || host.endsWith('.' + c)))) return 'direct';
   return connects.includes('*') && !isLocalHost(host) && !intranetName(host.replace(/\.+$/, '')) ? 'host' : null;
 }
-export const connectAllows = (connects: string[], host: string, pageHost: string): boolean => connectVia(connects, host, pageHost) !== null;
