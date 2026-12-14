@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import * as store from './store.ts';
+import * as endpoint from './endpoint.ts';
 import { homeDir } from '../shared/home.ts';
 
 const code = (n = 'x') => `// ==UserScript==\n// @name ${n}\n// @match https://a.com/*\n// ==/UserScript==\nconsole.log(1)\n`;
@@ -131,13 +132,13 @@ test('code over MAX_FILE is refused by write and newVersion', () => {
 
 test('hostKey: made once, 32 bytes, same on every read; a bad key file is no key', () => {
   fs.mkdirSync(homeDir(), { recursive: true });
-  assert.equal(store.hostKey(), undefined);
-  const k = store.hostKey(true)!;
+  assert.equal(endpoint.hostKey(), undefined);
+  const k = endpoint.hostKey(true)!;
   assert.equal(k.length, 32);
-  assert.deepEqual(store.hostKey(), k);
-  assert.deepEqual(store.hostKey(true), k);
+  assert.deepEqual(endpoint.hostKey(), k);
+  assert.deepEqual(endpoint.hostKey(true), k);
   assert.deepEqual(fs.readdirSync(homeDir()).filter((f) => f.startsWith('host.key')), ['host.key']);
   fs.writeFileSync(path.join(homeDir(), 'host.key'), 'abcd');
-  assert.equal(store.hostKey(), undefined);
-  assert.notEqual(store.proof(k, 'n1'), store.proof(k, 'n2'));
+  assert.equal(endpoint.hostKey(), undefined);
+  assert.notEqual(endpoint.proof(k, 'n1'), endpoint.proof(k, 'n2'));
 });

@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { diffCaptures, formatDiff } from '../shared/netdiff.ts';
 import * as store from './store.ts';
+import * as endpoint from './endpoint.ts';
 import { blindUnsafeWindow, parseHeader, UNSAFE_WINDOW_NOTE, VERDICTS, writeHeader } from '../shared/userscript.ts';
 import { checkUrl, conflictIds, gatedList, syncConfigured, lockedSync, readStatus, writeConfig, type Summary } from './sync.ts';
 import { clean } from '../shared/clean.ts';
@@ -60,30 +61,30 @@ const fail = (m: string): never => {
   throw new Fail(m);
 };
 
-let wanted: store.Browser | undefined; // --browser / DA_BROWSER, set once by takeBrowser
-const alive = (b: store.Browser) =>
+let wanted: endpoint.Browser | undefined; // --browser / DA_BROWSER, set once by takeBrowser
+const alive = (b: endpoint.Browser) =>
   new Promise<boolean>((r) => {
-    const s = net.connect(store.sockPath(b));
+    const s = net.connect(endpoint.sockPath(b));
     s.on('connect', () => (s.destroy(), r(true)));
     s.on('error', () => r(false));
   });
 const notConnected = (b?: string) => `DoAnything is not connected to ${b ?? 'a browser'}: run "da doctor"`;
 
-async function pickBrowser(want: store.Browser | undefined): Promise<store.Browser> {
+async function pickBrowser(want: endpoint.Browser | undefined): Promise<endpoint.Browser> {
   if (want) return (await alive(want)) ? want : fail(notConnected(want));
-  const up = (await Promise.all(store.BROWSERS.map(async (b) => ((await alive(b)) ? b : null)))).filter((b) => b !== null);
+  const up = (await Promise.all(endpoint.BROWSERS.map(async (b) => ((await alive(b)) ? b : null)))).filter((b) => b !== null);
   if (up.length > 1) fail(`several browsers are connected (${up.join(', ')}): pass --browser <name>`);
   return up[0] ?? fail(notConnected());
 }
 
-const timeoutMs = store.requestTimeoutMs() + 2000;
+const timeoutMs = endpoint.requestTimeoutMs() + 2000;
 
 async function call(req: Without<ExtensionRequest, 'id'>, browser = wanted): Promise<unknown> {
   const b = await pickBrowser(browser);
-  const path = store.sockPath(b);
-  const key = store.hostKey() ?? fail(notConnected(b));
+  const path = endpoint.sockPath(b);
+  const key = endpoint.hostKey() ?? fail(notConnected(b));
   const nonce = crypto.randomBytes(16).toString('hex');
-  const want = Buffer.from(store.proof(key, nonce));
+  const want = Buffer.from(endpoint.proof(key, nonce));
   return new Promise((resolve, reject) => {
     const sock = net.connect(path);
     let trusted = false;
@@ -445,8 +446,8 @@ function takeBrowser(a: string[]): string[] {
   const v = i >= 0 ? a[i + 1] : process.env.DA_BROWSER;
   if (i >= 0) a = a.filter((_, j) => j !== i && j !== i + 1);
   if (v === undefined || v === '') return a;
-  if (!(store.BROWSERS as readonly string[]).includes(v)) fail(`--browser must be one of: ${store.BROWSERS.join(', ')}`);
-  wanted = v as store.Browser;
+  if (!(endpoint.BROWSERS as readonly string[]).includes(v)) fail(`--browser must be one of: ${endpoint.BROWSERS.join(', ')}`);
+  wanted = v as endpoint.Browser;
   return a;
 }
 

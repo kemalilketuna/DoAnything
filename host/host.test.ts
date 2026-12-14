@@ -7,6 +7,7 @@ import path from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createFrameDecoder, encodeFrame, MAX_FRAME } from '../shared/framing.ts';
 import * as store from './store.ts';
+import * as endpoint from './endpoint.ts';
 
 const code = (n = 'x') => `// ==UserScript==\n// @name ${n}\n// @match https://a.com/*\n// ==/UserScript==\n`;
 const here = import.meta.dirname;
@@ -230,7 +231,7 @@ const sockAlive = (p: string) =>
   });
 
 test('a socket line with no end is cut off at MAX_FRAME, the host keeps serving', { timeout: TEST_MS }, async () => {
-  const s = net.connect(store.sockPath());
+  const s = net.connect(endpoint.sockPath());
   let got = '';
   s.setEncoding('utf8').on('data', (d) => (got += d));
   const closed = new Promise((r) => s.on('close', r));
@@ -238,11 +239,11 @@ test('a socket line with no end is cut off at MAX_FRAME, the host keeps serving'
   s.write('x'.repeat(MAX_FRAME + 1));
   await closed;
   assert.match(got, /line too long/);
-  assert.ok(await sockAlive(store.sockPath()));
+  assert.ok(await sockAlive(endpoint.sockPath()));
 });
 
 test('stdin close removes socket and exits', { timeout: TEST_MS }, async () => {
-  const sock = store.sockPath();
+  const sock = endpoint.sockPath();
   if (process.platform === 'win32') assert.ok(await sockAlive(sock));
   else assert.ok(fs.existsSync(sock));
   host.stdin!.end();

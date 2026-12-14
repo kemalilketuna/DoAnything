@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { createFrameDecoder, encodeFrame } from '../shared/framing.ts';
-import * as store from './store.ts';
+import * as endpoint from './endpoint.ts';
 import { launcherPath } from './layout.ts';
 
 const here = import.meta.dirname;
@@ -21,85 +21,85 @@ const never = () => {
 
 test('hostBrowser: chrome unless edge, brave or gecko, zen/firefox from the parent name', () => {
   const c = (s: string) => () => s;
-  assert.equal(store.hostBrowser({}, c('zen'), 'darwin'), 'chrome');
-  assert.equal(store.hostBrowser({}, never, 'win32'), 'chrome');
-  assert.equal(store.hostBrowser({ DOANYTHING_BROWSER: 'edge' }, c('zen'), 'darwin'), 'edge');
-  assert.equal(store.hostBrowser({ DOANYTHING_BROWSER: 'edge' }, c('zen'), 'win32'), 'edge');
-  assert.equal(store.hostBrowser({ DOANYTHING_BROWSER: 'brave' }, never, 'darwin'), 'brave');
-  assert.equal(store.hostBrowser({ DOANYTHING_BROWSER: 'brave' }, never, 'linux'), 'brave');
-  assert.equal(store.hostBrowser({ DOANYTHING_BROWSER: 'brave' }, never, 'win32'), 'brave');
-  assert.equal(store.hostBrowser({ DOANYTHING_BROWSER: 'gecko' }, c('/Applications/Zen.app/Contents/MacOS/zen\n'), 'darwin'), 'zen');
-  assert.equal(store.hostBrowser({ DOANYTHING_BROWSER: 'gecko' }, c('firefox'), 'linux'), 'firefox');
-  assert.equal(store.hostBrowser({ DOANYTHING_BROWSER: 'gecko' }, c('librewolf'), 'linux'), 'firefox');
-  assert.equal(store.hostBrowser({ DOANYTHING_BROWSER: 'gecko' }, () => { throw new Error('no ps'); }, 'linux'), 'firefox');
-  assert.equal(store.hostBrowser({ DOANYTHING_BROWSER: 'gecko' }, c('zen-bin'), 'linux'), 'zen');
+  assert.equal(endpoint.hostBrowser({}, c('zen'), 'darwin'), 'chrome');
+  assert.equal(endpoint.hostBrowser({}, never, 'win32'), 'chrome');
+  assert.equal(endpoint.hostBrowser({ DOANYTHING_BROWSER: 'edge' }, c('zen'), 'darwin'), 'edge');
+  assert.equal(endpoint.hostBrowser({ DOANYTHING_BROWSER: 'edge' }, c('zen'), 'win32'), 'edge');
+  assert.equal(endpoint.hostBrowser({ DOANYTHING_BROWSER: 'brave' }, never, 'darwin'), 'brave');
+  assert.equal(endpoint.hostBrowser({ DOANYTHING_BROWSER: 'brave' }, never, 'linux'), 'brave');
+  assert.equal(endpoint.hostBrowser({ DOANYTHING_BROWSER: 'brave' }, never, 'win32'), 'brave');
+  assert.equal(endpoint.hostBrowser({ DOANYTHING_BROWSER: 'gecko' }, c('/Applications/Zen.app/Contents/MacOS/zen\n'), 'darwin'), 'zen');
+  assert.equal(endpoint.hostBrowser({ DOANYTHING_BROWSER: 'gecko' }, c('firefox'), 'linux'), 'firefox');
+  assert.equal(endpoint.hostBrowser({ DOANYTHING_BROWSER: 'gecko' }, c('librewolf'), 'linux'), 'firefox');
+  assert.equal(endpoint.hostBrowser({ DOANYTHING_BROWSER: 'gecko' }, () => { throw new Error('no ps'); }, 'linux'), 'firefox');
+  assert.equal(endpoint.hostBrowser({ DOANYTHING_BROWSER: 'gecko' }, c('zen-bin'), 'linux'), 'zen');
 });
 
 test('hostBrowser: macOS Brave shares Chrome\'s launcher (chrome-or-brave) and is told apart by its parent', () => {
   const both = { DOANYTHING_BROWSER: 'chrome-or-brave' };
   const c = (s: string) => () => s;
-  assert.equal(store.hostBrowser(both, c('/Applications/Brave Browser.app/Contents/MacOS/Brave Browser\n'), 'darwin'), 'brave');
-  assert.equal(store.hostBrowser(both, c('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome\n'), 'darwin'), 'chrome');
-  assert.equal(store.hostBrowser(both, c('C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe'), 'win32'), 'brave');
-  assert.equal(store.hostBrowser(both, () => { throw new Error('no ps'); }, 'darwin'), 'chrome'); // unknown: the old default
-  assert.equal(store.hostApp(both, c('/Applications/Brave Browser.app/Contents/MacOS/Brave Browser'), 'darwin'), 'brave');
+  assert.equal(endpoint.hostBrowser(both, c('/Applications/Brave Browser.app/Contents/MacOS/Brave Browser\n'), 'darwin'), 'brave');
+  assert.equal(endpoint.hostBrowser(both, c('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome\n'), 'darwin'), 'chrome');
+  assert.equal(endpoint.hostBrowser(both, c('C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe'), 'win32'), 'brave');
+  assert.equal(endpoint.hostBrowser(both, () => { throw new Error('no ps'); }, 'darwin'), 'chrome'); // unknown: the old default
+  assert.equal(endpoint.hostApp(both, c('/Applications/Brave Browser.app/Contents/MacOS/Brave Browser'), 'darwin'), 'brave');
 });
 
 test('hostApp: DOANYTHING_GECKO_APP (one Gecko app installed) skips the parent lookup', () => {
   const g = (app: string) => ({ DOANYTHING_BROWSER: 'gecko', DOANYTHING_GECKO_APP: app });
-  assert.equal(store.hostApp(g('zen'), never, 'win32'), 'zen');
-  assert.equal(store.hostBrowser(g('zen'), never, 'win32'), 'zen');
-  assert.equal(store.hostApp(g('firefox'), never, 'win32'), 'firefox');
-  assert.equal(store.hostApp(g('nightly'), never, 'win32'), 'nightly');
-  assert.equal(store.hostBrowser(g('nightly'), never, 'win32'), 'firefox');
-  assert.equal(store.hostApp(g('zen'), never, 'linux'), 'zen');
+  assert.equal(endpoint.hostApp(g('zen'), never, 'win32'), 'zen');
+  assert.equal(endpoint.hostBrowser(g('zen'), never, 'win32'), 'zen');
+  assert.equal(endpoint.hostApp(g('firefox'), never, 'win32'), 'firefox');
+  assert.equal(endpoint.hostApp(g('nightly'), never, 'win32'), 'nightly');
+  assert.equal(endpoint.hostBrowser(g('nightly'), never, 'win32'), 'firefox');
+  assert.equal(endpoint.hostApp(g('zen'), never, 'linux'), 'zen');
   // An unknown value (or an inherited prototype key) is ignored: the parent decides.
-  assert.equal(store.hostApp(g('bogus'), () => 'C:\\Program Files\\Zen Browser\\zen.exe', 'win32'), 'zen');
-  assert.equal(store.hostApp(g('toString'), () => 'firefox', 'linux'), 'firefox');
+  assert.equal(endpoint.hostApp(g('bogus'), () => 'C:\\Program Files\\Zen Browser\\zen.exe', 'win32'), 'zen');
+  assert.equal(endpoint.hostApp(g('toString'), () => 'firefox', 'linux'), 'firefox');
   // Only a gecko launcher reads it.
-  assert.equal(store.hostApp({ DOANYTHING_GECKO_APP: 'zen' }, never, 'win32'), 'chrome');
-  // A failed or timed-out lookup (store.WIN_PARENT_TIMEOUT_MS) falls back to firefox.
-  assert.equal(store.hostApp({ DOANYTHING_BROWSER: 'gecko' }, () => { throw Object.assign(new Error('spawnSync powershell.exe ETIMEDOUT'), { code: 'ETIMEDOUT' }); }, 'win32'), 'firefox');
-  assert.ok(store.WIN_PARENT_TIMEOUT_MS > 0 && store.WIN_PARENT_TIMEOUT_MS <= 10_000);
+  assert.equal(endpoint.hostApp({ DOANYTHING_GECKO_APP: 'zen' }, never, 'win32'), 'chrome');
+  // A failed or timed-out lookup (endpoint.WIN_PARENT_TIMEOUT_MS) falls back to firefox.
+  assert.equal(endpoint.hostApp({ DOANYTHING_BROWSER: 'gecko' }, () => { throw Object.assign(new Error('spawnSync powershell.exe ETIMEDOUT'), { code: 'ETIMEDOUT' }); }, 'win32'), 'firefox');
+  assert.ok(endpoint.WIN_PARENT_TIMEOUT_MS > 0 && endpoint.WIN_PARENT_TIMEOUT_MS <= 10_000);
 });
 
 test('hostApp: the Firefox flavour picks its own BiDi port (POSIX and Windows)', () => {
   const g = { DOANYTHING_BROWSER: 'gecko' };
   const c = (s: string) => () => s;
-  assert.equal(store.hostApp({ DOANYTHING_BROWSER: 'edge' }, c('zen'), 'win32'), 'edge');
-  assert.equal(store.hostApp(g, c('/Applications/Firefox Developer Edition.app/Contents/MacOS/firefox'), 'darwin'), 'firefox-developer-edition');
-  assert.equal(store.hostApp(g, c('/Applications/Firefox Nightly.app/Contents/MacOS/firefox'), 'darwin'), 'nightly');
-  assert.equal(store.hostApp(g, c('/Applications/Firefox.app/Contents/MacOS/firefox'), 'darwin'), 'firefox');
-  assert.equal(store.hostApp(g, c('firefox-nightly'), 'linux'), 'nightly');
-  assert.equal(store.hostBrowser(g, c('/Applications/Firefox Nightly.app/Contents/MacOS/firefox'), 'darwin'), 'firefox');
+  assert.equal(endpoint.hostApp({ DOANYTHING_BROWSER: 'edge' }, c('zen'), 'win32'), 'edge');
+  assert.equal(endpoint.hostApp(g, c('/Applications/Firefox Developer Edition.app/Contents/MacOS/firefox'), 'darwin'), 'firefox-developer-edition');
+  assert.equal(endpoint.hostApp(g, c('/Applications/Firefox Nightly.app/Contents/MacOS/firefox'), 'darwin'), 'nightly');
+  assert.equal(endpoint.hostApp(g, c('/Applications/Firefox.app/Contents/MacOS/firefox'), 'darwin'), 'firefox');
+  assert.equal(endpoint.hostApp(g, c('firefox-nightly'), 'linux'), 'nightly');
+  assert.equal(endpoint.hostBrowser(g, c('/Applications/Firefox Nightly.app/Contents/MacOS/firefox'), 'darwin'), 'firefox');
   // Windows executable paths
-  assert.equal(store.hostApp(g, c('C:\\Program Files\\Zen Browser\\zen.exe\r\n'), 'win32'), 'zen');
-  assert.equal(store.hostBrowser(g, c('C:\\Program Files\\Zen Browser\\zen.exe'), 'win32'), 'zen');
-  assert.equal(store.hostApp(g, c('C:\\Program Files\\Mozilla Firefox\\firefox.exe'), 'win32'), 'firefox');
-  assert.equal(store.hostApp(g, c('C:\\Program Files\\Firefox Developer Edition\\firefox.exe'), 'win32'), 'firefox-developer-edition');
-  assert.equal(store.hostApp(g, c('C:\\Program Files\\Firefox Nightly\\firefox.exe'), 'win32'), 'nightly');
-  assert.equal(store.hostBrowser(g, c('C:\\Program Files\\Firefox Nightly\\firefox.exe'), 'win32'), 'firefox');
+  assert.equal(endpoint.hostApp(g, c('C:\\Program Files\\Zen Browser\\zen.exe\r\n'), 'win32'), 'zen');
+  assert.equal(endpoint.hostBrowser(g, c('C:\\Program Files\\Zen Browser\\zen.exe'), 'win32'), 'zen');
+  assert.equal(endpoint.hostApp(g, c('C:\\Program Files\\Mozilla Firefox\\firefox.exe'), 'win32'), 'firefox');
+  assert.equal(endpoint.hostApp(g, c('C:\\Program Files\\Firefox Developer Edition\\firefox.exe'), 'win32'), 'firefox-developer-edition');
+  assert.equal(endpoint.hostApp(g, c('C:\\Program Files\\Firefox Nightly\\firefox.exe'), 'win32'), 'nightly');
+  assert.equal(endpoint.hostBrowser(g, c('C:\\Program Files\\Firefox Nightly\\firefox.exe'), 'win32'), 'firefox');
 });
 
 test('sockPath and launcherPath names (POSIX and Windows)', () => {
   process.env.DOANYTHING_HOME = '/h';
-  assert.equal(store.sockPath('chrome', 'darwin'), '/h/da.sock');
-  assert.equal(store.sockPath('edge', 'darwin'), '/h/da-edge.sock');
-  assert.equal(store.sockPath('brave', 'darwin'), '/h/da-brave.sock');
-  assert.equal(store.sockPath('brave', 'linux'), '/h/da-brave.sock');
-  assert.equal(store.sockPath('zen', 'darwin'), '/h/da-zen.sock');
-  assert.equal(store.sockPath('firefox', 'darwin'), '/h/da-firefox.sock');
+  assert.equal(endpoint.sockPath('chrome', 'darwin'), '/h/da.sock');
+  assert.equal(endpoint.sockPath('edge', 'darwin'), '/h/da-edge.sock');
+  assert.equal(endpoint.sockPath('brave', 'darwin'), '/h/da-brave.sock');
+  assert.equal(endpoint.sockPath('brave', 'linux'), '/h/da-brave.sock');
+  assert.equal(endpoint.sockPath('zen', 'darwin'), '/h/da-zen.sock');
+  assert.equal(endpoint.sockPath('firefox', 'darwin'), '/h/da-firefox.sock');
 
   process.env.DOANYTHING_HOME = 'C:\\Users\\Alice\\.doanything';
-  const chromePipe = store.sockPath('chrome', 'win32');
-  const edgePipe = store.sockPath('edge', 'win32');
-  const zenPipe = store.sockPath('zen', 'win32');
+  const chromePipe = endpoint.sockPath('chrome', 'win32');
+  const edgePipe = endpoint.sockPath('edge', 'win32');
+  const zenPipe = endpoint.sockPath('zen', 'win32');
   assert.match(chromePipe, /^\\\\\.\\pipe\\doanything-[0-9a-f]{12}-chrome$/);
   assert.equal(edgePipe, chromePipe.replace(/-chrome$/, '-edge'));
-  assert.equal(store.sockPath('brave', 'win32'), chromePipe.replace(/-chrome$/, '-brave'));
+  assert.equal(endpoint.sockPath('brave', 'win32'), chromePipe.replace(/-chrome$/, '-brave'));
   assert.equal(zenPipe, chromePipe.replace(/-chrome$/, '-zen'));
   process.env.DOANYTHING_HOME = 'C:\\Users\\Bob\\.doanything';
-  assert.notEqual(store.sockPath('chrome', 'win32'), chromePipe);
+  assert.notEqual(endpoint.sockPath('chrome', 'win32'), chromePipe);
 
   assert.equal(launcherPath('/h', 'host', 'darwin'), '/h/.doanything/bin/host');
   assert.equal(launcherPath('/h', 'host-edge', 'linux'), '/h/.doanything/bin/host-edge');
@@ -188,15 +188,15 @@ function startHost(home: string, env: Record<string, string>) {
   };
 }
 
-const sockFor = (home: string, name: store.Browser) => inHome(home, () => store.sockPath(name));
+const sockFor = (home: string, name: endpoint.Browser) => inHome(home, () => endpoint.sockPath(name));
 
 // A fake host that answers da's handshake with `key` (the home's host key by default) and every request with its name.
-function fake(home: string, name: store.Browser, key = inHome(home, () => store.hostKey(true)!), seen: string[] = []): Promise<net.Server> {
+function fake(home: string, name: endpoint.Browser, key = inHome(home, () => endpoint.hostKey(true)!), seen: string[] = []): Promise<net.Server> {
   const srv = net.createServer((s) =>
     s.on('data', (d) => {
       for (const line of String(d).split('\n').filter(Boolean)) {
         const m = JSON.parse(line);
-        if (m.hello) s.write(JSON.stringify({ proof: store.proof(key, m.hello) }) + '\n');
+        if (m.hello) s.write(JSON.stringify({ proof: endpoint.proof(key, m.hello) }) + '\n');
         else (seen.push(m.op), s.write(JSON.stringify({ id: m.id, ok: true, result: [{ id: 1, url: name, title: name }] }) + '\n'));
       }
     }),
@@ -206,7 +206,7 @@ function fake(home: string, name: store.Browser, key = inHome(home, () => store.
 
 test('da sends nothing to a socket that cannot prove the host key', { timeout: TEST_MS }, async () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'da-'));
-  inHome(home, () => store.hostKey(true));
+  inHome(home, () => endpoint.hostKey(true));
   const seen: string[] = [];
   const impostor = await fake(home, 'chrome', crypto.randomBytes(32), seen);
   try {

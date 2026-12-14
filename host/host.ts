@@ -6,21 +6,22 @@ import type { ExtensionRequest, HostRequest, LocateResult } from '../shared/prot
 import { gmAbort, gmChunk, gmFetch } from './gmfetch.ts';
 import { fitMessage, pushMessages, withAssets } from './assets.ts';
 import * as store from './store.ts';
+import * as endpoint from './endpoint.ts';
 import { lockedSync, syncConfigured } from './sync.ts';
 import { errMsg } from '../shared/error.ts';
 
 // stdout is reserved for native-messaging frames: log to stderr only.
 const log = (...a: unknown[]) => console.error('[da-host]', ...a);
-const timeoutMs = store.requestTimeoutMs();
+const timeoutMs = endpoint.requestTimeoutMs();
 
 const send = (msg: unknown) => process.stdout.write(encodeFrame(msg));
 
 store.ensureDirs();
-const KEY = store.hostKey(true)!;
+const KEY = endpoint.hostKey(true)!;
 // Once: on Windows a gecko host without DOANYTHING_GECKO_APP finds its app by a (slow) parent-process walk.
-const APP = store.hostApp();
-const BROWSER = store.browserOf(APP);
-const SOCK = store.sockPath(BROWSER);
+const APP = endpoint.hostApp();
+const BROWSER = endpoint.browserOf(APP);
+const SOCK = endpoint.sockPath(BROWSER);
 
 // Gecko only: devtools ops run over BiDi in this process; Chromium hosts never load the driver.
 const isChromium = BROWSER === 'chrome' || BROWSER === 'edge' || BROWSER === 'brave';
@@ -175,9 +176,9 @@ const server = net.createServer((sock) => {
       reply(sock, { id: null, ok: false, error: 'bad json' });
       return;
     }
-    // da's handshake: prove we hold the key before it trusts this socket (store.hostKey).
+    // da's handshake: prove we hold the key before it trusts this socket (endpoint.hostKey).
     if (typeof req.hello === 'string' && req.hello.length <= 64) {
-      reply(sock, { proof: store.proof(KEY, req.hello) });
+      reply(sock, { proof: endpoint.proof(KEY, req.hello) });
       return;
     }
     if (!(EXTENSION_OPS as readonly string[]).includes(String(req.op))) {
