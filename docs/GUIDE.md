@@ -43,7 +43,7 @@ The installer installs the release's signed XPI. It also asks "Allow unsigned ad
 
 ### Firefox
 
-Needs a signed build: the installer downloads the signed XPI from the release and prints the install command (`open -a Firefox <xpi>` on macOS, `da start firefox --install <xpi>` on Windows). Click "Grant permissions" in the extension's page, then `da doctor`. For devtools commands start it with `da start firefox`.
+Needs a signed build: the installer downloads the signed XPI from the release and prints the install command (`open -a Firefox <xpi>` on macOS, `da start firefox --install <xpi>` on Linux and Windows). Click "Grant permissions" in the extension's page, then `da doctor`. For devtools commands start it with `da start firefox`.
 
 ## Update and options
 

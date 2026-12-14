@@ -19,7 +19,7 @@ Daily use: open "Zen (DoAnything)" from Applications (macOS, Linux) or the Start
 
 ## Firefox
 
-The installer downloads the signed XPI and prints the command to open it (`open -a Firefox <xpi>` on macOS, `da start firefox --install <xpi>` on Windows). Confirm the install, click **Grant permissions**, then run `da doctor`. For the devtools commands start Firefox with `da start firefox`.
+The installer downloads the signed XPI and prints the command to open it (`open -a Firefox <xpi>` on macOS, `da start firefox --install <xpi>` on Linux and Windows). Confirm the install, click **Grant permissions**, then run `da doctor`. For the devtools commands start Firefox with `da start firefox`.
 
 ## What differs from Chrome
 

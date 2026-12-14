@@ -6,7 +6,7 @@ What comes next, in order. Decisions already taken are in [DECISIONS.md](DECISIO
 
 Found while updating the docs (2026-12-14); fix before the next release.
 
-- [ ] `install.sh` prints `open -a Firefox <xpi>` on Linux too (`install.sh:196`); that command is macOS only. Linux needs its own line (e.g. `da start firefox --install <xpi>`, as on Windows).
+- [x] `install.sh` prints `open -a Firefox <xpi>` on Linux too (`install.sh:196`); that command is macOS only. Linux needs its own line (e.g. `da start firefox --install <xpi>`, as on Windows).
 - [ ] `install.sh` opens only Chrome's extensions page on macOS; with Brave or Edge alone nothing opens. `install.ps1` opens Brave, Chrome and Edge on Windows.
 - [ ] `GM_log` and `GM_unregisterMenuCommand` work (`shared/gm.ts` `GM_NAMES`) but the Tampermonkey docs page does not list them.
 - [ ] User docs live twice: `docs/GUIDE.md` and `site/src/content/docs/`. Pick one source (e.g. GUIDE becomes a link to the site once it is deployed), or they drift again.

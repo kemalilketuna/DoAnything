@@ -50,7 +50,7 @@ The user must click these; you cannot. Tell them exactly what to do, then wait f
 
 **Zen**: run `da start zen --restart --install ~/.doanything/app/dist/doanything-<version>.xpi` (the exact command is in the installer output). It asks the user to quit Zen first; tabs come back. The user clicks "Grant permissions" on the page the extension opens.
 
-**Firefox**: open the signed XPI the installer printed (`open -a Firefox <xpi>` on macOS, `da start firefox --install <xpi>` on Windows), the user confirms the install and clicks "Grant permissions". Then `da start firefox` for the devtools commands.
+**Firefox**: open the signed XPI the installer printed (`open -a Firefox <xpi>` on macOS, `da start firefox --install <xpi>` on Linux and Windows), the user confirms the install and clicks "Grant permissions". Then `da start firefox` for the devtools commands.
 
 Never run `da start ... --restart` without asking the user: it quits their browser.
 

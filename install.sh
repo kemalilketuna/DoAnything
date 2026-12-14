@@ -193,7 +193,8 @@ fi
 
 if has firefox; then
   if [ -f "$SIGNED" ]; then
-    printf '\nFirefox: open the signed add-on: open -a Firefox "%s"\n' "$SIGNED"
+    if [ "$(uname -s)" = Darwin ]; then FXCMD='open -a Firefox'; else FXCMD='da start firefox --install'; fi
+    printf '\nFirefox: open the signed add-on: %s "%s"\n' "$FXCMD" "$SIGNED"
   else
     [ -n "$HOME_GIVEN" ] || echo "no signed build for $VERSION; maintainers: push tag v$VERSION to release it"
   fi
