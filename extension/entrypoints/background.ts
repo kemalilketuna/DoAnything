@@ -4,11 +4,12 @@ import { tabMatches } from '../../shared/page.ts';
 import { readCapped } from '../lib/gmfetch.ts';
 import { handleActions } from '../lib/actions.ts';
 import { handleCdp, initCdp } from '../lib/cdp.ts';
+import { createHostLink } from '../lib/hostlink.ts';
 import { initGmBridge } from '../lib/gmbridge.ts';
 import { handleInspect } from '../lib/inspect.ts';
 import { ICON_THEME_KEY, showIcon } from '../lib/icon.ts';
-import { ACTION_OPS, capResult, CDP_OPS, EXTENSION_OPS, INSPECT_OPS, limitOpResult, REQUEST_TIMEOUT_MS } from '../../shared/protocol.ts';
-import type { ExtensionRequest, HostRequest, LocateRequest, LocateResult, ScriptFile, Without } from '../../shared/protocol.ts';
+import { ACTION_OPS, capResult, CDP_OPS, EXTENSION_OPS, INSPECT_OPS, limitOpResult } from '../../shared/protocol.ts';
+import type { ExtensionRequest, LocateRequest, LocateResult, ScriptFile } from '../../shared/protocol.ts';
 import { buildState, createPushMerger, diffRegs } from '../../shared/registry.ts';
 import type { Reg, Status } from '../../shared/registry.ts';
 import { abortSnippet, gateCode, headerVersion, isNewer, isValidId, parseHeader, updateSource } from '../../shared/userscript.ts';
@@ -47,79 +48,29 @@ export default defineBackground(() => {
   }
 
   // ---- native connection ----
-  let port: chrome.runtime.Port | null = null;
-  let backoff = 1000;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }>();
-  let nextId = 1;
   const merge = createPushMerger();
-
-  function connect(): void {
-    if (port) return;
-    clearTimeout(timer);
-    let p: chrome.runtime.Port;
-    try {
-      p = chrome.runtime.connectNative(HOST_NAME);
-    } catch (e) {
-      return void onDown(errMsg(e));
-    }
-    port = p;
-    let answered = false; // connectNative does not fail when the host is missing: only its first message says it runs
-    p.onMessage.addListener((m) => {
-      backoff = 1000;
-      if (!answered) {
-        answered = true;
-        void patchStatus({ connected: true, lastError: null });
-      }
-      onNative(m);
-    });
-    p.onDisconnect.addListener(() => {
-      const reason = chrome.runtime.lastError?.message ?? 'host disconnected';
-      if (port === p) onDown(reason);
-    });
-    void userScriptsAvailable().then((userScriptsAvailable) => patchStatus({ userScriptsAvailable }));
-  }
-  function onDown(reason: string): void {
-    port = null;
-    merge.reset();
-    for (const [id, p] of pending) {
-      clearTimeout(p.timer);
-      p.reject(new Error('host disconnected'));
-      pending.delete(id);
-    }
-    void patchStatus({ connected: false, lastError: reason });
-    clearTimeout(timer);
-    timer = setTimeout(connect, backoff);
-    backoff = Math.min(backoff * 2, 30_000);
-  }
-
-  function hostRequest(msg: Without<HostRequest, 'id'>, ms = REQUEST_TIMEOUT_MS): Promise<unknown> {
-    if (!port) return Promise.reject(new Error('host not connected'));
-    const id = nextId++;
-    return new Promise((resolve, reject) => {
-      const t = setTimeout(() => {
-        pending.delete(id);
-        reject(new Error('host request timed out'));
-      }, ms);
-      pending.set(id, { resolve, reject, timer: t });
-      try {
-        port!.postMessage({ id, ...msg });
-      } catch (e) {
-        clearTimeout(t);
-        pending.delete(id);
-        reject(e as Error);
-      }
-    });
-  }
+  const link = createHostLink({
+    connect: () => chrome.runtime.connectNative(HOST_NAME),
+    lastError: () => chrome.runtime.lastError?.message,
+    onUp: () => void patchStatus({ connected: true, lastError: null }),
+    onOpen: () => void userScriptsAvailable().then((userScriptsAvailable) => patchStatus({ userScriptsAvailable })),
+    onDown: (reason) => {
+      merge.reset();
+      void patchStatus({ connected: false, lastError: reason });
+    },
+    onMessage: onNative,
+  });
+  const { connect } = link;
+  const hostRequest = link.request;
 
   function answer(id: number, job: Promise<unknown>): void {
     job.then(
-      (result) => port?.postMessage({ id, ok: true, result }),
-      (e) => port?.postMessage({ id, ok: false, error: errMsg(e) }),
+      (result) => link.post({ id, ok: true, result }),
+      (e) => link.post({ id, ok: false, error: errMsg(e) }),
     );
   }
 
-  function onNative(m: any): void {
+  function onNative(m: any): boolean {
     if (m?.op === 'scripts') {
       const all = merge(m);
       if (all) syncQueue = syncQueue.then(() => sync(all)).catch((e) => log('sync', e));
@@ -127,14 +78,8 @@ export default defineBackground(() => {
       answer(m.id, locate(m as LocateRequest));
     } else if ((EXTENSION_OPS as readonly string[]).includes(m?.op)) {
       answer(m.id, handle(m as ExtensionRequest));
-    } else if (typeof m?.id === 'number') {
-      const p = pending.get(m.id);
-      if (!p) return;
-      pending.delete(m.id);
-      clearTimeout(p.timer);
-      if (m.ok) p.resolve(m.result);
-      else p.reject(new Error(m.error ?? 'host error'));
-    }
+    } else return false;
+    return true;
   }
 
   // ---- scripts sync ----
@@ -299,8 +244,8 @@ export default defineBackground(() => {
   }
 
   function reconnect(): Promise<unknown> {
-    backoff = 1000;
-    if (port) {
+    link.resetBackoff();
+    if (link.isOpen) {
       // Port already open: force a resync (e.g. after "Allow User Scripts" was turned on).
       // The scripts arrive as pushes ahead of this answer; wait for them to be applied.
       return hostRequest({ op: 'resend' }).then(() => syncQueue);
