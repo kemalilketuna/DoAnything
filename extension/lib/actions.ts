@@ -1,26 +1,13 @@
 import { keyEvents } from '../../shared/keys.ts';
-import { checkNavUrl, clickedAt, covered, HIT, NAV_TIMEOUT_MS, noBox, noMatch, waitExpression, waitLimit } from '../../shared/page.ts';
+import { checkNavUrl, clickedAt, covered, HIT, NAV_TIMEOUT_MS, noBox, waitExpression, waitLimit } from '../../shared/page.ts';
 import { ACTION_OPS } from '../../shared/protocol.ts';
 import type { ExtensionRequest } from '../../shared/protocol.ts';
-import { withSession } from './cdp.ts';
+import { evaluate, nodeOf, withSession } from './cdp.ts';
 import type { CdpSession } from './cdp.ts';
 
 type Req = Extract<ExtensionRequest, { op: (typeof ACTION_OPS)[number] }>;
 
 const GROUP = 'da-actions';
-
-async function evaluate(s: CdpSession, expression: string): Promise<any> {
-  const r = await s.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
-  if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
-  return r.result.value;
-}
-
-async function nodeOf(s: CdpSession, selector: string): Promise<number> {
-  const { root } = await s.send('DOM.getDocument', { depth: 0 });
-  const { nodeId } = await s.send('DOM.querySelector', { nodeId: root.nodeId, selector });
-  if (!nodeId) throw new Error(noMatch(selector));
-  return nodeId;
-}
 
 // Background tabs may report themselves unfocused; emulate focus for the action and restore after.
 async function focused<T>(s: CdpSession, fn: () => Promise<T>): Promise<T> {

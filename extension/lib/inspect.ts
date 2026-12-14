@@ -1,20 +1,14 @@
 import { formatAx } from '../../shared/ax.ts';
 import type { AXNode } from '../../shared/ax.ts';
 import { formatCoverage } from '../../shared/coverage.ts';
-import { cap, frameUrls, inspectReport, noMatch, pickScript, PAGE_INFO, readSource, sourceLine } from '../../shared/page.ts';
+import { cap, frameUrls, inspectReport, pickScript, PAGE_INFO, readSource, sourceLine } from '../../shared/page.ts';
 import type { Script } from '../../shared/page.ts';
 import { INSPECT_OPS } from '../../shared/protocol.ts';
 import type { ExtensionRequest } from '../../shared/protocol.ts';
-import { withSession } from './cdp.ts';
+import { evaluate, nodeOf, withSession } from './cdp.ts';
 import type { CdpSession } from './cdp.ts';
 
 type Req = Extract<ExtensionRequest, { op: (typeof INSPECT_OPS)[number] }>;
-
-async function evaluate(s: CdpSession, expression: string): Promise<any> {
-  const r = await s.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
-  if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
-  return r.result.value;
-}
 
 // Debugger.enable replays scriptParsed for existing scripts; the hook is removed and the Debugger disabled right after.
 async function withDebugger<T>(s: CdpSession, fn: (scripts: Script[]) => Promise<T>): Promise<T> {
@@ -49,13 +43,6 @@ async function inspect(s: CdpSession): Promise<string> {
   const { cookies } = await s.send('Network.getCookies', { urls: [...new Set(urls)].filter((u) => /^https?:/.test(u)) });
   const nScripts = s.cov ? s.cov.scripts.length : await withDebugger(s, async (sc) => sc.length); // coverage holds the Debugger
   return inspectReport(info, urls.length, nScripts, cookies);
-}
-
-async function nodeOf(s: CdpSession, selector: string): Promise<number> {
-  const { root } = await s.send('DOM.getDocument', { depth: 0 });
-  const { nodeId } = await s.send('DOM.querySelector', { nodeId: root.nodeId, selector });
-  if (!nodeId) throw new Error(noMatch(selector));
-  return nodeId;
 }
 
 const GROUP = 'da-listeners';

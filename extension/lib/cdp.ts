@@ -3,6 +3,7 @@ import { errMsg } from '../../shared/error.ts';
 import { buildHar, harBodies } from '../../shared/har.ts';
 import { createNetLog, describeBody, formatDetail } from '../../shared/netlog.ts';
 import type { BodyData } from '../../shared/netlog.ts';
+import { noMatch } from '../../shared/page.ts';
 import { CDP_OPS, ONE_SHOT_MS, WATCH_MS } from '../../shared/protocol.ts';
 import type { ExtensionRequest } from '../../shared/protocol.ts';
 import { notWatched, readLog, requestEntry } from '../../shared/watchlog.ts';
@@ -119,6 +120,20 @@ export async function withSession<T>(tabId: number, fn: (s: CdpSession) => Promi
   });
   s.queue = run.catch(() => {});
   return run;
+}
+
+// A page exception becomes the error, with its message.
+export async function evaluate(s: CdpSession, expression: string): Promise<any> {
+  const r = await s.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+  if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
+  return r.result.value;
+}
+
+export async function nodeOf(s: CdpSession, selector: string): Promise<number> {
+  const { root } = await s.send('DOM.getDocument', { depth: 0 });
+  const { nodeId } = await s.send('DOM.querySelector', { nodeId: root.nodeId, selector });
+  if (!nodeId) throw new Error(noMatch(selector));
+  return nodeId;
 }
 
 async function watched(tabId: number): Promise<CdpSession> {
