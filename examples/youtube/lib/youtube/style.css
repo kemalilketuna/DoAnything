@@ -102,6 +102,8 @@
 .da-dlg .foot { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; }
 .da-dlg .quality + .note { text-align: right; }
 .da-dlg .note { flex: 1; color: var(--da-fg2); font-variant-numeric: tabular-nums; }
+.da-dlg .hint { margin: 0 0 16px; font-size: 13px; color: var(--da-fg2); }
+.da-dlg .hint[hidden] { display: none; }
 .da-dlg .bar { height: 4px; margin: 24px 0 16px; border-radius: 2px; background: var(--da-chip); overflow: hidden; }
 .da-dlg .bar i { display: block; height: 100%; background: var(--da-cta); transform: scaleX(0); transform-origin: left; transition: transform .3s; }
 @media (prefers-reduced-motion: reduce) { .da-dlg *, .da-dlg *::-webkit-slider-thumb { transition: none; } }

@@ -188,17 +188,21 @@ async function open() {
   try { pr = await load(short, id); } catch (e) { return toast(`Download unavailable: ${e.message}`); } finally { opening = false; }
   // Video and audio are separate files on YouTube; one of each is downloaded and joined. Audio: itag 140 (AAC, 128 kbit/s),
   // not its DRC (loudness-levelled) copy and, on a dubbed video, the default track. Video: one per resolution.
-  const fm = pr.streamingData.adaptiveFormats.filter(usable);
+  // a video this browser cannot decode is never offered (no AV1 here: Premium, 1440p and 4K just go)
+  const fm = pr.streamingData.adaptiveFormats.filter(usable).filter((f) => !/^video/.test(f.mimeType) || !window.MediaSource || MediaSource.isTypeSupported(f.mimeType));
   const audio = fm.find((f) => f.itag === 140 && !f.isDrc && f.audioTrack?.audioIsDefault !== false) || fm.find((f) => /^audio\/mp4/.test(f.mimeType));
   if (!audio) return toast('Download unavailable: no MP4 audio for this video');
+  const avc = (f) => /avc1/.test(f.mimeType);
   const best = new Map(); // qualityLabel -> format; H.264 first (plays everywhere), else AV1
   for (const f of fm.filter((f) => /^video\/mp4/.test(f.mimeType))) {
-    const o = best.get(f.qualityLabel), avc = (x) => /avc1/.test(x.mimeType);
+    const o = best.get(f.qualityLabel);
     if (!o || (avc(f) && !avc(o))) best.set(f.qualityLabel, f);
   }
-  const vids = [...best.values()].sort((a, b) => b.height - a.height || (b.fps || 0) - (a.fps || 0));
+  // H.264 first on a tie, so "1080p" (not Premium) stays the default
+  const vids = [...best.values()].sort((a, b) => b.height - a.height || (b.fps || 0) - (a.fps || 0) || avc(b) - avc(a));
   const len = +pr.videoDetails.lengthSeconds, title = pr.videoDetails.title;
-  const vc = vids.map((v) => ({ label: v.qualityLabel, fmts: [v, audio] })), ac = { label: 'Audio only', fmts: [audio] };
+  const codec = (f) => ({ av01: 'AV1', vp09: 'VP9', hvc1: 'HEVC', hev1: 'HEVC' })[/codecs="(\w+)/.exec(f.mimeType)?.[1]] || 'other codec';
+  const vc = vids.map((v) => ({ label: avc(v) ? v.qualityLabel : `${v.qualityLabel} · ${codec(v)}`, fmts: [v, audio] })), ac = { label: 'Audio only', fmts: [audio] };
   // vc: the video choices (each video + the audio), ac: audio only, def: the starting pick, the best at or under 1080p
   const def = vc.find((c) => c.fmts[0].height <= 1080) || vc[0];
   let pick = def || ac;
@@ -266,10 +270,10 @@ async function open() {
     return b;
   };
   const ta = el('span', 't'), tb = el('span', 't'), span = el('span', 'len');
-  const times = el('div', 'times'), note = el('div', 'note'), go = el('button', 'pill main', 'Download'), foot = el('div', 'foot');
+  const times = el('div', 'times'), note = el('div', 'note'), hint = el('div', 'hint'), go = el('button', 'pill main', 'Download'), foot = el('div', 'foot');
   times.append(ta, now(is, 'start'), span, now(ie, 'end'), tb);
   foot.append(quality, note, go);
-  d.append(...(ar ? [shot] : []), rng, times, el('hr'), foot);
+  d.append(...(ar ? [shot] : []), rng, times, el('hr'), hint, foot);
   // a guess: the whole files' size times the part's share of the length (the bitrate is not even over a video)
   const est = (a, b) => (pick.fmts.reduce((s, f) => s + +f.contentLength, 0) * (b - a)) / len;
 
@@ -303,6 +307,9 @@ async function open() {
     tb.textContent = clock(b);
     span.textContent = a === 0 && b === len ? 'Whole video' : `${clock(b - a)} selected`;
     note.textContent = `About ${mb(est(a, b))}`;
+    const odd = pick.fmts.length > 1 && !avc(pick.fmts[0]);
+    hint.hidden = !odd;
+    if (odd) hint.textContent = `${codec(pick.fmts[0])} plays here, but some older phones, TVs and players can't play it. Choose a resolution without ${codec(pick.fmts[0])}, or convert the file.`;
   }
   // Download: the file name is the title without characters file systems refuse, then the quality and the part, e.g.
   // "Title (1080p, 1.00-2.30).mp4". The dialog closes; the button's ring shows the progress.
