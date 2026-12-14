@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
-import { connectAllows, connectVia, isLocalHost } from './gm.ts';
+import { connectAllows, connectVia, gmRuntime, isLocalHost } from './gm.ts';
+import { VALUE_GRANTS } from './userscript.ts';
 import { buildState } from './registry.ts';
 
 const hdr = (...l: string[]) => ['// ==UserScript==', '// @name G', '// @match https://a.com/*', ...l, '// ==/UserScript=='].join('\n');
@@ -191,4 +192,9 @@ globalThis.out = [GM_getValue('toString', 'd'), GM_getValue('__proto__'), GM_lis
   const { ctx } = await run(regs[0]!.js.map((j) => j.code) as never, (m) => (m.op === 'values' ? JSON.parse('{"__proto__":1}') : null));
   assert.equal(ctx.__da.errors.q, undefined);
   assert.deepEqual([...ctx.out], ['d', 5, '__proto__', null, null, 'hi']);
+});
+
+test('gmRuntime loads values for every value grant', () => {
+  const hasValues = /const hasValues = has\(([^)]*)\)/.exec(String(gmRuntime))?.[1];
+  assert.deepEqual(hasValues?.split(',').map((g) => g.trim().slice(1, -1)), VALUE_GRANTS);
 });

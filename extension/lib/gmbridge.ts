@@ -2,7 +2,7 @@ import { connectVia } from '../../shared/gm.ts';
 import { errMsg } from '../../shared/error.ts';
 import type { GmFetchReq, GmFetchResult } from '../../shared/protocol.ts';
 import type { Status } from '../../shared/registry.ts';
-import { isValidId, parseHeader } from '../../shared/userscript.ts';
+import { isValidId, parseHeader, VALUE_GRANTS } from '../../shared/userscript.ts';
 import type { Meta } from '../../shared/userscript.ts';
 import { blobUrlFromB64, dispositionFromHeaders, fetchBlobUrl, launchableName } from './gmfetch.ts';
 
@@ -73,7 +73,6 @@ export function initGmBridge(getScripts: () => Promise<Status['scripts']>, hostR
   };
   // Open value ports per script id; a port is stored only after the same id+token check as a GM call.
   const valuePorts = new Map<string, Set<chrome.runtime.Port>>();
-  const VALUE_GRANTS = ['getValue', 'setValue', 'deleteValue', 'listValues', 'addValueChangeListener', 'removeValueChangeListener'];
   const onUserScriptConnect = async (port: chrome.runtime.Port) => {
     let gone = false;
     let id = '';
