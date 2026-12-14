@@ -11,7 +11,7 @@ import { ACTION_OPS, capResult, CDP_OPS, EXTENSION_OPS, INSPECT_OPS, limitOpResu
 import type { ExtensionRequest, LocateRequest, LocateResult, ScriptFile } from '../../shared/protocol.ts';
 import { buildState, createPushMerger, diffRegs } from '../../shared/registry.ts';
 import type { Reg, Status } from '../../shared/registry.ts';
-import { abortSnippet, gateCode, headerVersion, isNewer, isValidId, parseHeader } from '../../shared/userscript.ts';
+import { abortSnippet, gateCode, headerVersion, isNewer, isValidId, parseHeader, updateSource } from '../../shared/userscript.ts';
 import { errMsg } from '../../shared/error.ts';
 import { checkNavUrl, NAV_TIMEOUT_ERROR, NAV_TIMEOUT_MS } from '../../shared/page.ts';
 import { readStatus, STATUS_KEY, writeUpdates } from '../lib/status.ts';
@@ -353,9 +353,9 @@ export default defineBackground(() => {
     for (const s of st?.scripts ?? []) {
       const p = parseHeader(s.code);
       if (!p.ok) continue;
-      const code = p.meta.downloadURL || p.meta.updateURL;
-      const check = p.meta.updateURL || code;
-      if (!check?.startsWith('https://') || !code.startsWith('https://')) continue;
+      const src = updateSource(p.meta);
+      if (!src) continue;
+      const { check, code } = src;
       try {
         const r = await fetch(check, { credentials: 'omit', signal: AbortSignal.timeout(15_000) });
         const v = r.ok && r.url.startsWith('https://') ? headerVersion(await readCapped(r, 200_000)) : '';

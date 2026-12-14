@@ -274,6 +274,13 @@ export function isNewer(a: string, b: string): boolean {
   }
   return false;
 }
+// Where the daily update check looks for a newer version, and where its code is. https only: a network attacker
+// must not be able to offer code that runs on the user's pages.
+export function updateSource(meta: Pick<Meta, 'updateURL' | 'downloadURL'>): { check: string; code: string } | null {
+  const code = meta.downloadURL || meta.updateURL;
+  const check = meta.updateURL || code;
+  return check.startsWith('https://') && code.startsWith('https://') ? { check, code } : null;
+}
 export const headerVersion = (code: string) => /^\s*\/\/\s*@version\s+(\S+)/m.exec(code)?.[1] ?? '';
 
 // "Hide the cookie banner!" -> "hide-the-cookie-banner"

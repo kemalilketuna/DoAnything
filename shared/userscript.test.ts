@@ -257,3 +257,14 @@ test('@require and @resource entries are capped per script', () => {
   const r = parseHeader(hdr('// @match https://a.com/*', ...l(51)));
   assert.ok(!r.ok && /at most 50/.test(r.error));
 });
+
+import { updateSource } from './userscript.ts';
+test('updateSource: https only, updateURL to check, downloadURL for the code', () => {
+  const u = (updateURL: string, downloadURL: string) => updateSource({ updateURL, downloadURL });
+  assert.deepEqual(u('https://a/m.meta.js', 'https://a/s.user.js'), { check: 'https://a/m.meta.js', code: 'https://a/s.user.js' });
+  assert.deepEqual(u('', 'https://a/s.user.js'), { check: 'https://a/s.user.js', code: 'https://a/s.user.js' });
+  assert.deepEqual(u('https://a/s.user.js', ''), { check: 'https://a/s.user.js', code: 'https://a/s.user.js' });
+  assert.equal(u('', ''), null);
+  assert.equal(u('https://a/m.meta.js', 'http://a/s.user.js'), null);
+  assert.equal(u('http://a/m.meta.js', 'https://a/s.user.js'), null);
+});
