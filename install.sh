@@ -205,7 +205,7 @@ if [ -z "${NO_OPEN:-}" ] && { [ -n "$CHROME" ] || [ -n "$BRAVE" ] || [ -n "$EDGE
   case "$(uname -s)" in
     Darwin)
       if [ -n "$BRAVE" ]; then open -a "Brave Browser" "brave://extensions" 2>/dev/null || true
-      elif [ -n "$CHROME" ]; then open -a "Google Chrome" "chrome://extensions" 2>/dev/null || true
+      elif [ -d "/Applications/Google Chrome.app" ] || [ -z "$EDGE" ]; then open -a "Google Chrome" "chrome://extensions" 2>/dev/null || true
       else open -a "Microsoft Edge" "edge://extensions" 2>/dev/null || true; fi
       open -R "$EXT" 2>/dev/null || true ;;
     *) xdg-open "$EXT" >/dev/null 2>&1 || true ;;
