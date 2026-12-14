@@ -13,7 +13,7 @@ import { buildState, createPushMerger, diffRegs } from '../../shared/registry.ts
 import type { Reg, Status } from '../../shared/registry.ts';
 import { abortSnippet, gateCode, headerVersion, isNewer, isValidId, parseHeader } from '../../shared/userscript.ts';
 import { errMsg } from '../../shared/error.ts';
-import { checkNavUrl, NAV_TIMEOUT_MS } from '../../shared/page.ts';
+import { checkNavUrl, NAV_TIMEOUT_ERROR, NAV_TIMEOUT_MS } from '../../shared/page.ts';
 import { readStatus, STATUS_KEY, writeUpdates } from '../lib/status.ts';
 import type { Updates } from '../lib/status.ts';
 
@@ -255,7 +255,7 @@ export default defineBackground(() => {
         await new Promise<void>((resolve, reject) => {
           onUpd = (i, c) => i === id && c.status === 'complete' && resolve();
           chrome.tabs.onUpdated.addListener(onUpd);
-          timer = setTimeout(() => reject(new Error('timeout: the page did not finish loading')), NAV_TIMEOUT_MS);
+          timer = setTimeout(() => reject(new Error(NAV_TIMEOUT_ERROR)), NAV_TIMEOUT_MS);
           chrome.tabs.get(id).then((t) => t.status === 'complete' && resolve(), reject);
         });
       } catch (e) {

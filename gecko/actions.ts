@@ -1,4 +1,4 @@
-import { checkNavUrl, clickedAt, covered, HIT, NAV_TIMEOUT_MS, noBox, noMatch, waitExpression, waitLimit } from '../shared/page.ts';
+import { checkNavUrl, clickedAt, covered, HIT, NAV_TIMEOUT_ERROR, NAV_TIMEOUT_MS, noBox, noMatch, waitExpression, waitLimit } from '../shared/page.ts';
 import { type ACTION_OPS, type ExtensionRequest } from '../shared/protocol.ts';
 import { keyActions } from './keys.ts';
 import { evaluate, unwrap, type Gecko, type Located } from './session.ts';
@@ -57,7 +57,7 @@ async function key(g: Gecko, context: string, name: string): Promise<string> {
 async function nav(g: Gecko, context: string, url: string): Promise<{ url: string; title: string }> {
   checkNavUrl(url);
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<never>((_, no) => (timer = setTimeout(() => no(new Error('timeout: the page did not finish loading')), NAV_TIMEOUT_MS)));
+  const timeout = new Promise<never>((_, no) => (timer = setTimeout(() => no(new Error(NAV_TIMEOUT_ERROR)), NAV_TIMEOUT_MS)));
   try {
     const go = g.send('browsingContext.navigate', { context, url, wait: 'complete' }).catch((e) => {
       throw /^timeout/.test(String(e?.message)) ? e : new Error(`navigation failed: ${e?.message ?? e}`);

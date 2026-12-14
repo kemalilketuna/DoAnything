@@ -85,6 +85,7 @@ export function inspectReport(info: PageInfo, frames: number, scripts: number, c
 }
 
 export const NAV_TIMEOUT_MS = REQUEST_TIMEOUT_MS - 2500;
+export const NAV_TIMEOUT_ERROR = 'timeout: the page did not finish loading';
 const WAIT_DEFAULT_MS = 5000;
 export const waitLimit = (ms?: number) => Math.min(Math.max(Number(ms) || WAIT_DEFAULT_MS, 1), NAV_TIMEOUT_MS);
 

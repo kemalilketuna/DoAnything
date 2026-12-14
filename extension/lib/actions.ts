@@ -1,5 +1,5 @@
 import { keyEvents } from '../../shared/keys.ts';
-import { checkNavUrl, clickedAt, covered, HIT, NAV_TIMEOUT_MS, noBox, waitExpression, waitLimit } from '../../shared/page.ts';
+import { checkNavUrl, clickedAt, covered, HIT, NAV_TIMEOUT_ERROR, NAV_TIMEOUT_MS, noBox, waitExpression, waitLimit } from '../../shared/page.ts';
 import { ACTION_OPS } from '../../shared/protocol.ts';
 import type { ExtensionRequest } from '../../shared/protocol.ts';
 import { evaluate, nodeOf, withSession } from './cdp.ts';
@@ -74,7 +74,7 @@ async function nav(s: CdpSession, url: string): Promise<{ url: string; title: st
   try {
     const loaded = new Promise<void>((resolve, reject) => {
       stop = s.listen((m) => m === 'Page.loadEventFired' && resolve());
-      timer = setTimeout(() => reject(new Error('timeout: the page did not finish loading')), NAV_TIMEOUT_MS);
+      timer = setTimeout(() => reject(new Error(NAV_TIMEOUT_ERROR)), NAV_TIMEOUT_MS);
     });
     loaded.catch(() => {}); // avoid an unhandled rejection when we bail out early
     const r = await s.send('Page.navigate', { url });
