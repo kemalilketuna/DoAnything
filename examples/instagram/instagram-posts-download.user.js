@@ -178,13 +178,16 @@ async function saveMedia(zip, folder, base, m, when) {
   }
   return item;
 }
-const saveZip = async (zip, folder, name, json) => {
-  await zip.add(`${folder}/${name}.json`, new Blob([JSON.stringify(json, null, 2)], { type: 'application/json' }), Date.now());
+const saveBlob = (blob, name) => {
   const a = document.createElement('a');
-  a.href = objectURL(zip.blob());
-  a.download = `${folder}_${name}.zip`;
+  a.href = objectURL(blob);
+  a.download = name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+};
+const saveZip = async (zip, folder, name, json) => {
+  await zip.add(`${folder}/${name}.json`, new Blob([JSON.stringify(json, null, 2)], { type: 'application/json' }), Date.now());
+  saveBlob(zip.blob(), `${folder}_${name}.zip`);
 };
 
 // 4. A floating card at the top right of profile pages, in Instagram's own colors (its CSS variables follow light and dark mode).
@@ -221,7 +224,7 @@ const show = () => {
   const sp = storyPage();
   box.classList.toggle('on', !!(profile() || sp));
   box.classList.toggle('story', !!sp);
-  if (!btn.classList.contains('stop')) btn.textContent = sp ? 'Download story as zip' : 'Download as zip';
+  if (!btn.classList.contains('stop')) btn.textContent = sp ? 'Download story' : 'Download as zip';
 };
 const mount = () => { document.body.append(box); show(); };
 document.body ? mount() : addEventListener('DOMContentLoaded', mount, { once: true, signal });
@@ -278,18 +281,27 @@ async function run(n, who) {
   status.textContent = `${record.length} posts · ${files} files · ${mb(zip.size)}${failed ? ` · ${failed} failed` : ''}${stop ? ' · stopped' : ''}`;
 }
 
-// Every item of the reel being watched, oldest first as Instagram plays them.
+// Every item of the reel being watched, oldest first as Instagram plays them: one file alone, more as a zip.
 async function runStories(sp) {
   for (const s of document.querySelectorAll('script[type="application/json"]'))
     if (s.textContent.includes(REELS)) try { dig(JSON.parse(s.textContent), REELS).forEach((x) => keepReels(x?.reels_media)); } catch {}
   const reel = sp.key ? reels.get(sp.key) : [...reels.values()].find((r) => r.user?.username === sp.user && !String(r.id).startsWith('highlight:'));
   if (!reel?.items?.length) throw new Error('no story loaded yet: let it start playing, then try again');
+  const base = (it) => `${new Date(it.taken_at * 1000).toISOString().slice(0, 19).replace(/:/g, '-')}_${it.pk}`;
+  if (reel.items.length === 1) { // one photo or video: the file itself, no zip
+    const it = reel.items[0];
+    let blob;
+    const item = await saveMedia({ add: async (_, b) => void (blob = b) }, sp.name, base(it), it, it.taken_at * 1000);
+    if (item.error) throw new Error(item.error);
+    saveBlob(blob, `${sp.name}_${item.file}`);
+    return void (status.textContent = `1 story · ${mb(blob.size)}`);
+  }
   const zip = makeZip(), stories = [];
   let failed = 0;
   for (const [i, it] of reel.items.entries()) {
     if (stop) break;
     status.textContent = `${i + 1}/${reel.items.length} stories · ${mb(zip.size)}`;
-    const item = await saveMedia(zip, sp.name, `${new Date(it.taken_at * 1000).toISOString().slice(0, 19).replace(/:/g, '-')}_${it.pk}`, it, it.taken_at * 1000);
+    const item = await saveMedia(zip, sp.name, base(it), it, it.taken_at * 1000);
     if (item.error) failed++;
     stories.push({
       id: it.pk, taken_at: new Date(it.taken_at * 1000).toISOString(), expires_at: it.expiring_at ? new Date(it.expiring_at * 1000).toISOString() : null,
