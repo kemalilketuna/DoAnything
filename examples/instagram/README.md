@@ -1,0 +1,15 @@
+# Instagram example
+
+| Script | What it does |
+| --- | --- |
+| `instagram-posts-download.user.js` | Adds a floating "Last [N] posts · Download as zip" card to the top right of Instagram profile pages: it saves the newest N posts (photos, videos, every carousel item) as one zip, with `posts.json` recording each post. |
+
+To try it: the script joins video and audio with the YouTube example's MP4 code, so copy that first (`mkdir -p ~/.doanything/lib/youtube && cp ../youtube/lib/youtube/mp4.js ~/.doanything/lib/youtube/`), then `da write instagram-posts-download instagram-posts-download.user.js`. Open a profile (e.g. https://www.instagram.com/dualipa/), enter a number in the card at the top right and click **Download as zip** (click **Stop** to keep what is done so far). The zip is `<profile>_<N>_posts.zip` and holds `<profile>/<date>_<code>_<nn>.<jpg|mp4>` plus `<profile>/posts.json` (link, date, type, pinned, owner, coauthors, caption, likes, comments, location, tagged users, and each media file with its size, codec and alt text).
+
+How it works:
+
+- It talks to Instagram the way the page does. It hooks `XMLHttpRequest` at document-start (`@world main`) and reads the profile grid responses (`xdt_api__v1__feed__user_timeline_graphql_connection`), keyed by the request's own `username` and `after` cursor. For more posts it walks the cursors itself, sending a copy of the page's own "more posts" request with only the cursor changed. If the page has not asked for a second page yet, the script scrolls to the end of the grid once so that it does.
+- Posts are sorted by date, newest first. Pinned posts sit at the top of the grid out of date order, so they are counted by their date.
+- Photos are saved at full size. Videos come in the best DASH quality (VP9, up to 1080p): video and audio arrive as separate fragmented MP4s, and `mp4.js` joins them into one plain MP4. When DASH has nothing bigger, or fails, the script falls back to the progressive H.264 MP4 the post lists (sound included, at most 720p).
+- Media is fetched from the page. The CDN answers the page directly but redirects requests from an extension, which `GM_download` refuses to follow.
+- The zip is store-only (photos and videos are compressed already), written in the script. It has no zip64, so it is limited to 4 GB and 65535 files.
