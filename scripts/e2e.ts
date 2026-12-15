@@ -240,6 +240,9 @@ try {
   const reconnect = () => mgr.eval(`chrome.runtime.sendMessage({ op: 'reconnect' })`);
   await reconnect();
   await until('userScriptsAvailable', async () => (await status())?.userScriptsAvailable);
+  // The background writes status.scripts last in a sync: once a script is there, its registration and open-tab runs are done,
+  // so a tab opened after this runs it once.
+  const synced = (...ids: string[]) => until(`${ids.join(', ')} synced`, async () => mgr.eval(`chrome.storage.session.get('status').then(r => ${JSON.stringify(ids)}.every(id => (r.status?.scripts ?? []).some(s => s.id === id)))`));
   const regIds = async (): Promise<string[]> => (await mgr.eval(`chrome.userScripts.getScripts().then(a => a.map(s => s.id).sort())`)) as string[];
 
   const page = await cdp.open_(base);
@@ -392,7 +395,7 @@ ${setter ? `window.addEventListener('message', (e) => e.data === 'set' && GM_set
   await check('6f. GM_xmlhttpRequest abort cancels the request; responseType document parses', async () => {
     await put('e2e-xhr', `// ==UserScript==
 // @name        e2e xhr abort
-// @match       http://127.0.0.1/*
+// @match       http://127.0.0.1/xhr
 // @grant       GM_xmlhttpRequest
 // @noframes
 // ==/UserScript==
@@ -403,14 +406,18 @@ setTimeout(() => (document.body.dataset.xhrEv = ev.join()), 1500);
 GM_xmlhttpRequest({ url: '/doc', responseType: 'document', onload: (r) => (document.body.dataset.xhrDoc = [r.response instanceof Document, r.response.querySelector('item')?.getAttribute('id'), r.responseXML === r.response].join()) });
 GM_xmlhttpRequest({ url: '/', responseType: 'document', onload: (r) => (document.body.dataset.xhrHtml = r.response.documentElement.localName + ',' + String(r.responseXML)) });
 `);
-    const ds = (k: string) => page.eval(`document.body.dataset.${k} ?? ''`);
-    await page.eval('location.reload()');
+    // A fresh tab on its own path: the script runs once, so the counters below see exactly one /slow request.
+    await synced('e2e-xhr');
+    const was = { ...slow };
+    const t = await cdp.open_(base + 'xhr');
+    const ds = (k: string) => t.eval(`document.body.dataset.${k} ?? ''`);
     await until('script ran its checks', async () => (await ds('xhrEv')) !== '');
     eq(await ds('xhrEv'), 'abort,end', 'callbacks after abort');
-    await until('server saw the connection close early', async () => slow.closedEarly === 1);
-    eq([slow.finished], [0], 'server never finished the slow response');
+    await until('server saw the connection close early', async () => slow.closedEarly > was.closedEarly);
+    eq([slow.started - was.started, slow.closedEarly - was.closedEarly, slow.finished - was.finished], [1, 1, 0], '/slow requests started, closed early, finished');
     eq(await ds('xhrDoc'), 'true,a,true', 'xml document');
     eq(await ds('xhrHtml'), 'html,null', 'html document');
+    await cdp.send('Target.closeTarget', { targetId: t.targetId });
     await da('rm', 'e2e-xhr');
   });
 
@@ -421,7 +428,7 @@ rt.sendMessage = (m, ...r) => send(${rewrite}, ...r);`;
   await check('6g. a script cannot abort another script\'s in-flight request', async () => {
     const hdr = (n: string) => `// ==UserScript==
 // @name        ${n}
-// @match       http://127.0.0.1/*
+// @match       http://127.0.0.1/abort
 // @grant       GM_xmlhttpRequest
 // @noframes
 // ==/UserScript==
@@ -432,10 +439,10 @@ GM_xmlhttpRequest({ url: '/slow', onload: () => (document.body.dataset.aEv = 'lo
     await put('e2e-abort-b', hdr('e2e abort b') + PATCH(`m?.op === 'xhrAbort' ? (document.body.dataset.ridSent = document.body.dataset.ridA, { ...m, rid: document.body.dataset.ridA }) : m`) + `
 window.addEventListener('message', (e) => e.data === 'abortA' && GM_xmlhttpRequest({ url: '/api/items' }).abort());
 `);
-    await sleep(500);
-    const t = await cdp.open_(base);
-    const ds = (k: string) => t.eval(`document.body.dataset.${k} ?? ''`);
+    await synced('e2e-abort-a', 'e2e-abort-b');
     const early = slow.closedEarly;
+    const t = await cdp.open_(base + 'abort');
+    const ds = (k: string) => t.eval(`document.body.dataset.${k} ?? ''`);
     await until("A's request is in flight", async () => (await ds('ridA')) !== '');
     await sleep(500); // B registers its listener at document-idle too
     await t.eval(`window.postMessage('abortA', '*')`);
