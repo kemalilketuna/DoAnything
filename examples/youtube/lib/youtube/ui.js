@@ -81,7 +81,7 @@ function paint() {
   if (dlg?.dataset.view === 'busy') {
     if (!job) return dlg.close();
     dlg.querySelector('.bar i').style.transform = `scaleX(${job.pct / 100})`;
-    dlg.querySelector('.note').textContent = job.got ? `${job.pct}%, ${mb(job.got)} of ${mb(job.total)}` : 'Starting…'; // mb() never says 0
+    dlg.querySelector('.note').textContent = job.got ? `${job.pct}%, ${mb(job.got)} of ${job.exact ? '' : '~'}${mb(job.total)}` : 'Starting…'; // mb() never says 0
   }
 }
 
@@ -306,7 +306,7 @@ async function open() {
     ta.textContent = clock(a);
     tb.textContent = clock(b);
     span.textContent = a === 0 && b === len ? 'Whole video' : `${clock(b - a)} selected`;
-    note.textContent = `About ${mb(est(a, b))}`;
+    note.textContent = a === 0 && b === len ? mb(est(a, b)) : `About ${mb(est(a, b))}`; // a whole video's size is known
     const odd = pick.fmts.length > 1 && !avc(pick.fmts[0]);
     hint.hidden = !odd;
     if (odd) hint.textContent = `${codec(pick.fmts[0])} plays here, but some older phones, TVs and players can't play it. Choose a resolution without ${codec(pick.fmts[0])}, or convert the file.`;
@@ -319,7 +319,7 @@ async function open() {
     const tag = [pick.fmts.length > 1 ? pick.label : 'audio', !whole && `${clock(r[0])}-${clock(r[1])}`.replace(/:/g, '.')].filter(Boolean).join(', ');
     const name = `${title.replace(/[\\/:*?"<>|\s]+/g, ' ').trim()} (${tag}).${pick.fmts.length > 1 ? 'mp4' : 'm4a'}`;
     d.close();
-    download(title, pr, pick.fmts, r[0], r[1], name, est(r[0], r[1]));
+    download(title, pr, pick.fmts, r[0], r[1], name, est(r[0], r[1]), whole);
   });
   mode(!def);
   d.showModal();
@@ -365,11 +365,11 @@ function previewer(vp, d, ms, step) {
 
 // ---------- the download ----------
 // What both media files share: `job` for paint(), Cancel, joining the files with mux() (mp4.js) and saving the result.
-// size: the estimate, until run() knows better. Whatever ends the download aborts every request still running.
-async function download(title, pr, fmts, from, to, filename, size) {
+// size: the estimate, until run() knows better; exact: it is the files' own size (a whole video). Whatever ends the download aborts every request still running.
+async function download(title, pr, fmts, from, to, filename, size, exact) {
   const ctl = new AbortController(), stop = () => ctl.abort();
   signal.addEventListener('abort', stop);
-  job = { ctl, pct: 0, title, got: 0, total: size };
+  job = { ctl, pct: 0, title, got: 0, total: size, exact };
   paint();
   try {
     const files = await run(pr, fmts, from, to, ctl.signal);

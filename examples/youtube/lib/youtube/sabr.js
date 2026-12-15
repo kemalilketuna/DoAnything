@@ -210,7 +210,7 @@ function body(c) {
 const PROT = 'YouTube would not give out this video without a proof-of-origin token';
 // Download from..to seconds of fmts (a video and/or an audio format) -> Map itag -> { init, segs: [{ n, startMs, durMs, data }] }.
 // Like a player that drains its buffer: the play head sits at the end of what is held, and the held ranges are reported back.
-async function sabr({ pr, fmts, from, to, sig, tick }) {
+async function sabr({ pr, fmts, from, to, sig, tick, lead }) {
   const cap = capOf(pr);
   if (!cap) throw new Error('the player has not requested this video yet');
   const ci = window.ytcfg.get('INNERTUBE_CONTEXT').client, ust = ustOf(pr), vid = fmts.find((f) => /^video/.test(f.mimeType));
@@ -255,8 +255,9 @@ async function sabr({ pr, fmts, from, to, sig, tick }) {
           const h = hd.get(uv(p, 0)?.[0]), o = h && out.get(h.itag);
           if (!o) continue;
           const data = cat(...h.chunks);
-          // bytes: what the file keeps, for the progress; the server's run on past `to` and repeats are not counted
-          if (h.init) { if (!o.init) { fresh++; bytes += data.length; } o.init = data; } else if (!o.segs.some((s) => s.n === h.n)) { o.segs.push({ n: h.n, startMs: h.startMs, durMs: h.durMs, data }); o.segs.sort((a, b) => a.n - b.n); fresh++; if (h.startMs < toMs) bytes += data.length; }
+          // bytes: what the file keeps, for the progress; the server's run on past `to` and repeats are not counted, and only the
+          // lead window counts the init and a segment that starts before `from` (the window before has it already)
+          if (h.init) { if (!o.init) { fresh++; if (lead) bytes += data.length; } o.init = data; } else if (!o.segs.some((s) => s.n === h.n)) { o.segs.push({ n: h.n, startMs: h.startMs, durMs: h.durMs, data }); o.segs.sort((a, b) => a.n - b.n); fresh++; if (h.startMs < toMs && (lead || h.startMs >= fromMs)) bytes += data.length; }
           if (fmts.every((f) => out.get(f.itag).init && end(f) >= toMs)) break; // the rest of the answer is not needed
         } else if (t === 35) { const m = pb(p); if (m[7]) cookie = m[7][0]; backoff = m[4]?.[0] || 0; } // NEXT_REQUEST_POLICY
         else if (t === 43) { const m = pb(p); if (m[1]) { url = bare(new URL(new TextDecoder().decode(m[1][0]))); redirected = true; } } // SABR_REDIRECT
@@ -300,21 +301,21 @@ const joined = (os) => [...new Map(os.flatMap((o) => o.segs).map((s) => [s.n, s]
 console.assert(joined([{ segs: [{ n: 1 }, { n: 2 }] }, { segs: [{ n: 3 }, { n: 2 }] }]).map((s) => s.n).join() === '1,2,3', 'youtube-sabr: joined');
 
 async function run(pr, fmts, from, to, sig) {
-  const j = job, size = j.total; // this download's: once it ends, `job` may be the next one's; size: the estimate
+  const j = job, size = j.total; // this download's: once it ends, `job` may be the next one's; size: the estimate, or the exact size of a whole video
   // SABR is one round trip after another, so a long part goes as up to 4 sessions side by side, one per window of at least 60 s.
   // Windows meet with at most one segment fetched twice: each stops reading as soon as it has reached its end.
   const n = Math.min(4, Math.ceil((to - from) / 60)), w = (to - from) / n, fr = Array(n).fill(0), by = Array(n).fill(0);
-  const got = await Promise.all(fr.map((_, k) => sabr({ pr, fmts, from: from + k * w, to: k === n - 1 ? to : from + (k + 1) * w, sig,
+  const got = await Promise.all(fr.map((_, k) => sabr({ pr, fmts, from: from + k * w, to: k === n - 1 ? to : from + (k + 1) * w, sig, lead: k === 0,
     tick: (frac, bytes) => {
       fr[k] = frac;
       by[k] = bytes;
-      // One set of numbers for the note and the ring. total: the size expected, the estimate at first and more and more what
-      // the bytes so far say (got / the share of the part done), got itself at the end; the percent is got of total and
-      // never goes back. f: the share of the part done.
+      // One set of numbers for the note and the ring. total: the size expected; for a part the estimate at first and more and
+      // more what the bytes so far say (got / the share of the part done), got itself at the end; for a whole video it stays
+      // the files' own size. The percent is got of total and never goes back. f: the share of the part done.
       const f = fr.reduce((s, x) => s + x) / n;
       j.got = by.reduce((s, x) => s + x);
-      j.total = j.got + (1 - f) * (j.got + (1 - f) * size);
-      j.pct = Math.max(j.pct, Math.floor((j.got / j.total) * 100));
+      if (!j.exact) j.total = j.got + (1 - f) * (j.got + (1 - f) * size);
+      j.pct = Math.min(100, Math.max(j.pct, Math.floor((j.got / j.total) * 100)));
       paint();
     } })));
   return fmts.map((f) => { const os = got.map((g) => g.get(f.itag)); return [os[0].init, ...joined(os).map((s) => s.data)]; });

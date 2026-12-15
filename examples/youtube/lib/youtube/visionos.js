@@ -101,6 +101,7 @@ async function run(pr, fmts, from, to, sig) { // pr: unused here, sabr.js needs 
     return { f, init: head.subarray(0, +f.initRange.end + 1), a: segs[0].off, e: segs.at(-1).off + segs.at(-1).size };
   }));
   j.total = plans.reduce((s, p) => s + p.e - p.a, 0);
+  j.exact = true; // from the files' own index
   const bufs = plans.map((p) => { // shortcut: whole part in memory, fine up to ~2 GB per stream
     const buf = new Uint8Array(p.init.length + p.e - p.a);
     buf.set(p.init);
