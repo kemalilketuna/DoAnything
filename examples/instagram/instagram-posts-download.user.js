@@ -223,8 +223,10 @@ input.addEventListener('keydown', (e) => e.key === 'Enter' && btn.click(), { sig
 const show = () => {
   const sp = storyPage();
   box.classList.toggle('on', !!(profile() || sp));
+  if (btn.classList.contains('stop')) return;
+  if (box.classList.contains('story') !== !!sp) status.textContent = ''; // the last result was for the other kind of page
   box.classList.toggle('story', !!sp);
-  if (!btn.classList.contains('stop')) btn.textContent = sp ? 'Download story' : 'Download as zip';
+  btn.textContent = sp ? 'Download story' : 'Download as zip';
 };
 const mount = () => { document.body.append(box); show(); };
 document.body ? mount() : addEventListener('DOMContentLoaded', mount, { once: true, signal });
