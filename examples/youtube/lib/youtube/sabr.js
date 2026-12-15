@@ -139,10 +139,17 @@ function player(short, id) {
 async function ready(p, pr) {
   const until = async (ms) => { for (let t = 0; t < ms && !capOf(pr); t += 250) await sleep(250, signal); return !!capOf(pr); };
   if (await until(1500)) return;
-  const st = p.getPlayerState?.();
-  p.playVideo?.();
-  const ok = await until(6000);
-  if (st !== 1) p.pauseVideo?.();
+  // a short muted play: autoplay rules always allow it, nothing is heard, and the play head goes back to where it was
+  const st = p.getPlayerState?.(), t0 = p.getCurrentTime?.(), muted = p.isMuted?.();
+  let ok;
+  try {
+    p.mute?.();
+    p.playVideo?.();
+    ok = await until(6000);
+  } finally {
+    if (st !== 1) { p.pauseVideo?.(); if (t0 >= 0) p.seekTo?.(t0, true); }
+    if (muted === false) p.unMute?.();
+  }
   if (!ok) throw new Error('the player has not requested the video yet, press play once and try again');
 }
 
