@@ -351,8 +351,11 @@ document.body.dataset.gmN = String(n);
     // Neither the default user-script world nor the page can message the extension.
     eq(await daJson(base, 'typeof chrome.runtime?.sendMessage'), 'undefined', 'default world messaging');
     eq(JSON.parse(await da('eval', base, '--main', 'typeof globalThis.chrome?.runtime?.sendMessage')), 'undefined', 'page messaging');
+    // An empty push never prunes values (a host that failed to load sends one), so another script stays while e2e-gm goes.
+    await put('e2e-keep', `// ==UserScript==\n// @name        e2e keep\n// @match       http://127.0.0.1/none\n// ==/UserScript==\n`);
     await da('rm', 'e2e-gm');
     await until('values dropped with the script', async () => (await mgr.eval(`chrome.storage.local.get('gm:e2e-gm').then(r => Object.keys(r).length)`)) === 0);
+    await da('rm', 'e2e-keep');
   });
 
   await check('6e. values are live across tabs: listener remote=true, other scripts not told', async () => {
