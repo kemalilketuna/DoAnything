@@ -1,6 +1,6 @@
 // ==UserScript==
-// @name        Instagram posts download
-// @description Downloads the newest N posts of an Instagram profile (photos, videos, carousels) as one zip, with a JSON record of each post
+// @name        Instagram posts and stories download
+// @description Downloads the newest N posts of an Instagram profile, or the story being watched, as one zip with a JSON record of each post or story
 // @match       https://www.instagram.com/*
 // @run-at      document-start
 // @world       main
@@ -10,7 +10,7 @@
 // own "more posts" request (only the cursor changes), and fetches the media the page shows. Talks to instagram.com and its CDN only.
 // shortcut: needs the page's first grid request (Polaris* friendly names, X-FB-* headers); when Instagram renames them, look
 // again at the profile's /api/graphql requests (da watch + da net --grep graphql).
-const KEY = 'xdt_api__v1__feed__user_timeline_graphql_connection';
+const KEY = 'xdt_api__v1__feed__user_timeline_graphql_connection', REELS = 'xdt_api__v1__feed__reels_media';
 const RESERVED = new Set(['explore', 'reels', 'direct', 'accounts', 'stories', 'p', 'reel', 'tv', 'about', 'legal']);
 const objectURL = URL.createObjectURL.bind(URL); // the native one: Instagram replaces it with its own wrapper later
 const clock = (s) => `${s.toFixed(1)}s`; // mp4.js names times in its errors with it
@@ -18,6 +18,17 @@ const profile = () => {
   const m = location.pathname.match(/^\/([\w.]+)\/?(?:reels\/|tagged\/)?$/);
   return m && !RESERVED.has(m[1]) ? m[1] : null;
 };
+// The story being watched: /stories/<user>/[<item>/] or /stories/highlights/<id>/.
+const storyPage = () => {
+  const h = location.pathname.match(/^\/stories\/highlights\/(\d+)/);
+  if (h) return { key: `highlight:${h[1]}`, name: `highlight_${h[1]}` };
+  const u = location.pathname.match(/^\/stories\/([\w.]+)/);
+  return u ? { user: u[1], name: u[1] } : null;
+};
+// Story reels by id (a user's pk, or highlight:<id>), from the page's requests and from the JSON a direct load embeds.
+const reels = new Map();
+const keepReels = (list) => { for (const r of list ?? []) if (r?.id && r.items) reels.set(r.id, r); };
+const dig = (o, k, out = []) => { if (o && typeof o === 'object') { if (k in o) out.push(o[k]); for (const v of Object.values(o)) dig(v, k, out); } return out; };
 
 // 1. Tap the grid requests: which profile (variables.username), which page (variables.after) and what came back.
 // pages: after-cursor (null = first page) -> { end, more }; tpl: the page's own next-page request, replayed with another cursor.
@@ -26,6 +37,7 @@ let tpl = null;
 const reqs = new WeakMap();
 const take = (xhr, text) => {
   const q = reqs.get(xhr);
+  if (text?.includes(REELS)) try { keepReels(JSON.parse(text).data?.[REELS]?.reels_media); } catch {}
   if (!q?.body || !text?.includes(KEY)) return;
   const form = new URLSearchParams(q.body);
   if (!/^PolarisProfilePosts/.test(form.get('fb_api_req_friendly_name') ?? '')) return; // not hover cards and the like
@@ -142,6 +154,39 @@ async function video(m) {
   return { blob: await get(prog.url), width: prog.width, height: prog.height, codec: 'progressive', audio: m.has_audio ?? null, source: prog.url };
 }
 
+// One photo or video into the zip as <folder>/<base>.<ext>: its JSON record, with an error instead of failing the run.
+async function saveMedia(zip, folder, base, m, when) {
+  const isVideo = !!(m.video_versions?.length || m.video_dash_manifest);
+  const img = best(m.image_versions2?.candidates);
+  const ext = isVideo ? 'mp4' : (img && new URL(img.url).pathname.match(/\.(jpe?g|png|webp|heic)$/i)?.[1]) || 'jpg';
+  const item = { type: isVideo ? 'video' : 'photo', file: `${base}.${ext}`, alt: m.accessibility_caption ?? null };
+  try {
+    let blob;
+    if (isVideo) {
+      const v = await video(m);
+      blob = v.blob;
+      Object.assign(item, { width: v.width, height: v.height, codec: v.codec, audio: v.audio, source: v.source });
+    } else {
+      if (!img) throw new Error('no photo URL');
+      blob = await get(img.url);
+      Object.assign(item, { width: img.width, height: img.height, source: img.url });
+    }
+    await zip.add(`${folder}/${item.file}`, blob, when);
+  } catch (e) {
+    if (/zip full/.test(e.message)) throw e;
+    item.error = e.message;
+  }
+  return item;
+}
+const saveZip = async (zip, folder, name, json) => {
+  await zip.add(`${folder}/${name}.json`, new Blob([JSON.stringify(json, null, 2)], { type: 'application/json' }), Date.now());
+  const a = document.createElement('a');
+  a.href = objectURL(zip.blob());
+  a.download = `${folder}_${name}.zip`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+};
+
 // 4. A floating card at the top right of profile pages, in Instagram's own colors (its CSS variables follow light and dark mode).
 const css = document.createElement('style');
 css.textContent = `
@@ -163,14 +208,21 @@ css.textContent = `
 #da-ig-dl button.stop:hover { background: rgb(var(--ig-colors-button-secondary-background--hover, 219, 223, 228)); }
 #da-ig-dl :focus-visible { outline: 2px solid rgb(var(--ig-colors-button-primary-background, 74, 93, 249)); outline-offset: 2px; }
 #da-ig-dl output { flex-basis: 100%; font-size: 12px; line-height: 16px; color: rgb(var(--ig-secondary-text, 115, 115, 115)); }
-#da-ig-dl output:empty { display: none; }`;
+#da-ig-dl output:empty { display: none; }
+#da-ig-dl.story label { display: none; }`;
 document.documentElement.append(css);
 const box = document.createElement('div');
 box.id = 'da-ig-dl';
 box.innerHTML = '<label>Last <input type="number" min="1" max="2000" value="50" aria-label="Number of posts"> posts</label><button type="button">Download as zip</button><output aria-live="polite"></output>';
 const [input, btn, status] = [box.querySelector('input'), box.querySelector('button'), box.querySelector('output')];
 input.addEventListener('keydown', (e) => e.key === 'Enter' && btn.click(), { signal });
-const show = () => box.classList.toggle('on', !!profile());
+// Posts on a profile; on a story, the whole reel being watched (no number to pick).
+const show = () => {
+  const sp = storyPage();
+  box.classList.toggle('on', !!(profile() || sp));
+  box.classList.toggle('story', !!sp);
+  if (!btn.classList.contains('stop')) btn.textContent = sp ? 'Download story as zip' : 'Download as zip';
+};
 const mount = () => { document.body.append(box); show(); };
 document.body ? mount() : addEventListener('DOMContentLoaded', mount, { once: true, signal });
 window.navigation?.addEventListener('navigatesuccess', show, { signal });
@@ -181,7 +233,7 @@ signal.addEventListener('abort', () => { stop = true; Object.assign(X, { open: o
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const pinned = (p) => !!p.timeline_pinned_user_ids?.length;
 const day = (s) => new Date(s * 1000).toISOString().slice(0, 10);
-const mb = (n) => `${(n / 1048576).toFixed(0)} MB`;
+const mb = (n) => `${(n / 1048576).toFixed(n < 10485760 ? 1 : 0)} MB`;
 
 async function run(n, who) {
   // Walk the pages from the first, cursor by cursor; pages the page already loaded are not asked for again.
@@ -209,30 +261,9 @@ async function run(n, who) {
     const media = [];
     for (const [j, m] of items.entries()) {
       if (stop) break;
-      const isVideo = !!(m.video_versions?.length || m.video_dash_manifest);
-      const img = best(m.image_versions2?.candidates);
-      const ext = isVideo ? 'mp4' : (img && new URL(img.url).pathname.match(/\.(jpe?g|png|webp|heic)$/i)?.[1]) || 'jpg';
-      const file = `${day(p.taken_at)}_${p.code}_${String(j + 1).padStart(2, '0')}.${ext}`;
-      const item = { index: j + 1, type: isVideo ? 'video' : 'photo', file, alt: m.accessibility_caption ?? null };
       status.textContent = `${i + 1}/${posts.length} posts · ${files} files · ${mb(zip.size)}`;
-      try {
-        let blob;
-        if (isVideo) {
-          const v = await video(m);
-          blob = v.blob;
-          Object.assign(item, { width: v.width, height: v.height, codec: v.codec, audio: v.audio, source: v.source });
-        } else {
-          if (!img) throw new Error('no photo URL');
-          blob = await get(img.url);
-          Object.assign(item, { width: img.width, height: img.height, source: img.url });
-        }
-        await zip.add(`${who}/${file}`, blob, p.taken_at * 1000);
-        files++;
-      } catch (e) {
-        if (/zip full/.test(e.message)) throw e;
-        item.error = e.message;
-        failed++;
-      }
+      const item = { index: j + 1, ...(await saveMedia(zip, who, `${day(p.taken_at)}_${p.code}_${String(j + 1).padStart(2, '0')}`, m, p.taken_at * 1000)) };
+      item.error ? failed++ : files++;
       media.push(item);
     }
     record.push({
@@ -243,23 +274,45 @@ async function run(n, who) {
       location: p.location?.name ?? null, tagged: (p.usertags?.in ?? []).map((t) => t.user?.username), media,
     });
   }
-  const json = JSON.stringify({ profile: who, saved_at: new Date().toISOString(), posts: record }, null, 2);
-  await zip.add(`${who}/posts.json`, new Blob([json], { type: 'application/json' }), Date.now());
-  const a = document.createElement('a');
-  a.href = objectURL(zip.blob());
-  a.download = `${who}_${record.length}_posts.zip`;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  await saveZip(zip, who, 'posts', { profile: who, saved_at: new Date().toISOString(), posts: record });
   status.textContent = `${record.length} posts · ${files} files · ${mb(zip.size)}${failed ? ` · ${failed} failed` : ''}${stop ? ' · stopped' : ''}`;
+}
+
+// Every item of the reel being watched, oldest first as Instagram plays them.
+async function runStories(sp) {
+  for (const s of document.querySelectorAll('script[type="application/json"]'))
+    if (s.textContent.includes(REELS)) try { dig(JSON.parse(s.textContent), REELS).forEach((x) => keepReels(x?.reels_media)); } catch {}
+  const reel = sp.key ? reels.get(sp.key) : [...reels.values()].find((r) => r.user?.username === sp.user && !String(r.id).startsWith('highlight:'));
+  if (!reel?.items?.length) throw new Error('no story loaded yet: let it start playing, then try again');
+  const zip = makeZip(), stories = [];
+  let failed = 0;
+  for (const [i, it] of reel.items.entries()) {
+    if (stop) break;
+    status.textContent = `${i + 1}/${reel.items.length} stories · ${mb(zip.size)}`;
+    const item = await saveMedia(zip, sp.name, `${new Date(it.taken_at * 1000).toISOString().slice(0, 19).replace(/:/g, '-')}_${it.pk}`, it, it.taken_at * 1000);
+    if (item.error) failed++;
+    stories.push({
+      id: it.pk, taken_at: new Date(it.taken_at * 1000).toISOString(), expires_at: it.expiring_at ? new Date(it.expiring_at * 1000).toISOString() : null,
+      owner: it.user?.username ?? reel.user?.username, caption: it.caption?.text ?? null, ...item,
+      mentions: (it.reel_mentions ?? []).map((x) => x.user?.username).filter(Boolean),
+      links: (it.story_link_stickers ?? []).map((x) => x.story_link?.url).filter(Boolean),
+      locations: (it.story_locations ?? []).map((x) => x.location?.name).filter(Boolean),
+      hashtags: (it.story_hashtags ?? []).map((x) => x.hashtag?.name).filter(Boolean),
+      music: (it.story_music_stickers ?? []).map((x) => { const a = x.music_asset_info; return a && `${a.display_artist} - ${a.title}`; }).filter(Boolean),
+    });
+  }
+  await saveZip(zip, sp.name, 'stories', { reel: sp.name, title: reel.title ?? null, saved_at: new Date().toISOString(), stories });
+  status.textContent = `${stories.length} stories · ${mb(zip.size)}${failed ? ` · ${failed} failed` : ''}${stop ? ' · stopped' : ''}`;
 }
 
 btn.addEventListener('click', async () => {
   if (btn.classList.contains('stop')) return void (stop = true);
   const n = Math.max(1, Math.min(2000, parseInt(input.value, 10) || 0));
-  const who = profile();
-  if (!who) return;
+  const who = profile(), sp = storyPage();
+  if (!who && !sp) return;
+  const label = btn.textContent;
   stop = false;
   btn.textContent = 'Stop';
   btn.classList.add('stop');
-  try { await run(n, who); } catch (e) { status.textContent = 'Error: ' + e.message; } finally { btn.textContent = 'Download as zip'; btn.classList.remove('stop'); }
+  try { await (sp ? runStories(sp) : run(n, who)); } catch (e) { status.textContent = 'Error: ' + e.message; } finally { btn.textContent = label; btn.classList.remove('stop'); }
 }, { signal });
