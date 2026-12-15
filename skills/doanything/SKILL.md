@@ -20,6 +20,16 @@ If `command -v da` finds nothing, DoAnything is not installed yet: follow https:
 5. For `@run-at document-start` behavior, verify after `da eval <tab> 'location.reload()'` (wait a moment, then probe again).
 6. Report briefly: what changed and the script id (`da disable|rm <id>` undoes it).
 
+## Do it the way the site's own frontend does
+
+Scripts get data and act through the same channels the page itself uses, never through a separate public or "official" API. In order of preference:
+
+1. What the frontend already has: the DOM, app state in memory (`da eval --main`), responses the page already fetched (hook them as in the recipe below).
+2. Its UI: `da click|type|key|nav|wait` (CDP trusted input) while you work; in a script, the real button or field (`click()`, or set the value and fire `input`/`change`).
+3. Its own requests, sent the same way: same endpoint, origin and cookies, method, headers and body shape. Capture the request before you write it: `da watch <tab>`, make the page send it, `da net <tab> --grep <re>`, `da req <tab> <n>`, and copy from there. A reload often sends nothing because the first data comes inside the HTML; do what loads it in the app (in a single-page app, `da click` to another item). Values that change (client version, tokens, keys, ids) are read at run time from where the page keeps them, never hardcoded or made up. An endpoint not seen in the page's traffic or code (`da source --grep`) is a guess: do not use it.
+
+Never: a public/documented developer API, API keys or OAuth apps, or an API host the page does not talk to. They differ from what the page does (other data, limits and auth) and stand out from normal use of the user's account.
+
 ## Browser first, repo last
 
 DoAnything exists to put custom JS straight into the user's browser, so the running copy is where work happens. When a script also lives in a repo (e.g. this project's `examples/`), change it in the browser first, test it there, and only then copy it to the repo:
@@ -44,7 +54,7 @@ DoAnything exists to put custom JS straight into the user's browser, so the runn
 2. Perform the action yourself with `da click` / `type` / `key`. Ask the user only when it truly needs them (login, captcha, payment).
 3. `da net <tab> --grep <re>` then `da req <tab> <n>` for the interesting call.
 4. Find the code: `da listeners`, `da coverage start|stop`, `da source <tab> <id> --grep <re>`. Coverage uses breakpoints and slows the page while running: start it right before the action, stop it right after.
-5. Write the script, verify it.
+5. Write the script the way the frontend does it (see "Do it the way the site's own frontend does"); verify it.
 6. ALWAYS `da unwatch <tab>` when done: while attached the user sees a yellow "debugging" infobar.
 
 ## Recipe: patch an API response (`@world main`)
@@ -123,7 +133,7 @@ When the user installed a script from a link (it has `@downloadURL`) or asks whe
 - Prefer CSS: zero runtime cost. At document-start append the `<style>` to `document.documentElement` (`head` may not exist yet).
 - Everything that listens, observes or times must be bound to `signal`: `addEventListener(type, fn, { signal })`, `signal.addEventListener('abort', () => observer.disconnect())`.
 - MutationObserver on the narrowest stable container, not `document` when avoidable; keep observing for elements that can come back (modals on every SPA step); disconnect on abort, and after the first success only for one-shot elements.
-- No `setInterval` polling. No network requests and no remote code, except `GM_xmlhttpRequest` with a narrow `@connect` when the task needs another site's data.
+- No polling: no `setInterval`, no `setTimeout` retry loops; wait for elements with a MutationObserver. No remote code, and no network requests except the frontend's own endpoints sent its way (see above) and `GM_xmlhttpRequest` with a narrow `@connect` when the task needs another site's data.
 - Robust selectors: aria/role/text/data attributes over hashed class names.
 - `@world main` only when page JS itself must be patched; otherwise the default isolated world.
 
