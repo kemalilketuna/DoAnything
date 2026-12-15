@@ -22,12 +22,10 @@ If `command -v da` finds nothing, DoAnything is not installed yet: follow https:
 
 ## Do it the way the site's own frontend does
 
-Scripts get data and act through the same channels the page itself uses, never through a separate public or "official" API, and never by hunting for components to click. In order of preference:
+Never use the site's public or official API (developer REST API, API keys, OAuth apps): that is not what the page does, and it skips the point of reading its frontend. Analyze the frontend and do what it does:
 
-1. What the frontend already has: the DOM, app state in memory (`da eval --main`: `__NEXT_DATA__`, Apollo/Relay/Redux stores, framework props), responses the page already fetched (hook them as in the recipe below).
-2. What the UI sends: to act, imitate the request or event a click produces, not the click. Capture it before you write it: `da watch <tab>`, make the page send it (`da click|type|key` here only triggers it), `da net <tab> --grep <re>`, `da req <tab> <n>`, `da listeners`, and copy from there: same endpoint, origin and cookies, method, headers and body shape. A reload often sends nothing because the first data comes inside the HTML; do what loads it in the app (in a single-page app, `da click` to another item). Values that change (client version, tokens, keys, ids) are read at run time from where the page keeps them, never hardcoded or made up. An endpoint not seen in the page's traffic or code (`da source --grep`) is a guess: do not use it.
-
-Never: a public/documented developer API, API keys or OAuth apps, or an API host the page does not talk to. They differ from what the page does (other data, limits and auth) and stand out from normal use of the user's account.
+- Data: from what the frontend already has: the DOM, app state in memory (`da eval --main`: `__NEXT_DATA__`, Apollo/Relay/Redux stores, framework props), responses it already fetched (hook them as in the recipe below).
+- Actions: imitate the request or event the UI sends, not the click. Find it in the page's traffic or code (`da watch` + `da net`/`da req`, `da listeners`, `da source --grep`), then send it the same way: same endpoint, cookies, headers and body, with changing values (versions, tokens, ids) read from the page at run time, never made up.
 
 ## Browser first, repo last
 
