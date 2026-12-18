@@ -82,7 +82,7 @@ export function createGecko(open: () => Promise<Opened>, captureSink?: CaptureSi
       s.net.handle(e.method, e.params);
       s.con.handle(e.method, e.params);
       const capture = s.capture;
-      if (capture && e.method === 'network.responseCompleted') {
+      if (capture && s.collector && e.method === 'network.responseCompleted') {
         const p = e.params, request = p?.request?.request;
         if (typeof request !== 'string') { capture.issue('response event had no request ID'); continue; }
         capture.track(async () => {
@@ -182,18 +182,24 @@ export function createGecko(open: () => Promise<Opened>, captureSink?: CaptureSi
     }
   }
 
-  async function startWatch(s: Tab, captureID?: string): Promise<void> {
+  async function startWatch(s: Tab, captureID?: string, metadataOnly = false): Promise<void> {
     if (captureID) {
       if (s.watching) throw new Error('unwatch this tab before starting a durable recording');
       if (!captureSink) throw new Error('durable capture is not available in this host');
       s.capture = createCapture(captureID, captureSink);
-      s.capture.push('capture.scope', { engine: 'bidi', events: EVENTS, bodies: 'request and completed response bodies', unsupported: ['websocket-frames', 'live-stream-chunks', 'DOM-history', 'event-listener-history'] });
+      const unsupported = ['websocket-frames', 'live-stream-chunks', 'DOM-history', 'event-listener-history'];
+      if (metadataOnly) unsupported.push('request-bodies', 'response-bodies');
+      s.capture.push('capture.scope', {
+        engine: 'bidi', events: EVENTS, bodies: metadataOnly ? 'omitted by request' : 'request and completed response bodies', unsupported,
+      });
       await s.capture.flush();
     }
     if (s.watching) return;
     s.watching = true; // before subscribing so early events are kept
     try {
-      s.collector = (await send('network.addDataCollector', { dataTypes: ['response', 'request'], maxEncodedDataSize: COLLECTOR_BYTES, contexts: [s.context] })).collector;
+      if (!metadataOnly) {
+        s.collector = (await send('network.addDataCollector', { dataTypes: ['response', 'request'], maxEncodedDataSize: COLLECTOR_BYTES, contexts: [s.context] })).collector;
+      }
       s.subscription = (await send('session.subscribe', { events: EVENTS, contexts: [s.context] })).subscription;
       const { contexts } = await send('browsingContext.getTree', { root: s.context }); // frames that already exist
       (function walk(c: any) { for (const k of Array.isArray(c?.children) ? c.children : []) { if (typeof k?.context === 'string' && typeof c.context === 'string') parent.set(k.context, c.context); walk(k); } })(contexts?.[0]);

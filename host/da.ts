@@ -23,7 +23,8 @@ const HELP = `da - DoAnything CLI
   da close <tab>               close a tab (never a window)
   da watch <tab> [--reload]    start capturing network + console (attaches the debugger; always unwatch after)
   da unwatch <tab>             stop capturing, detach, drop the log
-  da record <tab> <directory> [--reload] [--max-bytes n]  start a private durable recording in a new directory
+  da record <tab> <directory> [--reload] [--max-bytes n] [--metadata-only]
+                               start a private durable recording; --metadata-only is available in Firefox and Zen
   da record-stop <tab>         flush recording and detach; fails if evidence is incomplete
   da record-status <tab>       recording receipt (archive files remain after unwatch)
   da net <tab> [--all] [--grep <re>] [--json] [--raw]
@@ -302,8 +303,8 @@ async function main(a: string[]): Promise<void> {
       await call({ op: 'close', tab: tab(arg(a, 1, 'close <tab>')) });
       return;
     case 'record': {
-      const { pos, f } = flags(a, ['--reload'], ['--max-bytes']);
-      const r = await call({ op: cmd, tab: tab(arg(pos, 0, 'record <tab> <directory>')), directory: path.resolve(arg(pos, 1, 'record <tab> <directory>')), reload: !!f['--reload'], ...(f['--max-bytes'] ? { maxBytes: Number(f['--max-bytes']) } : {}) });
+      const { pos, f } = flags(a, ['--reload', '--metadata-only'], ['--max-bytes']);
+      const r = await call({ op: cmd, tab: tab(arg(pos, 0, 'record <tab> <directory>')), directory: path.resolve(arg(pos, 1, 'record <tab> <directory>')), reload: !!f['--reload'], metadataOnly: !!f['--metadata-only'], ...(f['--max-bytes'] ? { maxBytes: Number(f['--max-bytes']) } : {}) });
       say(JSON.stringify(r), true);
       return;
     }

@@ -2,12 +2,13 @@ import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import type { BidiEvent } from './bidi.ts';
 import { createGecko } from './session.ts';
+import type { CaptureEvent, CaptureSink } from '../shared/capture.ts';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const ask = (tabId: number, nonce: string) => async () => ({ tabId, url: 'http://a/', active: true, windowId: 1, nonce });
 
 // contexts: id -> value of the locate symbol there; evalErr: ids whose evaluate throws
-function fake(contexts: Record<string, string | undefined>, evalErr: Record<string, string> = {}, urls: Record<string, string> = {}) {
+function fake(contexts: Record<string, string | undefined>, evalErr: Record<string, string> = {}, urls: Record<string, string> = {}, sink?: CaptureSink) {
   const calls: [string, any][] = [];
   const subs = new Set<(e: BidiEvent) => void>();
   let ended = 0;
@@ -29,11 +30,32 @@ function fake(contexts: Record<string, string | undefined>, evalErr: Record<stri
     on: (f: (e: BidiEvent) => void) => (subs.add(f), () => subs.delete(f)),
     close() {},
   };
-  const g = createGecko(async () => ({ bidi, end: async () => void ended++ }));
+  const g = createGecko(async () => ({ bidi, end: async () => void ended++ }), sink);
   return { g, calls, emit: (e: BidiEvent) => subs.forEach((f) => f(e)), ended: () => ended, names: () => calls.map((c) => c[0]) };
 }
 
 afterEach(() => void delete process.env.DOANYTHING_BIDI_IDLE_MS);
+
+test('metadata-only recording keeps network events and declares the omitted bodies', async () => {
+  const events: CaptureEvent[] = [];
+  const { g, calls, emit } = fake({ a: 'n' }, {}, {}, async (_, event) => {
+    events.push(event);
+    return { lastSequence: event.sequence };
+  });
+  const location = await g.locate(5, ask(5, 'n'));
+  await g.withTab(location, async (state) => {
+    await g.startWatch(state, 'capture', true);
+    emit({ method: 'network.responseCompleted', params: { context: 'a', request: { request: 'r1', bodySize: 40 }, response: { status: 200 } } });
+    await state.capture!.finish();
+    state.capture = undefined;
+  });
+  assert.deepEqual(events.map(event => event.method), ['capture.scope', 'network.responseCompleted', 'capture.stopped']);
+  const scope = events[0]!.params as { bodies: string; unsupported: string[] };
+  assert.equal(scope.bodies, 'omitted by request');
+  assert.ok(scope.unsupported.includes('response-bodies'));
+  assert.ok(!calls.some(([name]) => name === 'network.addDataCollector' || name === 'network.getData'));
+  await g.shutdown();
+});
 
 test('locate: exactly one match, nonce deleted there, other contexts untouched', async () => {
   const ctxs = { a: undefined, b: 'n1', c: 'other' };

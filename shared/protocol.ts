@@ -27,7 +27,7 @@ export type Versions = { active: number; list: { n: number; note?: string; by?: 
 
 type Tab = number | string;
 export type RecordingRequest =
-  | { op: 'record'; tab: Tab; directory: string; reload?: boolean; maxBytes?: number }
+  | { op: 'record'; tab: Tab; directory: string; reload?: boolean; maxBytes?: number; metadataOnly?: boolean }
   | { op: 'record-stop' | 'record-status'; tab: Tab };
 
 // da -> host -> extension. The host forwards exactly these ops.
@@ -37,7 +37,7 @@ export type ExtensionRequest =
   | { id: number; op: 'shot'; tab: Tab }
   | { id: number; op: 'open'; url: string }
   | { id: number; op: 'close'; tab: Tab }
-  | { id: number; op: 'watch'; tab: Tab; reload?: boolean; captureID?: string }
+  | { id: number; op: 'watch'; tab: Tab; reload?: boolean; captureID?: string; metadataOnly?: boolean }
   | { id: number; op: 'unwatch'; tab: Tab; finishCapture?: boolean; captureID?: string }
   | { id: number; op: 'net'; tab: Tab; all?: boolean; grep?: string; json?: boolean; raw?: boolean }
   | { id: number; op: 'req'; tab: Tab; n: number; raw?: boolean }

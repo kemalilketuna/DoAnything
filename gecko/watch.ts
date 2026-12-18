@@ -26,7 +26,7 @@ export async function handleWatch(g: Gecko, req: Req, loc: Located): Promise<unk
   const { tabId } = loc;
   if (req.op === 'watch') {
     return g.withTab(loc, async (s) => {
-      await g.startWatch(s, req.captureID);
+      await g.startWatch(s, req.captureID, req.metadataOnly === true);
       if (req.reload) await g.send('browsingContext.reload', { context: s.context, wait: 'none' });
       return { tabId, watching: true };
     });

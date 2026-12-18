@@ -139,7 +139,7 @@ function reply(sock: net.Socket, msg: unknown): void {
 
 const captureControl = new Set(['record', 'record-stop', 'record-status']);
 const captureBusy = new Set<number>();
-async function recording(req: { op?: string; tab?: unknown; directory?: unknown; maxBytes?: unknown; reload?: unknown }) {
+async function recording(req: { op?: string; tab?: unknown; directory?: unknown; maxBytes?: unknown; reload?: unknown; metadataOnly?: unknown }) {
   const known = req.op !== 'record' && typeof req.tab === 'number' && captures.forTab(req.tab);
   const list = known ? [{ id: known.tabId }] : await relay.invoke({ op: 'tabs' }) as { id: number; url?: string }[];
   const matches = list.filter((t) => typeof req.tab === 'number' ? t.id === req.tab : typeof req.tab === 'string' && tabMatches(t.url, req.tab));
@@ -152,9 +152,10 @@ async function recording(req: { op?: string; tab?: unknown; directory?: unknown;
   try {
     if (req.op === 'record') {
       if (typeof req.directory !== 'string' || !req.directory) throw new Error('record needs an output directory');
+      if (req.metadataOnly === true && isChromium) throw new Error('Metadata-only recording requires Firefox or Zen.');
       const m = captures.start(req.directory, BROWSER, tabId, req.maxBytes === undefined ? undefined : Number(req.maxBytes));
       try {
-        await control({ op: 'watch', tab: tabId, captureID: m.captureID, reload: req.reload === true });
+        await control({ op: 'watch', tab: tabId, captureID: m.captureID, reload: req.reload === true, metadataOnly: req.metadataOnly === true });
         if (!captures.forTab(tabId)?.lastSequence) throw new Error('recording source did not acknowledge durable capture; update the extension/native host');
         return captures.forTab(tabId);
       } catch (e) {
