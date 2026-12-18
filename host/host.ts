@@ -10,6 +10,9 @@ import * as endpoint from './endpoint.ts';
 import { lockedSync, syncConfigured } from './sync.ts';
 import { createRelay } from './relay.ts';
 import { errMsg } from '../shared/error.ts';
+import { createCaptureStore } from './capture.ts';
+import { tabMatches } from '../shared/page.ts';
+import type { ExtensionRequest, Without } from '../shared/protocol.ts';
 
 // stdout is reserved for native-messaging frames: log to stderr only.
 const log = (...a: unknown[]) => console.error('[da-host]', ...a);
@@ -23,6 +26,7 @@ const KEY = endpoint.hostKey(true)!;
 const APP = endpoint.hostApp();
 const BROWSER = endpoint.browserOf(APP);
 const SOCK = endpoint.sockPath(BROWSER);
+const captures = createCaptureStore();
 
 // Gecko only: devtools ops run over BiDi in this process; Chromium hosts never load the driver.
 const isChromium = BROWSER === 'chrome' || BROWSER === 'edge' || BROWSER === 'brave';
@@ -31,7 +35,12 @@ const relay = createRelay<net.Socket>({ send, reply, timeoutMs, isChromium, driv
 const driver: Promise<Driver | undefined> =
   isChromium
     ? Promise.resolve(undefined)
-    : import('../gecko/driver.ts').then((m) => m.createDriver({ app: APP as Exclude<typeof APP, 'chrome' | 'edge' | 'brave'>, askExtension: relay.ask }));
+    : import('../gecko/driver.ts').then((m) => m.createDriver({ app: APP as Exclude<typeof APP, 'chrome' | 'edge' | 'brave'>, askExtension: relay.ask, captureSink: async (id, event) => {
+      // Let BiDi body replies and timers run between durable disk ACKs. A chain
+      // of immediately-resolved writes otherwise starves the protocol socket.
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      return captures.append(id, event);
+    } }));
 driver.catch((e) => log('driver failed', e));
 
 // ---- scripts push ----
@@ -102,6 +111,7 @@ function handleHostRequest(m: HostRequest): void {
   try {
     let result: unknown = null;
     switch (m.op) {
+      case 'captureEvent': result = captures.append(String(m.captureID), m.event); break;
       // Sent again as batched pushes: one reply holding every script and its files could pass the 1 MB message cap.
       case 'resend':
         lastPushed = '';
@@ -127,6 +137,45 @@ function reply(sock: net.Socket, msg: unknown): void {
   if (!sock.destroyed) sock.write(JSON.stringify(msg) + '\n');
 }
 
+const captureControl = new Set(['record', 'record-stop', 'record-status']);
+const captureBusy = new Set<number>();
+async function recording(req: { op?: string; tab?: unknown; directory?: unknown; maxBytes?: unknown; reload?: unknown }) {
+  const known = req.op !== 'record' && typeof req.tab === 'number' && captures.forTab(req.tab);
+  const list = known ? [{ id: known.tabId }] : await relay.invoke({ op: 'tabs' }) as { id: number; url?: string }[];
+  const matches = list.filter((t) => typeof req.tab === 'number' ? t.id === req.tab : typeof req.tab === 'string' && tabMatches(t.url, req.tab));
+  if (matches.length !== 1) throw new Error('recording needs exactly one matching tab; use its numeric tab ID');
+  const tabId = matches[0]!.id;
+  if (captureBusy.has(tabId)) throw new Error('another recording control operation is running on this tab');
+  if (req.op === 'record-status') return captures.forTab(tabId);
+  captureBusy.add(tabId);
+  const control = async (op: Without<ExtensionRequest, 'id'>) => isChromium ? relay.invoke(op) : (await driver)!.handle({ id: 0, ...op } as ExtensionRequest);
+  try {
+    if (req.op === 'record') {
+      if (typeof req.directory !== 'string' || !req.directory) throw new Error('record needs an output directory');
+      const m = captures.start(req.directory, BROWSER, tabId, req.maxBytes === undefined ? undefined : Number(req.maxBytes));
+      try {
+        await control({ op: 'watch', tab: tabId, captureID: m.captureID, reload: req.reload === true });
+        if (!captures.forTab(tabId)?.lastSequence) throw new Error('recording source did not acknowledge durable capture; update the extension/native host');
+        return captures.forTab(tabId);
+      } catch (e) {
+        try { await control({ op: 'unwatch', tab: tabId, captureID: m.captureID }); } catch {}
+        captures.finish(m.captureID, undefined, errMsg(e));
+        throw e;
+      }
+    }
+    const m = captures.forTab(tabId);
+    if (!m) throw new Error('no recording for this tab');
+    if (m.endedAt) return m;
+    try {
+      const r = await control({ op: 'unwatch', tab: tabId, finishCapture: true, captureID: m.captureID }) as { capture?: { captureID: string; lastSequence: number } };
+      return captures.finish(m.captureID, r.capture?.captureID === m.captureID ? r.capture.lastSequence : undefined);
+    } catch (e) {
+      captures.finish(m.captureID, undefined, errMsg(e));
+      throw e;
+    }
+  } finally { captureBusy.delete(tabId); }
+}
+
 const decoder = createFrameDecoder((msg) => {
   const m = msg as { id?: number; op?: string; ok?: boolean; result?: unknown; error?: string };
   if (typeof m.id !== 'number') return;
@@ -149,6 +198,10 @@ const server = net.createServer((sock) => {
     // da's handshake: prove we hold the key before it trusts this socket (endpoint.hostKey).
     if (typeof req.hello === 'string' && req.hello.length <= 64) {
       reply(sock, { proof: endpoint.proof(KEY, req.hello) });
+      return;
+    }
+    if (captureControl.has(String(req.op))) {
+      void recording(req).then((result) => reply(sock, { id: req.id, ok: true, result }), (e) => reply(sock, { id: req.id, ok: false, error: errMsg(e) }));
       return;
     }
     if (!(EXTENSION_OPS as readonly string[]).includes(String(req.op))) {
@@ -210,6 +263,7 @@ function shutdown(): void {
   clearTimeout(libDebounce);
   libWatcher.close();
   relay.close();
+  captures.shutdown();
   for (const s of sockets) s.destroy();
   server.close();
   // A newer host (another profile, a reconnect) may have taken the path since; its socket is not ours to remove.

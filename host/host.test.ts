@@ -93,6 +93,30 @@ test('da tabs and eval round trip', { timeout: TEST_MS }, async () => {
   assert.equal((await evm).out.trim(), '7');
 });
 
+test('durable recording persists native events and requires a matching terminal acknowledgement', { timeout: TEST_MS }, async () => {
+  const output = path.join(home, 'capture');
+  const start = da('record', '5', output);
+  const tabs = await next((m) => m.op === 'tabs');
+  toHost({ id: tabs.id, ok: true, result: [{ id: 5, url: 'https://a.com/' }] });
+  const watch = await next((m) => m.op === 'watch' && typeof m.captureID === 'string');
+  const captureID = watch.captureID;
+  toHost({ id: 40_001, op: 'captureEvent', captureID, event: { sequence: 1, observedAt: new Date().toISOString(), method: 'capture.scope', params: { engine: 'fake-cdp' } } });
+  assert.equal((await next((m) => m.id === 40_001)).ok, true);
+  toHost({ id: watch.id, ok: true, result: { tabId: 5, watching: true } });
+  assert.equal((await start).code, 0);
+  const stop = da('record-stop', '5');
+  const unwatch = await next((m) => m.op === 'unwatch' && m.finishCapture === true);
+  assert.equal(unwatch.captureID, captureID);
+  toHost({ id: 40_002, op: 'captureEvent', captureID, event: { sequence: 2, observedAt: new Date().toISOString(), method: 'capture.stopped', params: {} } });
+  assert.equal((await next((m) => m.id === 40_002)).result.lastSequence, 2);
+  toHost({ id: unwatch.id, ok: true, result: { tabId: 5, watching: false, capture: { captureID, lastSequence: 2 } } });
+  const stopped = await stop;
+  assert.equal(stopped.code, 0, stopped.err);
+  assert.equal(JSON.parse(stopped.out).status, 'complete');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(output, 'manifest.json'), 'utf8')).events, 2);
+  assert.equal(fs.readFileSync(path.join(output, 'events.jsonl'), 'utf8').trim().split('\n').length, 2);
+});
+
 test('da open and close are forwarded', { timeout: TEST_MS }, async () => {
   const o = da('open', 'https://b.com/');
   const q = await next((m) => m.op === 'open');

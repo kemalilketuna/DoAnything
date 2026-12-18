@@ -4,12 +4,13 @@ import { handleActions } from './actions.ts';
 import { handleInspect } from './inspect.ts';
 import { geckoFor, type Gecko } from './session.ts';
 import { handleWatch } from './watch.ts';
+import type { CaptureSink } from '../shared/capture.ts';
 
 type Ask = (req: Omit<LocateRequest, 'id'>) => Promise<LocateResult>;
 const has = (ops: readonly string[], op: string) => ops.includes(op);
 
 // Devtools ops of the Gecko host: locate the tab through the extension, then run them over BiDi.
-export function createDriver({ app, askExtension, gecko = geckoFor(app) }: { app: App; askExtension: Ask; gecko?: Gecko }) {
+export function createDriver({ app, askExtension, captureSink, gecko = geckoFor(app, captureSink) }: { app: App; askExtension: Ask; gecko?: Gecko; captureSink?: CaptureSink }) {
   return {
     // Throws on failure; the host turns that into { ok: false, error }.
     async handle(req: ExtensionRequest): Promise<unknown> {

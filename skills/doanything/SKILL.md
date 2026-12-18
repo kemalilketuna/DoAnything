@@ -47,6 +47,16 @@ DoAnything exists to put custom JS straight into the user's browser, so the runn
 
 ## Investigate loop
 
+### Durable evidence
+
+For an investigation that must survive ring-buffer eviction or unwatch, use `da record <tab> <directory> [--reload] [--max-bytes n]`, then `da record-status <tab>` and `da record-stop <tab>`. The directory must not exist; its parent must exist. It contains private `events.jsonl` and `manifest.json` files. Stop waits for body collection and disk ACKs. Only `status: complete` is a successful recording; `recording` after a crash and `incomplete` are unfinished evidence. Preserve the files after a failed stop. Never overwrite a previous run.
+
+Events bypass the interactive network/console ring buffers. Every event has a sequence and observation time; protocol timestamps are retained. Credentials in headers, URLs and recognized structured fields are redacted before disk writes. Request/response bodies and console can contain customer content: keep archives private and outside Git. No raw credential-recording option is provided.
+
+Complete means the declared scope was recorded without detected gaps. Read the `capture.scope` event: Zen/Firefox do not provide WebSocket frames or live stream chunks; Chrome records observed CDP events including EventSource messages but not fetch stream chunk timing. DOM and input/listener history are not recorded automatically. Completed bodies can be unavailable or exceed browser buffers: these produce explicit incomplete evidence. Queue/disk limits, host loss, detach and final sequence mismatches must never be called successful. Capture does not recover events before it started.
+
+Do not run plain unwatch during a durable recording; use record-stop. A plain unwatch or tab close interrupts the recording and retains an incomplete archive. A lost native process may leave a recording manifest; it is never complete without a successful final acknowledgement. Browser capture requires the updated native host, and Chromium also requires the updated extension.
+
 1. `da watch <tab> --reload` (or without `--reload` to capture only what follows).
 2. Perform the action yourself with `da click` / `type` / `key`. Ask the user only when it truly needs them (login, captcha, payment).
 3. `da net <tab> --grep <re>` then `da req <tab> <n>` for the interesting call.

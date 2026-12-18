@@ -26,14 +26,21 @@ export async function handleWatch(g: Gecko, req: Req, loc: Located): Promise<unk
   const { tabId } = loc;
   if (req.op === 'watch') {
     return g.withTab(loc, async (s) => {
-      await g.startWatch(s);
+      await g.startWatch(s, req.captureID);
       if (req.reload) await g.send('browsingContext.reload', { context: s.context, wait: 'none' });
       return { tabId, watching: true };
     });
   }
   if (req.op === 'unwatch') {
-    await g.detach(tabId);
-    return { tabId, watching: false };
+    const s = g.tabs.get(tabId);
+    if (req.captureID && s?.capture?.captureID !== req.captureID) throw new Error('this watch does not belong to the requested recording');
+    let capture;
+    if (req.finishCapture && s?.capture) {
+      const recording = s.capture; s.capture = undefined;
+      try { capture = await recording.finish(); }
+      finally { await g.detach(tabId); }
+    } else await g.detach(tabId);
+    return { tabId, watching: false, ...(capture ? { capture } : {}) };
   }
   const s = g.tabs.get(tabId);
   if (!s?.watching) throw notWatched(tabId);

@@ -23,6 +23,9 @@ const HELP = `da - DoAnything CLI
   da close <tab>               close a tab (never a window)
   da watch <tab> [--reload]    start capturing network + console (attaches the debugger; always unwatch after)
   da unwatch <tab>             stop capturing, detach, drop the log
+  da record <tab> <directory> [--reload] [--max-bytes n]  start a private durable recording in a new directory
+  da record-stop <tab>         flush recording and detach; fails if evidence is incomplete
+  da record-status <tab>       recording receipt (archive files remain after unwatch)
   da net <tab> [--all] [--grep <re>] [--json] [--raw]
                                requests: n METHOD status type ms size url <- initiator (API traffic unless --all)
   da req <tab> <n> [--raw]     one request in full: headers, bodies, timing, initiator, WS frames (credential headers, secret URL params, userinfo and location/referer URLs redacted)
@@ -79,7 +82,7 @@ async function pickBrowser(want: endpoint.Browser | undefined): Promise<endpoint
 
 const timeoutMs = endpoint.requestTimeoutMs() + 2000;
 
-async function call(req: Without<ExtensionRequest, 'id'>, browser = wanted): Promise<unknown> {
+async function call(req: Without<ExtensionRequest, 'id'> | import('../shared/protocol.ts').RecordingRequest, browser = wanted): Promise<unknown> {
   const b = await pickBrowser(browser);
   const path = endpoint.sockPath(b);
   const key = endpoint.hostKey() ?? fail(notConnected(b));
@@ -88,7 +91,7 @@ async function call(req: Without<ExtensionRequest, 'id'>, browser = wanted): Pro
   return new Promise((resolve, reject) => {
     const sock = net.connect(path);
     let trusted = false;
-    const timer = setTimeout(() => (sock.destroy(), reject(new Fail('timeout waiting for the host'))), timeoutMs);
+    const timer = setTimeout(() => (sock.destroy(), reject(new Fail('timeout waiting for the host'))), req.op.startsWith('record') ? 65_000 : timeoutMs);
     const done = (f: () => void) => (clearTimeout(timer), sock.destroy(), f());
     sock.setEncoding('utf8');
     // Nothing of the request goes out until the other end proves it holds our host key.
@@ -298,6 +301,19 @@ async function main(a: string[]): Promise<void> {
     case 'close':
       await call({ op: 'close', tab: tab(arg(a, 1, 'close <tab>')) });
       return;
+    case 'record': {
+      const { pos, f } = flags(a, ['--reload'], ['--max-bytes']);
+      const r = await call({ op: cmd, tab: tab(arg(pos, 0, 'record <tab> <directory>')), directory: path.resolve(arg(pos, 1, 'record <tab> <directory>')), reload: !!f['--reload'], ...(f['--max-bytes'] ? { maxBytes: Number(f['--max-bytes']) } : {}) });
+      say(JSON.stringify(r), true);
+      return;
+    }
+    case 'record-stop':
+    case 'record-status': {
+      const r = await call({ op: cmd, tab: tab(arg(a, 1, `${cmd} <tab>`)) }) as { status?: string } | null;
+      say(JSON.stringify(r), true);
+      if (cmd === 'record-stop' && r?.status !== 'complete') process.exitCode = 1;
+      return;
+    }
     case 'watch':
     case 'unwatch':
     case 'net':

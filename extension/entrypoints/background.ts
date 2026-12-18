@@ -3,7 +3,7 @@ import { runsHere } from '../../shared/matchPattern.ts';
 import { tabMatches } from '../../shared/page.ts';
 import { readCapped } from '../lib/gmfetch.ts';
 import { handleActions } from '../lib/actions.ts';
-import { handleCdp, initCdp } from '../lib/cdp.ts';
+import { handleCdp, initCdp, setCaptureSink } from '../lib/cdp.ts';
 import { createHostLink } from '../lib/hostlink.ts';
 import { initGmBridge } from '../lib/gmbridge.ts';
 import { handleInspect } from '../lib/inspect.ts';
@@ -62,6 +62,7 @@ export default defineBackground(() => {
   });
   const { connect } = link;
   const hostRequest = link.request;
+  if (!import.meta.env.FIREFOX) setCaptureSink((captureID, event) => hostRequest({ op: 'captureEvent', captureID, event }, 30_000));
 
   function answer(id: number, job: Promise<unknown>): void {
     job.then(

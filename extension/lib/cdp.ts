@@ -7,12 +7,15 @@ import { noMatch } from '../../shared/page.ts';
 import { CDP_OPS, ONE_SHOT_MS, WATCH_MS } from '../../shared/protocol.ts';
 import type { ExtensionRequest } from '../../shared/protocol.ts';
 import { notWatched, readLog, requestEntry } from '../../shared/watchlog.ts';
+import { createCapture, type Capture, type CaptureSink } from '../../shared/capture.ts';
 
 const CDP_TIMEOUT_MS = 8000;
 
 export type CdpSession = {
   tabId: number;
   watching: boolean;
+  capture?: Capture;
+  captureRequests?: Map<string, { method?: string; status?: number; mimeType?: string; hasPostData?: boolean; postData?: string }>;
   covering?: boolean; // coverage running: keep the session as long as a watch
   cov?: { stop(): void; scripts: unknown[]; hits: Map<string, { name: string; scriptId: string; line: number; n: number }>; urls: Map<string, string> };
   listeners: Set<(method: string, params: any) => void>; // temporary hooks for one-shot calls
@@ -26,6 +29,8 @@ export type CdpSession = {
 
 const sessions = new Map<number, CdpSession>(); // bounded by open tabs; entries removed on every detach
 const attaching = new Map<number, Promise<CdpSession>>();
+let captureSink: CaptureSink | undefined;
+export function setCaptureSink(sink: CaptureSink): void { captureSink = sink; }
 
 function attachError(e: unknown): Error {
   const m = errMsg(e);
@@ -60,6 +65,11 @@ export async function detach(tabId: number, alreadyDetached = false): Promise<vo
   sessions.delete(tabId);
   clearTimeout(s.timer);
   s.watching = false;
+  if (s.capture) {
+    const recording = s.capture; s.capture = undefined;
+    recording.issue('debugger detached before record-stop');
+    try { await recording.finish(); } catch {}
+  }
   s.listeners.clear();
   s.net.clear();
   s.con.clear();
@@ -148,8 +158,40 @@ export function initCdp(): void {
     const s = src.tabId !== undefined ? sessions.get(src.tabId) : undefined;
     if (s) for (const fn of [...s.listeners]) fn(method, params);
     if (!s?.watching) return;
+    s.capture?.push(method, params);
     s.net.handle(method, params);
     s.con.handle(method, params);
+    const recording = s.capture;
+    if (recording && method === 'Network.requestWillBeSent') {
+      const p = params as any;
+      const requests = s.captureRequests!;
+      if (requests.size >= 10_000) recording.issue('pending request metadata limit exceeded');
+      else requests.set(p.requestId, { method: p.request?.method, hasPostData: p.request?.hasPostData, postData: p.request?.postData });
+    }
+    if (recording && method === 'Network.responseReceived') {
+      const p = params as any, entry = s.captureRequests?.get(p.requestId);
+      if (entry) Object.assign(entry, { status: p.response?.status, mimeType: p.response?.mimeType });
+    }
+    if (recording && method === 'Network.loadingFailed') s.captureRequests?.delete(String(params?.requestId));
+    if (recording && method === 'Network.loadingFinished') {
+      const requestId = params?.requestId;
+      if (typeof requestId !== 'string') { recording.issue('completed response had no request ID'); return; }
+      const entry = s.captureRequests?.get(requestId);
+      s.captureRequests?.delete(requestId);
+      if (!entry) recording.issue(`request metadata unavailable: ${requestId}`);
+      recording.track(async () => {
+        if (entry?.hasPostData && !entry.postData) {
+          try { recording.push('capture.requestBody', { requestId, ...(await s.send('Network.getRequestPostData', { requestId })) }); }
+          catch { recording.issue(`request body unavailable: ${requestId}`); }
+        }
+        if (entry?.method === 'HEAD' || [204, 205, 304].includes(entry?.status ?? 0)) return;
+        try {
+          const body = await responseBody(s, requestId);
+          if (!body) throw new Error('body evicted');
+          recording.push('capture.body', { requestId, ...body, mimeType: entry?.mimeType });
+        } catch { recording.issue(`response body unavailable: ${requestId}`); }
+      });
+    }
   });
   chrome.debugger.onDetach.addListener((src) => void (src.tabId !== undefined && detach(src.tabId, true)));
   chrome.tabs.onRemoved.addListener((tabId) => void detach(tabId));
@@ -171,6 +213,14 @@ type CdpReq = Extract<ExtensionRequest, { op: (typeof CDP_OPS)[number] }>;
 export async function handleCdp(req: CdpReq, tabId: number): Promise<unknown> {
   if (req.op === 'watch') {
     return withSession(tabId, async (s) => {
+      if (req.captureID) {
+        if (s.watching) throw new Error('unwatch this tab before starting a durable recording');
+        if (!captureSink) throw new Error('durable capture is not supported by this extension');
+        s.capture = createCapture(req.captureID, captureSink);
+        s.captureRequests = new Map();
+        s.capture.push('capture.scope', { engine: 'cdp', events: ['Network.*', 'Runtime.*', 'Log.*'], bodies: 'request and completed response bodies', unsupported: ['fetch-stream-chunk-timing', 'DOM-history', 'event-listener-history', 'out-of-process-iframe-targets'] });
+        await s.capture.flush();
+      }
       if (!s.watching) {
         s.watching = true; // before enabling so early events are kept
         try {
@@ -187,8 +237,15 @@ export async function handleCdp(req: CdpReq, tabId: number): Promise<unknown> {
     });
   }
   if (req.op === 'unwatch') {
-    await detach(tabId);
-    return { tabId, watching: false };
+    const s = sessions.get(tabId);
+    if (req.captureID && s?.capture?.captureID !== req.captureID) throw new Error('this watch does not belong to the requested recording');
+    let capture;
+    if (req.finishCapture && s?.capture) {
+      const recording = s.capture; s.capture = undefined;
+      try { capture = await recording.finish(); }
+      finally { await detach(tabId); }
+    } else await detach(tabId);
+    return { tabId, watching: false, ...(capture ? { capture } : {}) };
   }
   const s = await watched(tabId);
   if (req.op === 'net' || req.op === 'console') return readLog(req, s);

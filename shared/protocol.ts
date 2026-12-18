@@ -26,6 +26,9 @@ export type ScriptFile = { id: string; code: string; enabled: boolean; requires?
 export type Versions = { active: number; list: { n: number; note?: string; by?: string; at: string }[] };
 
 type Tab = number | string;
+export type RecordingRequest =
+  | { op: 'record'; tab: Tab; directory: string; reload?: boolean; maxBytes?: number }
+  | { op: 'record-stop' | 'record-status'; tab: Tab };
 
 // da -> host -> extension. The host forwards exactly these ops.
 export type ExtensionRequest =
@@ -34,8 +37,8 @@ export type ExtensionRequest =
   | { id: number; op: 'shot'; tab: Tab }
   | { id: number; op: 'open'; url: string }
   | { id: number; op: 'close'; tab: Tab }
-  | { id: number; op: 'watch'; tab: Tab; reload?: boolean }
-  | { id: number; op: 'unwatch'; tab: Tab }
+  | { id: number; op: 'watch'; tab: Tab; reload?: boolean; captureID?: string }
+  | { id: number; op: 'unwatch'; tab: Tab; finishCapture?: boolean; captureID?: string }
   | { id: number; op: 'net'; tab: Tab; all?: boolean; grep?: string; json?: boolean; raw?: boolean }
   | { id: number; op: 'req'; tab: Tab; n: number; raw?: boolean }
   | { id: number; op: 'har'; tab: Tab; raw?: boolean }
@@ -84,6 +87,7 @@ export const GM_MAX_BODY = 16 * 1024 * 1024; // the same cap whether the extensi
 
 // extension -> host
 export type HostRequest =
+  | { id: number; op: 'captureEvent'; captureID: string; event: import('./capture.ts').CaptureEvent }
   | { id: number; op: 'gmfetch'; key: string; req: GmFetchReq }
   | { id: number; op: 'gmchunk'; key: string; n: number }
   | { id: number; op: 'gmabort'; key: string }

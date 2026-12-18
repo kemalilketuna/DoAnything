@@ -7,6 +7,7 @@ import { portFor, readConfig } from './config.ts';
 import { checkListener, lsofListeners } from './listener.ts';
 import { openSession, type Bidi, type BidiEvent } from './bidi.ts';
 import { errMsg } from '../shared/error.ts';
+import { createCapture, type Capture, type CaptureSink } from '../shared/capture.ts';
 
 const COLLECTOR_BYTES = 20_000_000;
 const EVENTS = ['network.beforeRequestSent', 'network.responseStarted', 'network.responseCompleted', 'network.fetchError', 'log.entryAdded'];
@@ -25,6 +26,7 @@ export type Tab = {
   timer?: ReturnType<typeof setTimeout>;
   subscription?: string;
   collector?: string;
+  capture?: Capture;
 };
 type Opened = { bidi: Bidi; end(): Promise<void> };
 
@@ -34,7 +36,7 @@ const idleMs = (long: boolean) => {
   return o > 0 ? o : long ? WATCH_MS : ONE_SHOT_MS;
 };
 
-export function createGecko(open: () => Promise<Opened>) {
+export function createGecko(open: () => Promise<Opened>, captureSink?: CaptureSink) {
   let sess: Promise<Opened> | undefined;
   const tabs = new Map<number, Tab>(); // bounded by open tabs; removed on every detach
   const cache = new Map<number, string>(); // tabId -> context
@@ -44,7 +46,7 @@ export function createGecko(open: () => Promise<Opened>) {
 
   const reset = () => {
     sess = undefined;
-    for (const s of tabs.values()) clearTimeout(s.timer);
+    for (const s of tabs.values()) { clearTimeout(s.timer); s.capture?.issue('BiDi connection/reset ended before recording was stopped'); }
     tabs.clear();
     cache.clear();
     parent.clear();
@@ -76,8 +78,27 @@ export function createGecko(open: () => Promise<Opened>) {
     }
     for (const s of tabs.values()) {
       if (!s.watching || s.context !== top(ctx)) continue;
+      s.capture?.push(e.method, e.params);
       s.net.handle(e.method, e.params);
       s.con.handle(e.method, e.params);
+      const capture = s.capture;
+      if (capture && e.method === 'network.responseCompleted') {
+        const p = e.params, request = p?.request?.request;
+        if (typeof request !== 'string') { capture.issue('response event had no request ID'); continue; }
+        capture.track(async () => {
+          const response = p?.response ?? {};
+          for (const dataType of ['request', 'response'] as const) {
+            if (dataType === 'request' && !(p.request?.bodySize > 0)) continue;
+            if (dataType === 'response' && (p.request?.method === 'HEAD' || [204, 205, 304].includes(response.status) || (response.status >= 300 && response.status < 400))) continue;
+            try {
+              const r = await send('network.getData', { dataType, request, collector: s.collector }, 30_000);
+              if (typeof r?.bytes?.value !== 'string') throw new Error('body bytes unavailable');
+              const body = { body: r.bytes.value, base64Encoded: r.bytes.type === 'base64', mimeType: response.mimeType };
+              capture.push('capture.body', { requestId: request, dataType, ...body });
+            } catch (e) { capture.issue(`body unavailable: ${dataType} ${request}: ${errMsg(e).slice(0, 200)}`); }
+          }
+        });
+      }
     }
   }
 
@@ -94,10 +115,10 @@ export function createGecko(open: () => Promise<Opened>) {
     }
     return (await sess).bidi;
   }
-  async function send<T = any>(method: string, params?: object): Promise<T> {
+  async function send<T = any>(method: string, params?: object, timeout?: number): Promise<T> {
     const b = await bidi();
     try {
-      return await b.send(method, params);
+      return await b.send(method, params, timeout);
     } catch (e) {
       if (/connection closed/i.test(errMsg(e))) reset();
       throw e;
@@ -112,6 +133,11 @@ export function createGecko(open: () => Promise<Opened>) {
     tabs.delete(tabId);
     clearTimeout(s.timer);
     s.watching = false;
+    if (s.capture) {
+      const capture = s.capture; s.capture = undefined;
+      capture.issue('watch detached before record-stop');
+      try { await capture.finish(); } catch {}
+    }
     s.net.clear();
     s.con.clear();
     const { subscription, collector } = s;
@@ -156,14 +182,21 @@ export function createGecko(open: () => Promise<Opened>) {
     }
   }
 
-  async function startWatch(s: Tab): Promise<void> {
+  async function startWatch(s: Tab, captureID?: string): Promise<void> {
+    if (captureID) {
+      if (s.watching) throw new Error('unwatch this tab before starting a durable recording');
+      if (!captureSink) throw new Error('durable capture is not available in this host');
+      s.capture = createCapture(captureID, captureSink);
+      s.capture.push('capture.scope', { engine: 'bidi', events: EVENTS, bodies: 'request and completed response bodies', unsupported: ['websocket-frames', 'live-stream-chunks', 'DOM-history', 'event-listener-history'] });
+      await s.capture.flush();
+    }
     if (s.watching) return;
     s.watching = true; // before subscribing so early events are kept
     try {
+      s.collector = (await send('network.addDataCollector', { dataTypes: ['response', 'request'], maxEncodedDataSize: COLLECTOR_BYTES, contexts: [s.context] })).collector;
       s.subscription = (await send('session.subscribe', { events: EVENTS, contexts: [s.context] })).subscription;
       const { contexts } = await send('browsingContext.getTree', { root: s.context }); // frames that already exist
       (function walk(c: any) { for (const k of Array.isArray(c?.children) ? c.children : []) { if (typeof k?.context === 'string' && typeof c.context === 'string') parent.set(k.context, c.context); walk(k); } })(contexts?.[0]);
-      s.collector = (await send('network.addDataCollector', { dataTypes: ['response', 'request'], maxEncodedDataSize: COLLECTOR_BYTES, contexts: [s.context] })).collector;
     } catch (e) {
       await detach(s.tabId);
       throw e;
@@ -224,10 +257,10 @@ export function unwrap(r: any): any {
 export const evaluate = (g: Gecko, context: string, expression: string) =>
   g.send('script.evaluate', { expression, target: { context }, awaitPromise: true, resultOwnership: 'none' }).then(unwrap);
 
-export const geckoFor = (app: App): Gecko => createGecko(async () => {
+export const geckoFor = (app: App, captureSink?: CaptureSink): Gecko => createGecko(async () => {
   const cfg = readConfig(), port = portFor(app, cfg), bin = cfg[app]?.bin;
   // Only the port recorded by `da start` is checked against its recorded binary; a hand-set port has none to compare.
   const e = bin && checkListener(lsofListeners(port), port, APPS[app].name, bin, []);
   if (e) throw new Error(e);
   return openSession(`ws://127.0.0.1:${port}/session`, APPS[app].name);
-});
+}, captureSink);

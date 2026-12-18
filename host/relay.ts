@@ -18,6 +18,7 @@ export function createRelay<S>({ send, reply, timeoutMs, isChromium, driver }: {
   // Host-initiated requests to the extension (locate): answered through the same frames, same timeout.
   const asks = new Map<number, { ok: (v: LocateResult) => void; no: (e: Error) => void; timer: NodeJS.Timeout }>();
   let nextId = 1;
+  const calls = new Map<number, { ok: (value: unknown) => void; no: (error: Error) => void; timer: NodeJS.Timeout }>();
 
   function settle(id: number, msg: Msg): void {
     const p = pending.get(id);
@@ -38,6 +39,14 @@ export function createRelay<S>({ send, reply, timeoutMs, isChromium, driver }: {
   }
 
   return {
+    invoke(req: import('../shared/protocol.ts').Without<import('../shared/protocol.ts').ExtensionRequest, 'id'>, ms = 60_000): Promise<unknown> {
+      return new Promise((ok, no) => {
+        const id = nextId++;
+        const timer = setTimeout(() => { calls.delete(id); no(new Error('recording source did not acknowledge the request')); }, ms);
+        calls.set(id, { ok, no, timer });
+        send({ ...req, id });
+      });
+    },
     ask(req: { op: 'locate'; tab: number | string }): Promise<LocateResult> {
       return new Promise((ok, no) => {
         const id = nextId++;
@@ -60,6 +69,12 @@ export function createRelay<S>({ send, reply, timeoutMs, isChromium, driver }: {
     },
     // A reply frame from the extension: an ask first, else a da request.
     onReply(id: number, m: Msg): void {
+      const c = calls.get(id);
+      if (c) {
+        calls.delete(id); clearTimeout(c.timer);
+        if (m.ok) c.ok(m.result); else c.no(new Error(m.error ?? 'recording source failed'));
+        return;
+      }
       if (!settleAsk(id, m)) settle(id, m);
     },
     // The socket went away: nobody is left to answer.
@@ -67,6 +82,8 @@ export function createRelay<S>({ send, reply, timeoutMs, isChromium, driver }: {
       for (const [id, p] of pending) if (p.sock === sock) (clearTimeout(p.timer), pending.delete(id));
     },
     close(): void {
+      for (const c of calls.values()) { clearTimeout(c.timer); c.no(new Error('host closed during recording control')); }
+      calls.clear();
       for (const p of pending.values()) clearTimeout(p.timer);
       pending.clear();
     },
