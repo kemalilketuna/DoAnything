@@ -99,6 +99,7 @@ export async function handleActions(req: Req, tabId: number): Promise<unknown> {
       case 'click': return click(s, req.selector);
       case 'type': return type(s, req.selector, req.text);
       case 'key': return key(s, req.key);
+      case 'activate': return s.send('Page.bringToFront').then(() => null);
       case 'nav': return nav(s, req.url);
       case 'wait': return wait(s, req.selector, req.ms);
       default: return unknownOp(req);

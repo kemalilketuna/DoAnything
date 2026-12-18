@@ -52,6 +52,7 @@ export type ExtensionRequest =
   | { id: number; op: 'click'; tab: Tab; selector: string }
   | { id: number; op: 'type'; tab: Tab; selector: string; text: string }
   | { id: number; op: 'key'; tab: Tab; key: string }
+  | { id: number; op: 'activate'; tab: Tab }
   | { id: number; op: 'nav'; tab: Tab; url: string }
   | { id: number; op: 'wait'; tab: Tab; selector: string; ms?: number }
   | { id: number; op: 'status' };
@@ -64,7 +65,7 @@ export type StatusResult = { browser: 'chrome' | 'firefox'; version: string; use
 // Ops that need a debugging session on a tab, split by the module that handles them.
 export const CDP_OPS = ['watch', 'unwatch', 'net', 'req', 'har', 'console'] as const;
 export const INSPECT_OPS = ['inspect', 'listeners', 'ax', 'sources', 'source', 'coverage', 'shot'] as const;
-export const ACTION_OPS = ['click', 'type', 'key', 'nav', 'wait'] as const;
+export const ACTION_OPS = ['click', 'type', 'key', 'activate', 'nav', 'wait'] as const;
 export const DEVTOOLS_OPS = [...CDP_OPS, ...INSPECT_OPS, ...ACTION_OPS] as const;
 
 export const EXTENSION_OPS = [

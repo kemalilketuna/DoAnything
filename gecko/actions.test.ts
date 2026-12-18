@@ -74,6 +74,13 @@ test('nav validation and result', async () => {
   assert.equal(f.calls[0]![1].wait, 'complete');
 });
 
+test('activate targets the resolved tab context', async () => {
+  const { calls, g } = fake();
+  assert.equal(await run(g, { op: 'activate' }), null);
+  assert.deepEqual(calls, [['browsingContext.activate', { context: 'c1' }]]);
+  await g.shutdown();
+});
+
 test('wait clamps ms', async () => {
   const f = fake({ 'script.evaluate': () => ({ type: 'success', result: { type: 'string', value: '{"found":true,"ms":3}' } }) });
   assert.deepEqual(await run(f.g, { op: 'wait', selector: '#x', ms: 999999 }), { found: true, ms: 3 });

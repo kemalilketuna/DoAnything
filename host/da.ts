@@ -21,6 +21,7 @@ const HELP = `da - DoAnything CLI
   da shot <tab> <out.png>      screenshot a tab to a PNG file
   da open <url>                open a URL in a background tab, wait for load: id<TAB>url<TAB>title
   da close <tab>               close a tab (never a window)
+  da activate <tab>            bring an existing tab to the foreground
   da watch <tab> [--reload]    start capturing network + console (attaches the debugger; always unwatch after)
   da unwatch <tab>             stop capturing, detach, drop the log
   da record <tab> <directory> [--reload] [--max-bytes n] [--metadata-only]
@@ -300,7 +301,8 @@ async function main(a: string[]): Promise<void> {
       return;
     }
     case 'close':
-      await call({ op: 'close', tab: tab(arg(a, 1, 'close <tab>')) });
+    case 'activate':
+      await call({ op: cmd, tab: tab(arg(a, 1, `${cmd} <tab>`)) });
       return;
     case 'record': {
       const { pos, f } = flags(a, ['--reload', '--metadata-only'], ['--max-bytes']);

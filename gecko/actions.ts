@@ -81,6 +81,7 @@ export function handleActions(g: Gecko, req: Req, loc: Located): Promise<unknown
       case 'click': return click(g, context, req.selector);
       case 'type': return type(g, context, req.selector, req.text);
       case 'key': return key(g, context, req.key);
+      case 'activate': return g.send('browsingContext.activate', { context }).then(() => null);
       case 'nav': return nav(g, context, req.url);
       case 'wait': return wait(g, context, req.selector, req.ms);
       default: return unknownOp(req);
