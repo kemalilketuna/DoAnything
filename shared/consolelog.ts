@@ -1,4 +1,4 @@
-import { redactUrl } from './redact.ts';
+import { redactAccessTokenPath, redactUrl } from './redact.ts';
 import type { CallFrame } from './stack.ts';
 
 export const CONSOLE_MAX = 500;
@@ -55,7 +55,7 @@ export function toConsoleEntry(method: string, p: P): ConsoleEntry | null {
 }
 
 // URLs inside free text (messages, stack lines); trailing punctuation stays outside the URL.
-export const redactText = (t: string, raw = false): string => raw ? t : t.replace(/(?<![\w:/])(?:[a-z][a-z0-9+.-]*:)?\/\/[^\s"'`<>]+/gi, (u) => { const tail = /[)\]}.,;:!?]*$/.exec(u)![0]; return redactUrl(u.slice(0, u.length - tail.length)) + tail; });
+export const redactText = (t: string, raw = false): string => raw ? t : redactAccessTokenPath(t.replace(/(?<![\w:/])(?:[a-z][a-z0-9+.-]*:)?\/\/[^\s"'`<>]+/gi, (u) => { const tail = /[)\]}.,;:!?]*$/.exec(u)![0]; return redactUrl(u.slice(0, u.length - tail.length)) + tail; }));
 
 export const formatConsoleEntry = (e: ConsoleEntry, raw = false): string => `${e.level}  ${redactText(e.text, raw)}${e.url ? `  (${redactUrl(e.url, raw)}:${e.line})` : ''}`;
 

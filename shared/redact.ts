@@ -27,14 +27,18 @@ export const isSensitiveParam = (name: string) => {
   return PARAM_EXACT.has(n) || /[_-]key$/.test(n) || PARAM_SUBSTR.some((s) => n.includes(s));
 };
 
-// Masks values of sensitive query/fragment params and URL userinfo, keeps the rest of the URL as is. Text-based so relative/odd URLs never throw.
+export function redactAccessTokenPath(value: string): string {
+  return value.replace(/(\/access[-_]token\/)[^/?#\s"'`<>]+/gi, '$1<redacted>');
+}
+
+// Masks sensitive query/fragment params, URL userinfo, and explicit access-token path segments.
 // A value that embeds a URL/query (`?next=https://y/%3Ftoken%3Dabc`) is masked whole when its decoded form holds a secret.
 export function redactUrl(url: string, raw = false): string {
   if (raw || !url) return url;
-  return String(url).replace(/^([a-z][a-z0-9+.-]*:)?\/\/[^/?#\s]*@/i, (_, s = '') => `${s}//<redacted>@`).replace(/([?&#;])([^=&#;\s]+)=([^&#;\s]*)/g, (m, sep: string, name: string, val: string) => {
+  return redactAccessTokenPath(String(url)).replace(/^([a-z][a-z0-9+.-]*:)?\/\/[^/?#\s]*@/i, (_, s = '') => `${s}//<redacted>@`).replace(/([?&#;])([^=&#;\s]+)=([^&#;\s]*)/g, (m, sep: string, name: string, val: string) => {
     let n = name, d = val;
     try { n = decodeURIComponent(name); } catch {}
     try { d = decodeURIComponent(val); } catch {}
-    return isSensitiveParam(n) || (/[?&#;@]/.test(d) && redactUrl(d) !== d) ? `${sep}${name}=<redacted ${val.length} chars>` : m;
+    return isSensitiveParam(n) || (/[?&#;@]|\/access[-_]token\//i.test(d) && redactUrl(d) !== d) ? `${sep}${name}=<redacted ${val.length} chars>` : m;
   });
 }

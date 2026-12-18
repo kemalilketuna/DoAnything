@@ -42,6 +42,14 @@ test('redactUrl: nested URL values, userinfo, new names', () => {
   assert.equal(redactUrl('/x?passenger=1&pinned=2'), '/x?passenger=1&pinned=2');
 });
 
+test('redactUrl masks access-token path values, including embedded and relative URLs', () => {
+  const approval = '/approval-form/1/task/2/access-token/synthetic%2Fvalue/outcome/1';
+  assert.equal(redactUrl(approval), '/approval-form/1/task/2/access-token/<redacted>/outcome/1');
+  assert.equal(redactUrl(approval, true), approval);
+  assert.doesNotMatch(redactUrl(`https://a.test/?next=${encodeURIComponent(approval)}`), /synthetic/);
+  assert.equal(redactUrl('/docs/access-token'), '/docs/access-token');
+});
+
 test('redactHeaders: url-valued headers go through redactUrl, raw skips', () => {
   const h = { Location: 'https://a/cb?code=zzz', Referer: 'https://u:p@a/?token=t', 'Content-Location': '/x?sig=1', Refresh: '0; url=/y?key=k' };
   for (const v of Object.values(redactHeaders(h))) assert.match(v, /redacted/);

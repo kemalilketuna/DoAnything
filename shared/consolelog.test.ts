@@ -68,5 +68,6 @@ test('redactText: any scheme and scheme-less URLs, trailing punctuation kept', (
   assert.equal(redactText('ftp://u:p@h/f?key=k.'), 'ftp://<redacted>@h/f?key=<redacted 1 chars>.');
   assert.equal(redactText('see //h/p?secret=abc)'), 'see //h/p?secret=<redacted 3 chars>)');
   assert.equal(redactText('app://h/p?sid=1'), 'app://h/p?sid=<redacted 1 chars>');
+  assert.equal(redactText('loading /task/2/access-token/synthetic%2Fvalue/outcome/1'), 'loading /task/2/access-token/<redacted>/outcome/1');
   assert.equal(redactText('a//b?token=1 c'), 'a//b?token=1 c');
 });
