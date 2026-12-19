@@ -91,9 +91,9 @@ test('shutdown ends the connection once', async () => {
 test('a dead connection surfaces as is (not as a missing tab) and the next op reconnects', async () => {
   let n = 0;
   const f = fakeRdp([T('a', 'n')]);
-  const dead = { ...f.rdp, request: async () => { throw new Error('RDP connection closed'); } };
+  const dead = { ...f.rdp, request: async () => { throw new Error('RDP frame too large: 99 bytes (RDP connection closed)'); } };
   const g = createGecko(async () => (n++ ? f.rdp : dead));
-  await assert.rejects(g.locate(5, ask(5, 'n')), /RDP connection closed/);
+  await assert.rejects(g.locate(5, ask(5, 'n')), /frame too large/);
   assert.equal((await g.locate(5, ask(5, 'n'))).desc, 'a');
   assert.equal(n, 2);
   await g.shutdown();

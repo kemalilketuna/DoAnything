@@ -88,7 +88,7 @@ export function createRdp(t: Transport): { ready: Promise<Rdp>; fail(e: Error): 
         if (!p || typeof p !== 'object' || Array.isArray(p)) throw new Error('malformed RDP frame body');
         dispatch(p);
       }
-    } catch (e) { fail(new Error(errMsg(e))); }
+    } catch (e) { fail(new Error(`${errMsg(e)} (${CLOSED})`)); } // CLOSED in the text makes the session drop this connection
   };
 
   const api = (h: RdpPacket): Rdp => ({

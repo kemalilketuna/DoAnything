@@ -118,8 +118,9 @@ test('oversize frame closes the connection', async () => {
   const { rdp, t, closed } = await fake();
   const p = rdp.request('a', 'x');
   t.ondata!(Buffer.from(`${MAX_FRAME + 1}:`));
-  await assert.rejects(p, /frame too large/);
+  await assert.rejects(p, /frame too large.*connection closed/i); // the session resets on this text
   assert.equal(closed(), 1);
+  await assert.rejects(rdp.request('a', 'y'), /connection closed/);
 });
 
 test('malformed frames close the connection', async () => {
