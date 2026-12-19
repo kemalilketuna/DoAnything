@@ -21,7 +21,14 @@ function setup() {
   const html = mk(), head = mk(html), body = mk(html), app = mk(body), item = mk(app);
   void head;
   const tab: FakeTab = { actor: 't1', url: 'http://a/', browsingContextID: 7, page: { setTimeout, document: { querySelector: (s: string) => (s === '#item' ? item : null) } } };
-  const f = fakeRdp([tab], {}, { other: (to, type, p) => {
+    const els = new Map<any, any[]>();
+  const win: any = { document: { documentElement: {} }, browsingContext: { id: 7 } };
+  els.set(win, [{ type: 'resize', capturing: false, src: 'function onResize() {}' }]);
+  els.set(win.document, [{ type: 'click', capturing: true, src: 'function onDoc() {}' }]);
+  els.set(win.document.documentElement, [{ type: 'keydown', capturing: false, src: 'function onHtml() {}' }, { type: 'load', capturing: false, src: 'function same() {}' }]);
+  els.set(win.document, [...els.get(win.document)!, { type: 'load', capturing: false, src: 'function same() {}' }]);
+  const content = { Function: { prototype: { toString() { return String(this); } } }, Services: { ww: { getWindowEnumerator: () => [win] }, els: { getListenerInfoFor: (x: any) => (els.get(x) ?? []).map((i) => ({ type: i.type, capturing: i.capturing, listenerObject: i.src })) } } };
+  const f = fakeRdp([tab], {}, { content, other: (to, type, p) => {
     if (type === 'getWalker') return { from: to, walker: { actor: 'walker', root: { actor: 'doc', nodeName: '#document', attrs: [] } } };
     if (type === 'querySelector') return { from: to, node: bySel[p.selector] };
     if (type === 'getEventListenerInfo') return { from: to, events: info[to] ?? [] };
@@ -62,4 +69,13 @@ test('listeners --ancestors: the element, each ancestor by a numeric path (data,
     '#document  load  http://127.0.0.1:8801/:16:16  function f() {}',
   ].join('\n'));
   assert.deepEqual(f.calls.filter((c) => c[1] === 'querySelector').map((c) => c[2].selector), ['#item', ':root>:nth-child(2)>:nth-child(1)', ':root>:nth-child(2)', ':root']);
+});
+
+test('listeners: devtools merges window, document and html into the html node; each entry gets its real owner, once', async () => {
+  const { run } = setup();
+  const e = (type: string, handler: string, capturing = false) => ev({ type, handler, capturing, origin: 'http://h/:1:1' });
+  info.dn6 = [e('resize', 'function onResize() {}'), e('keydown', 'function onHtml() {}'), e('click', 'function onDoc() {}', true), e('load', 'function same() {}'), e('load', 'function same() {}'), e('mystery', 'function () {}')];
+  info.doc = [e('click', 'function onDoc() {}', true), e('load', 'function same() {}'), e('load', 'function docOnly() {}')];
+  const out = (await run('#item', true)).split('\n').map((l) => l.split('  ').slice(0, 2).join(' '));
+  assert.deepEqual(out, ['div#app keydown', 'window resize', 'html keydown', '#document click [capture]', '#document|html load', '#document|html load', 'window|#document|html mystery', '#document load']);
 });
