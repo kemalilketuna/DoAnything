@@ -10,8 +10,6 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { HOST_NAME } from '../shared/constants.ts';
 import { dataDirIn } from '../shared/home.ts';
-import { evalIn } from '../gecko/eval.ts';
-import { connectRdp } from '../gecko/rdp.ts';
 import { APPS } from '../gecko/apps.ts';
 import { geckoManifestDir } from '../host/layout.ts';
 import { check, eq, results, until } from './harness.ts';
@@ -39,14 +37,16 @@ const procs = () => execFileSync('ps', ['-axo', 'pid=,command='], { encoding: 'u
   return m ? [{ pid: Number(m[1]), cmd: m[2]! }] : [];
 });
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+// Zen may relaunch itself with a plain command line, so the only identity of our Zen is the pid holding its .parentlock.
+const lockPid = () => {
+  try { return Number(execFileSync('lsof', ['-t', path.join(profile, '.parentlock')], { encoding: 'utf8' }).split('\n')[0]) || undefined; } catch { return undefined; }
+};
 
 function stopZen() {
-  const pid = zenPid;
+  const pid = lockPid() ?? zenPid; // re-read: a relaunch changes the pid; lockPid() is empty once Zen is gone
   zenPid = undefined;
-  if (!pid || !alive(pid)) return;
-  const cmd = execFileSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8' });
-  if (!cmd.includes(profile)) return console.log(`not killing pid ${pid}: its command line lacks ${profile}`);
-  console.log(`kill SIGTERM ${pid} ${cmd.trim()}`);
+  if (!pid || !alive(pid) || lockPid() !== pid) return;
+  console.log(`kill SIGTERM ${pid} (holds ${profile}/.parentlock)`);
   process.kill(pid, 'SIGTERM');
   for (let t = 0; t < 5000 && alive(pid); t += 100) sleepSync(100);
   if (alive(pid)) { console.log(`kill SIGKILL ${pid}`); process.kill(pid, 'SIGKILL'); sleepSync(500); }
@@ -149,7 +149,8 @@ try {
   wroteManifest = true;
 
   // ---- leftovers check, then start the one test Zen ----
-  const stray = procs().filter((p) => /scratchpad|remote-debugging|start-debugger-server/.test(p.cmd) && !/^\/Applications\/Zen\.app\/Contents\/MacOS\/zen --remote-debugging-port 9333$/.test(p.cmd) && !p.cmd.includes('ps -axo'));
+  // only earlier e2e leftovers (their temp dirs are /tmp/daff-*); the user's own plain Zen never matches
+  const stray = procs().filter((p) => p.cmd.includes('/tmp/daff-') && !p.cmd.includes(tmp) && !p.cmd.includes('ps -axo'));
   if (stray.length) throw new Error(`unexpected processes, stopping:\n${stray.map((p) => `${p.pid} ${p.cmd}`).join('\n')}`);
 
   const da = async (...a: string[]) => (await execP(process.execPath, [path.join(repo, 'host/da.ts'), '--browser', 'zen', ...a], { env, timeout: 40000 })).stdout.trim();
@@ -160,7 +161,7 @@ try {
 
   const start = await execP(process.execPath, [path.join(repo, 'host/da.ts'), 'start', 'zen', '--profile', profile, '--install', xpi], { env, timeout: 60000 });
   console.log(start.stdout.trim());
-  zenPid = procs().find((p) => p.cmd.includes(` -no-remote -profile ${profile} `) && !p.cmd.includes('node'))?.pid;
+  zenPid = await until('the pid holding the profile lock', async () => lockPid(), 30000).catch(() => undefined);
   if (!zenPid) throw new Error('could not find the test Zen pid');
   console.log(`test Zen pid ${zenPid} socket ${path.join(dataDir, 'gecko-zen.sock')} profile ${profile}`);
 
@@ -170,23 +171,13 @@ try {
   const tabLine = async (sub: string) => (await da('tabs')).split('\n').find((l) => l.split('\t')[1]?.includes(sub));
 
   let T2 = '';
-  await check('0. a click on "Grant permissions" then grants it', async () => {
-    // shortcut: a page-level click(); trusted input over the DevTools server comes with `da click` (step 9 re-checks this one).
-    const rdp = await connectRdp(path.join(dataDir, 'gecko-zen.sock'));
-    try {
-      const desc = await until('manager tab', async () => {
-        const { tabs } = await rdp.request('root', 'listTabs');
-        return tabs.find((t: any) => t.url.startsWith('moz-extension://') && t.url.endsWith('/manager.html'))?.actor as string | undefined;
-      }, 30000);
-      const con = (await rdp.request(desc, 'getTarget')).frame.consoleActor as string;
-      await until('Grant button', async () => evalIn(rdp, con, `(() => { const e = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === 'Grant permissions'); if (!e) return false; e.click(); return true; })()`), 30000);
-    } finally { rdp.close(); }
+  await check('0. a trusted click on "Grant permissions" grants it', async () => {
+    const mgr = idOf(await until('manager tab', async () => (await da('tabs')).split('\n').find((l) => l.includes('manager.html')), 30000));
+    await until('Grant button clicked', async () => (await da('click', mgr, '#grant-permissions').then(() => true, () => false)), 30000);
     T2 = idOf(await da('open', base)); // opened after the click, so the manager tab stayed in front for it
     await until('T2 loaded', async () => (await tabLine(base))?.includes('DA Test'));
     await until('eval works after the grant', async () => (await da('eval', T2, '1+1')) === '2', 30000);
   });
-
-
 
   const one = base + 'one'; // T2 (below) holds plain base, so use a distinct url
   await check('1. socket + tabs / eval / open / close', async () => {
@@ -270,11 +261,14 @@ try {
     if (g.length > 1200) throw new Error(`window not bounded: ${g.length} chars`);
   });
 
-  await check('8. ax / coverage report they are unavailable', async () => {
-    for (const a of [['ax', T], ['coverage', 'start', T]]) {
-      const e = await daFail(...a);
-      if (!/not available in Firefox\/Zen/.test(e)) throw new Error(`${a[0]}: ${e}`);
-    }
+  await check('8. webdriver is false; listeners and ax work; coverage fails clearly', async () => {
+    eq(JSON.parse(await da('eval', T, '--main', 'navigator.webdriver')), false, 'navigator.webdriver in the page');
+    const l = await da('listeners', T, '#btn');
+    if (!/click/.test(l) || !l.includes('/app.js')) throw new Error(`listeners:\n${l}`);
+    const ax = await da('ax', T);
+    if (!/button/i.test(ax) || !ax.includes('Press me')) throw new Error(`ax:\n${ax}`);
+    const e = await daFail('coverage', 'start', T);
+    if (!/not available in Firefox\/Zen/.test(e)) throw new Error(`coverage: ${e}`);
   });
 
   await check('9. type returns value; key Enter submits; hidden element has no box', async () => {
