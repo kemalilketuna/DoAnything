@@ -25,7 +25,7 @@ test('locates through the extension, then runs the op over the DevTools server',
 
 test('ops not moved over yet say so before touching the browser; coverage keeps its error', async () => {
   const { d, f, asked } = setup();
-  for (const op of ['listeners', 'ax', 'sources', 'source'])
+  for (const op of ['ax', 'sources', 'source'])
     await assert.rejects(d.handle({ id: 1, op, tab: 3 } as any), new RegExp(`^Error: ${op} is not available yet on Zen/Firefox$`));
   await assert.rejects(d.handle({ id: 1, op: 'coverage', tab: 3, action: 'start' } as any), /^Error: coverage is not available in Firefox\/Zen \(no debugger API\)$/);
   assert.deepEqual([asked.length, f.calls.length], [0, 0]);

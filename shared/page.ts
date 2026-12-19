@@ -138,3 +138,8 @@ export function tabMatches(url: string | undefined, query: string): boolean {
   if (!qn || !(h === qn || h.endsWith('.' + qn)) || (m[2] && m[2] !== (u.port || (u.protocol === 'https:' ? '443' : u.protocol === 'http:' ? '80' : '')))) return false;
   return path.startsWith(pre) && (pre.endsWith('/') || path.length === pre.length || path[pre.length] === '/');
 }
+
+// One `da listeners` line, worded once for both drivers: <node>  <type> [flags]  <url>:<line>:<col>  <handler preview>.
+export const LISTENER_PREVIEW = 300;
+export const listenerLine = (node: string, type: string, flags: string[], where: string, handler: string) =>
+  `${node}  ${type}${flags.length ? ` [${flags.join(',')}]` : ''}  ${where}  ${handler.slice(0, LISTENER_PREVIEW).replace(/\s+/g, ' ')}`;

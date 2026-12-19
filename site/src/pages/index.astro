@@ -45,7 +45,7 @@ const diff = [
 
 const browsers = [
 	{ id: "chrome", name: "Chrome, Brave, Edge", steps: ["Developer mode on, in chrome://extensions (brave://, edge://)", "Load unpacked: ~/.doanything/app/extension/.output/chrome-mv3", "Allow User Scripts on, in Details"], differs: "A debugging bar shows while da is attached." },
-	{ id: "zen", name: "Zen", steps: ["da start zen --restart --install <xpi>", "Quit Zen when asked; your tabs come back", "Click Grant permissions"], differs: "No listeners, ax or coverage." },
+	{ id: "zen", name: "Zen", steps: ["da start zen --restart --install <xpi>", "Quit Zen when asked; your tabs come back", "Click Grant permissions"], differs: "No ax or coverage." },
 	{ id: "firefox", name: "Firefox", steps: ["Open the signed XPI the installer prints", "Click Grant permissions", "da start firefox"], differs: "A robot icon shows under remote control." },
 ];
 

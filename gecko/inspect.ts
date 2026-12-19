@@ -1,9 +1,10 @@
 import { inspectReport, PAGE_INFO } from '../shared/page.ts';
 import { unknownOp, type ExtensionRequest } from '../shared/protocol.ts';
 import { finite } from './eval.ts';
+import { listeners } from './listeners.ts';
 import type { Gecko, Located, Tab } from './session.ts';
 
-type Req = Extract<ExtensionRequest, { op: 'inspect' | 'shot' }>;
+type Req = Extract<ExtensionRequest, { op: 'inspect' | 'shot' | 'listeners' }>;
 
 // Top document only (cross-origin frames cannot be read from the page): its address, <iframe>/<frame> sources, script count
 // (<script> elements plus scripts the resource timing saw that no element names). shortcut: nested frames are not counted.
@@ -63,6 +64,7 @@ export function handleInspect(g: Gecko, req: Req, loc: Located): Promise<unknown
     switch (req.op) {
       case 'inspect': return inspect(g, s);
       case 'shot': return shot(g, s);
+      case 'listeners': return listeners(g, s, req.selector, req.ancestors);
       default: return unknownOp(req);
     }
   });

@@ -270,8 +270,8 @@ try {
     if (g.length > 1200) throw new Error(`window not bounded: ${g.length} chars`);
   });
 
-  await check('8. listeners / ax / coverage report they are unavailable', async () => {
-    for (const a of [['listeners', T, '#btn'], ['ax', T], ['coverage', 'start', T]]) {
+  await check('8. ax / coverage report they are unavailable', async () => {
+    for (const a of [['ax', T], ['coverage', 'start', T]]) {
       const e = await daFail(...a);
       if (!/not available in Firefox\/Zen/.test(e)) throw new Error(`${a[0]}: ${e}`);
     }

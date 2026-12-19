@@ -9,7 +9,7 @@ export type FakeTab = { actor: string; url: string; browsingContextID: number; i
 const grip = (v: any, n: number): any =>
   v === undefined ? { type: 'undefined' } : v === null ? { type: 'null' } : typeof v === 'object' || typeof v === 'function' ? { type: 'object', class: v?.constructor?.name ?? 'Object', actor: `obj${n}` } : v;
 
-export function fakeRdp(tabs: FakeTab[], chrome: Record<string, unknown> = {}, hooks: { navigateTo?: (t: FakeTab, p: any) => unknown; content?: Record<string, unknown> } = {}) {
+export function fakeRdp(tabs: FakeTab[], chrome: Record<string, unknown> = {}, hooks: { navigateTo?: (t: FakeTab, p: any) => unknown; content?: Record<string, unknown>; other?: (to: string, type: string, params: any) => unknown } = {}) {
   const ctxs = new Map<string, vm.Context>(); // console actor -> context
   const ctxOf = (con: string, page: Record<string, unknown>) => ctxs.get(con) ?? (ctxs.set(con, vm.createContext(page)), ctxs.get(con)!);
   const tabByCon = (con: string) => tabs.find((t) => `con:${t.actor}` === con);
@@ -47,6 +47,8 @@ export function fakeRdp(tabs: FakeTab[], chrome: Record<string, unknown> = {}, h
         })();
         return { from: to, resultID };
       }
+      const o = hooks.other?.(to, type, params);
+      if (o !== undefined) return o as RdpPacket;
       throw new Error(`fake rdp: unexpected ${type} to ${to}`);
     },
     oneway() {},
