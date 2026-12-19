@@ -4,9 +4,14 @@ import { APPS, type App } from './apps.ts';
 import { readConfig, targetFor } from './config.ts';
 import { chromeConsole, evalIn, evalRaw, evalString, EVAL_MS } from './eval.ts';
 import { checkListener, checkSocket, sockHolders, lsofListeners, statSock } from './listener.ts';
-import { connectRdp, RdpRefused, type Rdp } from './rdp.ts';
+import { connectRdp, RdpRefused, type Rdp, type RdpPacket } from './rdp.ts';
 import { errMsg } from '../shared/error.ts';
+import { createConsoleLog } from '../shared/consolelog.ts';
+import type { NetLog } from '../shared/netlog.ts';
+import { createRdpConsole } from './console.ts';
+import { createRdpNetLog } from './netlog.ts';
 
+export const WATCHED = ['network-event', 'console-message', 'error-message'];
 export const LOCATE_EXPR = "globalThis[Symbol.for('doanything.locate')]";
 const CLEAR_EXPR = "delete globalThis[Symbol.for('doanything.locate')]";
 // the nonce is page-visible, so a match must also show the URL the extension saw (hash may change between the reads)
@@ -15,7 +20,11 @@ const CLOSED = /connection closed/i;
 
 // desc is the tab descriptor actor (stable for the connection); bcid its browsing context, which chrome code looks up.
 export type Located = LocateResult & { desc: string; bcid: number };
-export type Tab = { tabId: number; desc: string; bcid: number; timer?: ReturnType<typeof setTimeout> };
+// While `watching`, `watcher` streams the tab's network and console resources into `net` and `con`; `off` stops that.
+export type Tab = {
+  tabId: number; desc: string; bcid: number; timer?: ReturnType<typeof setTimeout>;
+  watching: boolean; net: NetLog; con: ReturnType<typeof createConsoleLog>; watcher?: string; off?: () => void;
+};
 
 // shortcut: env override applies to every timer; test-only.
 const idleMs = (long: boolean) => {
@@ -69,6 +78,7 @@ export function createGecko(open: () => Promise<Rdp>) {
     }
   }
   const request = (to: string, type: string, params?: object, ms?: number) => use((r) => r.request(to, type, params, ms));
+  const on = async (type: string, fn: (p: RdpPacket) => void) => (await conn()).on(type, fn);
 
   // The tab's page console. After a navigation that switches process the old target is dead, so it is asked for every time.
   const pageConsole = async (desc: string): Promise<string> => (await request(desc, 'getTarget')).frame.consoleActor;
@@ -81,13 +91,18 @@ export function createGecko(open: () => Promise<Rdp>) {
     if (!s) return;
     tabs.delete(tabId);
     clearTimeout(s.timer);
+    s.off?.();
+    s.watching = false;
+    if (s.watcher && sess) void sess.then((r) => { r.oneway(s.watcher!, 'unwatchResources', { resourceTypes: WATCHED }); r.oneway(s.watcher!, 'unwatchTargets', { targetType: 'frame' }); }).catch(() => {});
+    s.net.clear();
+    s.con.clear();
     scheduleEnd();
   }
 
   function touch(s: Tab) {
     clearTimeout(s.timer);
     if (tabs.get(s.tabId) !== s) return;
-    s.timer = setTimeout(() => void detach(s.tabId), idleMs(false));
+    s.timer = setTimeout(() => void detach(s.tabId), idleMs(s.watching));
     s.timer.unref?.();
   }
 
@@ -99,7 +114,7 @@ export function createGecko(open: () => Promise<Rdp>) {
       s = undefined;
     }
     if (!s) {
-      s = { tabId: l.tabId, desc: l.desc, bcid: l.bcid };
+      s = { tabId: l.tabId, desc: l.desc, bcid: l.bcid, watching: false, net: createRdpNetLog(), con: createRdpConsole() };
       tabs.set(l.tabId, s);
       clearTimeout(endTimer);
     }
@@ -140,7 +155,7 @@ export function createGecko(open: () => Promise<Rdp>) {
     return { ...r, desc: hit.actor, bcid: hit.browsingContextID };
   }
 
-  return { locate, withTab, detach, request, evaluate, chrome, shutdown: end, tabs, cache };
+  return { locate, withTab, detach, request, on, use, evaluate, chrome, shutdown: end, tabs, cache };
 }
 export type Gecko = ReturnType<typeof createGecko>;
 

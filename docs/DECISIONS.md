@@ -27,7 +27,7 @@ Only the decisions taken and why. The phase plans behind them are in git history
 - **Setup is easy:** `./install.sh` plus one click, `da start` for remote control, and `da doctor` to say what is broken.
 - **`da start --install` installs the XPI permanently through the parent process's AddonManager** (no prompt); if that fails it prints the by-hand command.
 - **Zen and Firefox install the release's AMO-signed XPI.** Unsigned add-ons in Zen (`xpinstall.signatures.required=false`) are opt-in, default No, only for an extension you built yourself.
-- **Ops Gecko cannot do fail with a clear error**, never a fake result: `coverage`. While the devtools ops move to the DevTools server, `watch`, `unwatch`, `net`, `req`, `har`, `console`, `click`, `key`, `listeners`, `ax`, `sources` and `source` say "not available yet on Zen/Firefox".
+- **Ops Gecko cannot do fail with a clear error**, never a fake result: `coverage`. While the devtools ops move to the DevTools server, `click`, `key`, `listeners`, `ax`, `sources` and `source` say "not available yet on Zen/Firefox".
 - **`da start --restart` does not quit the user's browser itself:** the user quits it (Cmd+Q). `browser.close` does not quit Zen.
 - **Known risks are accepted and written down:** the DevTools server has no password (see above), and Firefox allows one remote-debugging client per connection, not per browser.
 

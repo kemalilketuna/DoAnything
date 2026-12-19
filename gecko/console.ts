@@ -1,56 +1,55 @@
 import { CONSOLE_MAX, createConsoleLog, type ConsoleEntry } from '../shared/consolelog.ts';
 
 type P = any;
-const LINE_BASE = 1; // BiDi lineNumber is 0-based (verified on Zen)
-const LEVEL: Record<string, string> = { warn: 'warn', error: 'error', debug: 'debug', info: 'info' };
-
-const PREVIEW_PROPS = 5; // V8 object preview limit
-const PREVIEW_ITEMS = 100; // V8 array preview limit
+const LEVEL: Record<string, string> = { warn: 'warn', error: 'error', debug: 'debug', info: 'info', assert: 'error' };
 const STR_CAP = 100;
-const arr = (v: P): P[] => (Array.isArray(v?.value) ? v.value : []);
+const PREVIEW_PROPS = 5;
 
-// BiDi RemoteValue -> the text shared/consolelog.ts gives for a CDP RemoteObject: shallow preview, nested values by description.
+const cut = (s: string) => (s.length > STR_CAP ? `${s.slice(0, STR_CAP)}…` : s);
+
+// An RDP value (primitive or grip) in nested position: strings quoted, objects by class.
 function leaf(v: P): string {
-  switch (v?.type) {
-    case 'string': return JSON.stringify(String(v.value).length > STR_CAP ? `${String(v.value).slice(0, STR_CAP)}…` : String(v.value));
-    case 'null': case 'undefined': return v.type;
-    case 'bigint': return `${v.value}n`;
-    case 'function': return 'ƒ';
-    case 'array': return `Array(${arr(v).length})`;
-    case 'object': return 'Object';
-    case 'map': return `Map(${arr(v).length})`;
-    case 'set': return `Set(${arr(v).length})`;
-    case 'number': case 'boolean': case 'date': return String(v.value);
-    case 'regexp': return `/${v.value?.pattern}/${v.value?.flags ?? ''}`;
-    default: return String(v?.type ?? 'unknown');
-  }
+  if (typeof v === 'string') return JSON.stringify(cut(v));
+  if (v?.type === 'longString') return JSON.stringify(cut(String(v.initial ?? '')));
+  if (v?.type === 'object') return v.class === 'Function' ? 'ƒ' : v.class === 'Array' ? `Array(${v.preview?.length ?? v.ownPropertyLength ?? 0})` : String(v.class ?? 'Object');
+  if (v && typeof v === 'object') return String(v.type ?? 'unknown'); // undefined, null, NaN, Infinity, -0, ...
+  return String(v);
 }
-const list = (items: string[], total: number, max: number) => (total > max ? [...items, '…'] : items).join(', ');
-const key = (k: P) => (typeof k === 'string' ? k : leaf(k));
+const items = (xs: string[], total: number, max: number) => (total > max ? [...xs, '…'] : xs).join(', ');
 
-export function formatBidiValue(v: P, text = ''): string {
-  if (!v || typeof v !== 'object') return '';
-  if (v.type === 'string') return String(v.value ?? '');
-  if (v.type === 'error') return text || 'Error';
-  const a = arr(v);
-  if (v.type === 'array') return `Array(${a.length}) [${list(a.slice(0, PREVIEW_ITEMS).map(leaf), a.length, PREVIEW_ITEMS)}]`;
-  if (v.type === 'object') return `{${list(a.slice(0, PREVIEW_PROPS).map((e) => `${key(e?.[0])}: ${leaf(e?.[1])}`), a.length, PREVIEW_PROPS)}}`;
-  if (v.type === 'map') return `Map(${a.length}) {${list(a.slice(0, PREVIEW_PROPS).map((e) => `${leaf(e?.[0])} => ${leaf(e?.[1])}`), a.length, PREVIEW_PROPS)}}`;
-  if (v.type === 'set') return `Set(${a.length}) {${list(a.slice(0, PREVIEW_PROPS).map(leaf), a.length, PREVIEW_PROPS)}}`;
+// Top-level argument -> the text shared/consolelog.ts gives for a CDP RemoteObject.
+export function formatGrip(v: P): string {
+  if (typeof v === 'string') return v;
+  if (v?.type === 'longString') return String(v.initial ?? '');
+  if (v?.type !== 'object') return leaf(v);
+  const pv = v.preview;
+  if (pv?.kind === 'ArrayLike' && Array.isArray(pv.items)) return `${v.class}(${pv.length}) [${items(pv.items.slice(0, 100).map(leaf), pv.length, 100)}]`;
+  if (pv?.kind === 'Error') return `${pv.name ?? 'Error'}: ${pv.message ?? ''}`;
+  if (pv?.kind === 'Object' && pv.ownProperties) {
+    const keys = Object.keys(pv.ownProperties);
+    const body = `{${items(keys.slice(0, PREVIEW_PROPS).map((k) => `${k}: ${leaf(pv.ownProperties[k]?.value)}`), pv.ownPropertiesLength ?? keys.length, PREVIEW_PROPS)}}`;
+    return v.class === 'Object' ? body : `${v.class} ${body}`;
+  }
   return leaf(v);
 }
 
-// null for events that are not log.entryAdded
+// method is the resource type: `console-message` (console.*) or `error-message` (uncaught errors, warnings from the engine).
 export function toConsoleEntry(method: string, p: P): ConsoleEntry | null {
-  if (method !== 'log.entryAdded' || !p || typeof p !== 'object') return null;
-  const js = p.type === 'javascript';
-  const args = Array.isArray(p.args) ? p.args : [];
-  const base = !js && args.length ? args.map((a: P) => formatBidiValue(a, args.length === 1 ? String(p.text ?? '') : '')).join(' ') : String(p.text ?? '');
-  const level = js ? 'error' : p.method === 'log' ? 'log' : LEVEL[p.level] ?? 'log';
-  const f = p.stackTrace?.callFrames?.[0];
-  const line = typeof f?.lineNumber === 'number' ? f.lineNumber : undefined;
-  // CORS/network errors are javascript logs without a stack; real uncaught exceptions have one
-  return { level, text: js && f ? `Uncaught ${base}` : base, ...(typeof f?.url === 'string' && f.url ? { url: f.url, line: (line ?? 0) + LINE_BASE } : {}) };
+  if (!p || typeof p !== 'object') return null;
+  if (method === 'console-message') {
+    const args = Array.isArray(p.arguments) ? p.arguments : [];
+    return { level: LEVEL[String(p.level)] ?? 'log', text: args.map(formatGrip).join(' '), ...(typeof p.filename === 'string' && p.filename ? { url: p.filename, line: Number(p.lineNumber) || 0 } : {}) };
+  }
+  if (method === 'error-message') {
+    const e = p.pageError;
+    if (!e || typeof e !== 'object') return null;
+    const text = String(e.errorMessage ?? 'exception');
+    return {
+      level: e.error ? 'error' : e.warning ? 'warn' : 'info', text: e.hasException ? `Uncaught ${text}` : text,
+      ...(typeof e.sourceName === 'string' && e.sourceName ? { url: e.sourceName, line: Number(e.lineNumber) || 0 } : {}),
+    };
+  }
+  return null;
 }
 
-export const createBidiConsole = (max = CONSOLE_MAX) => createConsoleLog(max, toConsoleEntry);
+export const createRdpConsole = (max = CONSOLE_MAX) => createConsoleLog(max, toConsoleEntry);

@@ -1,0 +1,150 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { Rdp, RdpPacket } from './rdp.ts';
+import { createGecko } from './session.ts';
+import { handleWatch } from './watch.ts';
+
+// A DevTools server that speaks the watcher/netEvent packets recorded in rdp-notes.md (b).
+function fake(opts: { big?: number } = {}) {
+  const calls: [string, string, any][] = [];
+  const subs: { type: string; fn: (p: RdpPacket) => void }[] = [];
+  const emit = (p: RdpPacket) => subs.filter((s) => s.type === p.type).forEach((s) => s.fn(p));
+  const big = opts.big ?? 0;
+  const rdp: Rdp = {
+    hello: {},
+    async request(to, type, params: any = {}) {
+      calls.push([to, type, params]);
+      switch (type) {
+        case 'getWatcher': return { from: to, actor: 'w1' };
+        case 'watchTargets': setImmediate(() => emit({ from: 'w1', type: 'target-available-form', target: { actor: 'x.process9//windowGlobalTarget2', consoleActor: 'c' } })); return { from: to };
+        case 'watchResources':
+          setImmediate(() => {
+            emit({ from: 'w1', type: 'resources-available-array', array: [
+              ['network-event', [{ actor: 'ne1', resourceId: 1, method: 'POST', url: 'http://h/echo', cause: { type: 'fetch' }, timeStamp: 1000, startedDateTime: '2026-12-19T21:41:48.479Z' }]],
+            ] });
+            emit({ from: 'x.process9//windowGlobalTarget2', type: 'resources-available-array', array: [['console-message', [{ arguments: ['hi'], level: 'log', filename: 'http://h/', lineNumber: 3 }]]] });
+            emit({ from: 'x.process9//windowGlobalTarget2', type: 'resources-available-array', array: [['error-message', [{ pageError: { errorMessage: 'Error: x', error: true, hasException: true } }]]] });
+            emit({ from: 'w1', type: 'resources-updated-array', array: [['network-event', [{ resourceId: 1, resourceUpdates: { status: '200', mimeType: 'application/json', requestPostDataAvailable: true, totalTime: 3, responseEndAvailable: true } }]]] });
+          });
+          return { from: to };
+        case 'reloadDescriptor': return { from: to };
+        case 'getRequestHeaders': return { from: to, headers: [{ name: 'content-type', value: 'application/json' }, { name: 'authorization', value: 'Bearer abc' }] };
+        case 'getResponseHeaders': return { from: to, headers: [{ name: 'x-lab', value: 'hello' }] };
+        case 'getRequestPostData': return { from: to, postData: { size: 7, text: '{"a":1}' } };
+        case 'getResponseContent': return { from: to, content: { mimeType: 'application/json', text: big ? { type: 'longString', actor: 'ls1', length: big, initial: 'x' } : '{"ok":true}' } };
+        case 'substring': return { from: to, substring: 'x'.repeat(params.end - params.start) };
+      }
+      throw new Error(`fake: ${type}`);
+    },
+    oneway(to, type, params) { calls.push([to, type, params]); },
+    on(type, fn) { const s = { type, fn }; subs.push(s); return () => void subs.splice(subs.indexOf(s), 1); },
+    close() {},
+  };
+  return { rdp, calls, emit, types: () => calls.map((c) => c[1]), subs };
+}
+const loc = { tabId: 7, desc: 'tab1', bcid: 1, url: 'http://h/', active: true, windowId: 1, nonce: 'n' } as any;
+const run = (g: ReturnType<typeof createGecko>, op: string, extra = {}) => handleWatch(g, { id: 1, op, tab: 7, ...extra } as any, loc);
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+test('watch: watcher of the tab, targets then resources, the thread is never attached; reload via the descriptor', async () => {
+  const f = fake();
+  const g = createGecko(async () => f.rdp);
+  assert.deepEqual(await run(g, 'watch', { reload: true }), { tabId: 7, watching: true });
+  assert.deepEqual(f.types(), ['getWatcher', 'watchTargets', 'watchResources', 'reloadDescriptor']);
+  assert.deepEqual(f.calls[2]![2].resourceTypes, ['network-event', 'console-message', 'error-message']);
+  assert.equal(f.calls.some((c) => /thread/i.test(c[0] + c[1])), false);
+  await run(g, 'watch'); // already watching: nothing more is sent
+  assert.equal(f.types().filter((t) => t === 'getWatcher').length, 1);
+  await sleep(10);
+  assert.match(await run(g, 'net', { all: true }) as string, /^1 {2}POST {2}200 {2}Fetch {2}3 {2}-? ?.*http:\/\/h\/echo$/);
+  assert.equal(await run(g, 'console'), 'log  hi  (http://h/:3)\nerror  Uncaught Error: x');
+  await g.shutdown();
+});
+
+test('watch: events of other actors are ignored; unwatch is oneway and drops the state', async () => {
+  const f = fake();
+  const g = createGecko(async () => f.rdp);
+  await run(g, 'watch');
+  f.emit({ from: 'x.process10//windowGlobalTarget2', type: 'resources-available-array', array: [['console-message', [{ arguments: ['no'], level: 'log' }]]] });
+  await sleep(10);
+  assert.equal(((await run(g, 'console')) as string).includes('no'), false);
+  assert.deepEqual(await run(g, 'unwatch'), { tabId: 7, watching: false });
+  await sleep(10);
+  assert.deepEqual(f.calls.filter((c) => c[1] === 'unwatchResources').map((c) => c[0]), ['w1']);
+  assert.equal(f.subs.length, 0);
+  await assert.rejects(run(g, 'net'), /tab 7 is not watched: run "da watch 7" first/);
+  await assert.rejects(run(g, 'console'), /not watched/);
+  await g.shutdown();
+});
+
+test('watch: the tab closing detaches', async () => {
+  const f = fake();
+  const g = createGecko(async () => f.rdp);
+  await run(g, 'watch');
+  f.emit({ from: 'tab1', type: 'descriptor-destroyed' });
+  await sleep(10);
+  assert.equal(g.tabs.size, 0);
+  await g.shutdown();
+});
+
+test('watch: a failing watchResources detaches and surfaces the error', async () => {
+  const f = fake();
+  const orig = f.rdp.request;
+  f.rdp.request = async (to, type, p, ms) => { if (type === 'watchResources') throw new Error('boom'); return orig(to, type, p, ms); };
+  const g = createGecko(async () => f.rdp);
+  await assert.rejects(run(g, 'watch'), /boom/);
+  assert.equal(g.tabs.size, 0);
+  await g.shutdown();
+});
+
+test('req: headers, request body and response body are fetched on demand; secrets stay redacted unless --raw', async () => {
+  const f = fake();
+  const g = createGecko(async () => f.rdp);
+  await run(g, 'watch');
+  await sleep(10);
+  const out = await run(g, 'req', { n: 1 }) as string;
+  assert.match(out, /^POST http:\/\/h\/echo\n/);
+  assert.match(out, /request headers:\n {2}content-type: application\/json\n {2}authorization: .*redacted/);
+  assert.doesNotMatch(out, /Bearer abc/);
+  assert.match(out, /post data:\n\{\n {2}"a": 1\n\}/);
+  assert.match(out, /response headers:\n {2}x-lab: hello/);
+  assert.match(out, /response body:\n\{\n {2}"ok": true/);
+  assert.match(await run(g, 'req', { n: 1, raw: true }) as string, /Bearer abc/);
+  await assert.rejects(run(g, 'req', { n: 9 }), /no request #9 in the log/);
+  await g.shutdown();
+});
+
+test('req: a body over the limit says so instead of filling memory', async () => {
+  const f = fake({ big: 20_000_000 });
+  const g = createGecko(async () => f.rdp);
+  await run(g, 'watch');
+  await sleep(10);
+  assert.match(await run(g, 'req', { n: 1 }) as string, /response body:\n\(body unavailable: result is too large \(20000000 chars, limit 16000000\)\)/);
+  assert.equal(f.calls.some((c) => c[1] === 'substring'), false);
+  await g.shutdown();
+});
+
+test('req: a released netEvent actor reads as no longer available', async () => {
+  const f = fake();
+  const orig = f.rdp.request;
+  f.rdp.request = async (to, type, p, ms) => { if (to === 'ne1') throw new Error('noSuchActor: gone'); return orig(to, type, p, ms); };
+  const g = createGecko(async () => f.rdp);
+  await run(g, 'watch');
+  await sleep(10);
+  assert.match(await run(g, 'req', { n: 1 }) as string, /response body:\n\(body no longer available\)/);
+  await g.shutdown();
+});
+
+test('har: valid HAR with headers, request body and a response body read in bounded pieces', async () => {
+  const f = fake({ big: 3_000_000 });
+  const g = createGecko(async () => f.rdp);
+  await run(g, 'watch');
+  await sleep(10);
+  const har: any = await run(g, 'har', {});
+  JSON.stringify(har);
+  const e = har.log.entries[0];
+  assert.deepEqual([e.request.method, e.request.postData.text, e.response.status, e.response.headers], ['POST', '{"a":1}', 200, [{ name: 'x-lab', value: 'hello' }]]);
+  assert.equal(e.response.content.text.length, 100_000); // clipped like Chrome's HAR bodies
+  assert.ok(f.calls.filter((c) => c[1] === 'substring').every((c) => c[2].end - c[2].start <= 4 * 1024 * 1024 && c[2].end <= 100_001));
+  await g.shutdown();
+});

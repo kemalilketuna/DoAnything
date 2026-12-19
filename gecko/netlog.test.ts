@@ -1,117 +1,138 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildHar } from '../shared/har.ts';
 import { formatConsoleEntry } from '../shared/consolelog.ts';
-import { formatDetail, isApi, netLines } from '../shared/netlog.ts';
-import { createBidiConsole } from './console.ts';
-import { createBidiNetLog, headerRecord } from './netlog.ts';
+import { buildHar } from '../shared/har.ts';
+import { durationMs, formatDetail, isApi, netLines } from '../shared/netlog.ts';
+import { createRdpConsole } from './console.ts';
+import { createRdpNetLog, headerRecord } from './netlog.ts';
 
-const h = (o: Record<string, string>) => Object.entries(o).map(([name, value]) => ({ name, value: { type: 'string', value } }));
-const req = (id: string, url: string, o: any = {}) => ({
-  request: id, url, method: 'GET', headers: h({ Accept: '*/*' }), bodySize: 0, destination: '', initiatorType: 'fetch',
-  timings: { requestTime: 1000, requestStart: 1002, responseStart: 1010 }, ...o,
-});
-const ev = (log: ReturnType<typeof createBidiNetLog>, method: string, p: any) => log.handle(`network.${method}`, { context: 'c1', redirectCount: 0, ...p });
-const resp = (o: any = {}) => ({ url: 'x', protocol: 'h2', status: 200, statusText: 'OK', headers: h({ 'Content-Type': 'application/json' }), mimeType: 'application/json', bytesReceived: 50, bodySize: 20, ...o });
+// Resources as the DevTools server sends them (packets recorded against Zen 1.26b, rdp-notes.md section b).
+const doc = { actor: 'c.netEvent26', resourceId: 23622320131, resourceType: 'network-event', browsingContextID: 23, cause: { loadingDocumentUri: null, type: 'document' }, isXHR: false, method: 'GET', startedDateTime: '2026-12-19T21:41:48.479Z', timeStamp: 1797716508479, timings: {}, url: 'http://127.0.0.1:8801/' };
+const post = { ...doc, actor: 'c.netEvent34', resourceId: 34, cause: { loadingDocumentUri: 'http://127.0.0.1:8801/', type: 'fetch' }, isXHR: true, method: 'POST', timeStamp: 1797716508500, url: 'http://127.0.0.1:8801/echo?via=fetch' };
+const upd = (resourceId: number, resourceUpdates: object) => ({ resourceId, resourceUpdates, browsingContextID: 23, innerWindowId: 1 });
+const RESPONSE = { httpVersion: 'HTTP/1.1', status: '200', statusText: 'OK', mimeType: 'application/json', isRedirect: false, responseHeadersAvailable: true };
 
-test('redirect chain: same request id, higher redirectCount ends the previous entry', () => {
-  const l = createBidiNetLog();
-  ev(l, 'beforeRequestSent', { timestamp: 5000, request: req('r1', 'http://a/redir') });
-  ev(l, 'responseStarted', { timestamp: 5003, request: req('r1', 'http://a/redir'), response: resp({ status: 302, statusText: 'Found', headers: h({ Location: '/api' }), mimeType: '' }) });
-  ev(l, 'beforeRequestSent', { timestamp: 5004, redirectCount: 1, request: req('r1', 'http://a/api') });
-  ev(l, 'responseStarted', { timestamp: 5006, redirectCount: 1, request: req('r1', 'http://a/api'), response: resp() });
-  ev(l, 'responseStarted', { timestamp: 5007, redirectCount: 0, request: req('r1', 'http://a/redir'), response: resp({ status: 500 }) }); // stale hop
-  ev(l, 'responseCompleted', { timestamp: 5010, redirectCount: 1, request: req('r1', 'http://a/api'), response: resp() });
+function postLog() {
+  const l = createRdpNetLog();
+  l.handle('available', doc);
+  l.handle('available', post);
+  l.handle('updated', upd(23622320131, { ...RESPONSE, mimeType: 'text/html; charset=utf-8' }));
+  l.handle('updated', upd(23622320131, { totalTime: 5, contentSize: 2270, transferredSize: 2467 }));
+  l.handle('updated', upd(34, RESPONSE));
+  l.handle('updated', upd(34, { requestPostDataAvailable: true }));
+  l.handle('updated', upd(34, { totalTime: 2, contentSize: 68, transferredSize: 269 }));
+  l.handle('updated', upd(34, { blockedReason: 0, truncated: false, responseContentCompleteAvailable: true, responseEndAvailable: true }));
+  return l;
+}
+
+test('network events: type, status, size, duration; only the API entries are listed by default', () => {
+  const l = postLog();
   const [a, b] = l.entries();
-  assert.equal(a!.redirectTo, b!.n);
-  assert.equal(a!.status, 302);
-  assert.equal(a!.end, 5.004);
-  assert.equal(b!.status, 200);
-  assert.equal(b!.size, 20);
-  assert.equal(b!.end, 5.01);
-  assert.deepEqual(b!.timing, { requestTime: 5.004, sendStart: 2, sendEnd: 2, receiveHeadersEnd: 10 });
-  assert.equal(netLines(l.entries(), { all: true }), '1  GET  302  Fetch  4  -  http://a/redir\n2  GET  200  Fetch  6  20  http://a/api');
+  assert.deepEqual([a!.type, b!.type, b!.method, b!.status, b!.statusText, b!.mimeType, b!.size, b!.hasPostData, b!.requestId], ['Document', 'Fetch', 'POST', 200, 'OK', 'application/json', 269, true, 'c.netEvent34']);
+  assert.equal(durationMs(b!), 2);
+  assert.equal(netLines(l.entries()), '2  POST  200  Fetch  2  269  http://127.0.0.1:8801/echo?via=fetch');
+  assert.match(netLines(l.entries(), { all: true }), /^1 {2}GET {2}200 {2}Document {2}5 {2}2467 {2}http:\/\/127\.0\.0\.1:8801\/\n2/);
+  assert.equal(isApi(b!), true);
 });
 
-test('failed fetch: ERR row, error text in the detail', () => {
-  const l = createBidiNetLog();
-  ev(l, 'beforeRequestSent', { timestamp: 1000, request: req('r2', 'http://a/nope') });
-  ev(l, 'fetchError', { timestamp: 1001, request: req('r2', 'http://a/nope'), errorText: 'NS_ERROR_CONNECTION_REFUSED' });
-  assert.equal(netLines(l.entries()), '1  GET  ERR  Fetch  1  -  http://a/nope');
-  assert.match(formatDetail(l.get(1)!), /status: NS_ERROR_CONNECTION_REFUSED/);
+test('detail and HAR show the request body once it is attached', () => {
+  const l = postLog();
+  const e = l.get(2)!;
+  e.reqHeaders = headerRecord([{ name: 'content-type', value: 'application/json' }]);
+  e.postData = '{"hello":"world","n":1}';
+  assert.match(formatDetail(e, { body: '{"ok":true}' }), /^POST http:\/\/127\.0\.0\.1:8801\/echo\?via=fetch\n.*status: 200 OK[^]*post data:\n\{\n {2}"hello": "world"[^]*response body:/);
+  const har: any = buildHar(l.entries(), { bodies: new Map([[2, { text: '{"ok":true}' }]]) });
+  assert.equal(har.log.entries[1].request.postData.text, '{"hello":"world","n":1}');
+  assert.equal(har.log.entries[1].response.content.text, '{"ok":true}');
+  assert.equal(har.log.entries[0].startedDateTime, '2026-12-19T21:41:48.479Z');
 });
 
-test('POST: hasPostData from bodySize, headers repeat-joined, post data shown', () => {
-  const l = createBidiNetLog();
-  const q = req('r3', 'http://a/api', { method: 'POST', bodySize: 7, headers: [...h({ 'Content-Type': 'application/json' }), ...h({ 'X-A': '1' }), ...h({ 'X-A': '2' })] });
-  ev(l, 'beforeRequestSent', { timestamp: 1000, request: q });
-  const e = l.get(1)!;
-  assert.equal(e.hasPostData, true);
-  assert.equal(e.reqHeaders['X-A'], '1, 2');
-  const out = formatDetail({ ...e, postData: '{"a":1}' }, { body: '{"ok":true}' });
-  assert.match(out, /^POST http:\/\/a\/api/);
-  assert.match(out, /post data:\n\{\n {2}"a": 1/);
+test('redirect: the request after an isRedirect response is its target', () => {
+  const l = createRdpNetLog();
+  l.handle('available', { ...doc, url: 'http://a/redir' });
+  l.handle('updated', upd(23622320131, { status: '302', isRedirect: true, totalTime: 3 }));
+  l.handle('available', { ...post, url: 'http://a/api' });
+  const [a, b] = l.entries();
+  assert.deepEqual([a!.status, a!.redirectTo, b!.n], [302, 2, 2]);
+  assert.equal(b!.redirectTo, undefined);
 });
 
-test('binary body goes to the HAR as base64, type map and API filter', () => {
-  const l = createBidiNetLog();
-  ev(l, 'beforeRequestSent', { timestamp: 1000, request: req('r4', 'http://a/bin', { initiatorType: null, destination: 'image' }) });
-  ev(l, 'responseCompleted', { timestamp: 1002, request: req('r4', 'http://a/bin'), response: resp({ mimeType: 'image/png', bodySize: 8 }) });
-  ev(l, 'beforeRequestSent', { timestamp: 1000, request: req('r5', 'http://a/x', { initiatorType: 'xmlhttprequest' }) });
-  assert.deepEqual(l.entries().map((e) => e.type), ['Image', 'XHR']);
-  assert.deepEqual(l.entries().map(isApi), [false, true]);
-  const har: any = buildHar(l.entries(), { bodies: new Map([[1, { text: 'iVBORwABAv8=', base64Encoded: true }]]) });
-  assert.equal(har.log.entries[0].response.content.encoding, 'base64');
-  assert.equal(har.log.entries[0].response.content.text, 'iVBORwABAv8=');
+test('blocked request: ERR row with the reason', () => {
+  const l = createRdpNetLog();
+  l.handle('available', post);
+  l.handle('updated', upd(34, { blockedReason: 2001 }));
+  assert.match(netLines(l.entries()), /^1  POST  ERR  Fetch  \d+  -  http:\/\/127\.0\.0\.1:8801\/echo\?via=fetch$/);
+  assert.match(formatDetail(l.get(1)!), /status: blocked \(reason 2001\)/);
 });
 
-test('untrusted input: junk events are dropped, headers tolerate bad shapes', () => {
-  const l = createBidiNetLog();
-  for (const p of [null, {}, { request: 5 }, { request: { request: 1 }, redirectCount: 'x' }]) l.handle('network.beforeRequestSent', p);
-  l.handle('network.responseStarted', { request: { request: 'zz' } });
-  l.handle('network.nothing', {});
+test('the log is bounded and drops the evicted entry from the lookup; clear empties it', () => {
+  const l = createRdpNetLog(2);
+  for (const i of [1, 2, 3]) l.handle('available', { ...post, actor: `a${i}`, resourceId: i });
+  assert.deepEqual(l.entries().map((e) => e.n), [2, 3]);
+  l.handle('updated', upd(1, { status: '500' })); // evicted: ignored
+  assert.equal(l.get(1), undefined);
+  l.clear();
   assert.equal(l.entries().length, 0);
 });
 
-test('headerRecord', () => {
+test('untrusted input: junk resources and updates are dropped', () => {
+  const l = createRdpNetLog();
+  for (const p of [null, {}, { actor: 5 }, { actor: 'x' }]) l.handle('available', p);
+  l.handle('updated', null);
+  l.handle('updated', { resourceId: 'zz', resourceUpdates: 5 });
+  l.handle('nothing', {});
+  assert.equal(l.entries().length, 0);
+  l.handle('available', { ...post, method: 5, url: null });
+  l.handle('updated', upd(34, { status: 'x', totalTime: 'y', transferredSize: {} }));
+  assert.equal(l.get(1)!.status, undefined);
+});
+
+test('headerRecord joins repeats and skips bad entries', () => {
   assert.deepEqual(headerRecord(undefined), {});
-  assert.deepEqual(headerRecord([{ name: 'a', value: { type: 'base64', value: 'aGk=' } }, { nope: 1 }]), { a: 'hi' });
+  assert.deepEqual(headerRecord([{ name: 'a', value: '1' }, { name: 'a', value: '2' }, { nope: 1 }]), { a: '1, 2' });
 });
 
-test('console: levels, Uncaught prefix, location', () => {
-  const c = createBidiConsole();
-  const frame = [{ url: 'http://a/', functionName: '', lineNumber: 6, columnNumber: 1 }];
-  c.handle('log.entryAdded', { type: 'console', method: 'log', level: 'info', text: 'hello', stackTrace: { callFrames: frame } });
-  c.handle('log.entryAdded', { type: 'console', method: 'warn', level: 'warn', text: 'careful' });
-  c.handle('log.entryAdded', { type: 'javascript', level: 'error', text: 'Error: boom', stackTrace: { callFrames: frame } });
-  c.handle('network.fetchError', {});
-  c.handle('log.entryAdded', null);
-  assert.deepEqual(c.entries().map((e) => formatConsoleEntry(e)), ['log  hello  (http://a/:7)', 'warn  careful', 'error  Uncaught Error: boom  (http://a/:7)']);
+const obj = (cls: string, preview: object) => ({ type: 'object', actor: 'o', class: cls, preview });
+const num = (value: number) => ({ configurable: true, enumerable: true, writable: true, value });
+
+test('console-message and error-message resources (real shapes): level, Uncaught prefix, location', () => {
+  const c = createRdpConsole();
+  c.handle('console-message', { arguments: ['hello from inline', obj('Object', { kind: 'Object', ownProperties: { a: num(1) }, ownPropertiesLength: 1 })], lineNumber: 26, columnNumber: 9, filename: 'http://127.0.0.1:8801/', level: 'log', sourceId: 's' });
+  c.handle('console-message', { arguments: ['boom console.error'], lineNumber: 27, filename: 'http://127.0.0.1:8801/', level: 'error', stacktrace: [] });
+  c.handle('console-message', { arguments: ['worker log'], lineNumber: 2, filename: 'http://127.0.0.1:8801/worker.js', level: 'log', sourceId: null });
+  c.handle('console-message', { arguments: ['w'], level: 'warn' });
+  c.handle('error-message', { pageError: { errorMessage: 'Error: uncaught lab error', sourceName: 'http://127.0.0.1:8801/', lineNumber: 28, error: true, warning: false, hasException: true } });
+  c.handle('error-message', { pageError: { errorMessage: 'Unknown property', sourceName: 'http://a/s.css', lineNumber: 3, error: false, warning: true } });
+  c.handle('error-message', {});
+  c.handle('document-event', { name: 'dom-loading' });
+  assert.deepEqual(c.entries().map((e) => formatConsoleEntry(e)), [
+    'log  hello from inline {a: 1}  (http://127.0.0.1:8801/:26)',
+    'error  boom console.error  (http://127.0.0.1:8801/:27)',
+    'log  worker log  (http://127.0.0.1:8801/worker.js:2)',
+    'warn  w',
+    'error  Uncaught Error: uncaught lab error  (http://127.0.0.1:8801/:28)',
+    'warn  Unknown property  (http://a/s.css:3)',
+  ]);
 });
 
-test('console: RemoteValue args format like the Chrome preview', () => {
-  const n = (value: number) => ({ type: 'number', value });
-  const c = createBidiConsole();
-  const log = (args: any[], text = 'Object(1)') => c.handle('log.entryAdded', { type: 'console', method: 'log', level: 'info', text, args });
-  log([{ type: 'object', value: [['a', n(1)]] }, { type: 'array', value: [n(1), n(2)] }, { type: 'string', value: 's' }, { type: 'null' }, { type: 'undefined' }, { type: 'function' }]);
-  log([{ type: 'object', value: [['n', { type: 'object', value: [] }], ['l', { type: 'array', value: [n(1)] }], ['s', { type: 'string', value: 'x'.repeat(150) }], ['f', { type: 'function' }]] }]);
-  log([{ type: 'object', value: [1, 2, 3, 4, 5, 6].map((i) => [`k${i}`, n(i)]) }, { type: 'array', value: Array.from({ length: 101 }, (_, i) => n(i)) }]);
-  log([{ type: 'map', value: [[n(1), { type: 'string', value: 'v' }]] }, { type: 'set', value: [n(1)] }, { type: 'bigint', value: '5' }, { type: 'number', value: 'NaN' }]);
-  log([{ type: 'error', value: {} }], 'Error: boom');
-  log([null, 7, { type: 'object', value: 'bad' }]);
+test('console values format like the Chrome preview', () => {
+  const c = createRdpConsole();
+  const log = (...arguments_: unknown[]) => c.handle('console-message', { arguments: arguments_, level: 'log' });
+  log(obj('Array', { kind: 'ArrayLike', length: 2, items: [1, 'x'] }), { type: 'undefined' }, { type: 'null' }, 7, true, { type: 'NaN' }, obj('Function', {}));
+  log(obj('Object', { kind: 'Object', ownProperties: Object.fromEntries([1, 2, 3, 4, 5, 6].map((i) => [`k${i}`, num(i)])), ownPropertiesLength: 6 }));
+  log(obj('Map', { kind: 'MapLike', size: 1 }), obj('Error', { kind: 'Error', name: 'TypeError', message: 'bad' }));
+  log({ type: 'longString', length: 50000, initial: 'abc' }, 'x');
+  log(obj('Array', { kind: 'ArrayLike', length: 1, items: [obj('Object', {}), 'y'.repeat(150)] }));
   const t = c.entries().map((e) => e.text);
-  assert.equal(t[0], '{a: 1} Array(2) [1, 2] s null undefined ƒ');
-  assert.equal(t[1], `{n: Object, l: Array(1), s: "${'x'.repeat(100)}…", f: ƒ}`);
-  assert.equal(t[2], `{k1: 1, k2: 2, k3: 3, k4: 4, k5: 5, …} Array(101) [${Array.from({ length: 100 }, (_, i) => i).join(', ')}, …]`);
-  assert.equal(t[3], 'Map(1) {1 => "v"} Set(1) {1} 5n NaN');
-  assert.equal(t[4], 'Error: boom');
-  assert.equal(t[5], '  {}');
+  assert.equal(t[0], 'Array(2) [1, "x"] undefined null 7 true NaN ƒ');
+  assert.equal(t[1], '{k1: 1, k2: 2, k3: 3, k4: 4, k5: 5, …}');
+  assert.equal(t[2], 'Map TypeError: bad');
+  assert.equal(t[3], 'abc x');
+  assert.equal(t[4], `Array(1) [Object, "${'y'.repeat(100)}…"]`);
 });
 
-test('console: only javascript logs with a stack get Uncaught (CORS errors do not)', () => {
-  const c = createBidiConsole();
-  const frame = [{ url: 'http://a/', functionName: '', lineNumber: 0, columnNumber: 0 }];
-  c.handle('log.entryAdded', { type: 'javascript', level: 'error', text: 'Error: x', stackTrace: { callFrames: frame } });
-  c.handle('log.entryAdded', { type: 'javascript', level: 'error', text: 'Cross-Origin Request Blocked: nope' });
-  assert.deepEqual(c.entries().map((e) => e.text), ['Uncaught Error: x', 'Cross-Origin Request Blocked: nope']);
+test('console is bounded', () => {
+  const c = createRdpConsole(2);
+  for (const i of [1, 2, 3]) c.handle('console-message', { arguments: [i], level: 'log' });
+  assert.deepEqual(c.entries().map((e) => e.text), ['2', '3']);
 });

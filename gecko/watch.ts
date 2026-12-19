@@ -1,0 +1,125 @@
+import { errMsg } from '../shared/error.ts';
+import { buildHar, harBodies } from '../shared/har.ts';
+import { describeBody, formatDetail, type BodyData, type NetEntry } from '../shared/netlog.ts';
+import { EVAL_RESULT_CAP, type CDP_OPS, type ExtensionRequest } from '../shared/protocol.ts';
+import { notWatched, readLog, requestEntry } from '../shared/watchlog.ts';
+import { gripText } from './eval.ts';
+import { headerRecord } from './netlog.ts';
+import { WATCHED, type Gecko, type Located, type Tab } from './session.ts';
+import type { RdpPacket } from './rdp.ts';
+
+type Req = Extract<ExtensionRequest, { op: (typeof CDP_OPS)[number] }>;
+const GONE = /noSuchActor|no such actor|not found/i;
+const POST_MAX = 1_000_000; // chars of a request body kept in the log view
+const TARGETS_MAX = 200; // live frame targets of one tab
+const BODY_MAX = 16_000_000; // chars of a response body read for `da req`
+
+// Resource packets of this tab's watcher -> its net and console logs.
+function feed(s: Tab, p: RdpPacket, kind: 'available' | 'updated') {
+  for (const [type, list] of Array.isArray(p.array) ? p.array : []) {
+    if (!Array.isArray(list)) continue;
+    for (const r of list) {
+      if (type === 'network-event') s.net.handle(kind, r);
+      else if (kind === 'available' && (type === 'console-message' || type === 'error-message')) s.con.handle(type, r);
+    }
+  }
+}
+
+async function startWatch(g: Gecko, s: Tab): Promise<void> {
+  if (s.watching) return;
+  s.watching = true; // before subscribing so early events are kept
+  try {
+    const { actor } = await g.request(s.desc, 'getWatcher', { isServerTargetSwitchingEnabled: true });
+    s.watcher = actor;
+    // network events come from the watcher itself, console messages from the target actors it announces (one per frame, per process)
+    const targets = new Set<string>();
+    const mine = (p: RdpPacket) => p.from === actor || targets.has(p.from as string);
+    const offs = [
+      await g.on('target-available-form', (p) => {
+        if (p.from !== actor || typeof p.target?.actor !== 'string') return;
+        if (targets.size >= TARGETS_MAX) targets.delete(targets.values().next().value!);
+        targets.add(p.target.actor);
+      }),
+      await g.on('target-destroyed-form', (p) => void (p.from === actor && targets.delete(p.target?.actor))),
+      await g.on('resources-available-array', (p) => mine(p) && feed(s, p, 'available')),
+      await g.on('resources-updated-array', (p) => mine(p) && feed(s, p, 'updated')),
+      await g.on('descriptor-destroyed', (p) => p.from === s.desc && void g.detach(s.tabId)),
+    ];
+    s.off = () => offs.forEach((f) => f());
+    // iframes (also in other processes) get their own target, and with it their console
+    await g.request(actor, 'watchTargets', { targetType: 'frame' });
+    await g.request(actor, 'watchResources', { resourceTypes: WATCHED });
+  } catch (e) {
+    await g.detach(s.tabId);
+    throw e;
+  }
+}
+
+// The reply of a netEvent actor request, or null when the actor is gone (evicted, tab navigated away).
+async function ask(g: Gecko, e: NetEntry, type: string): Promise<RdpPacket | null> {
+  try {
+    return await g.request(e.requestId, type);
+  } catch (err) {
+    if (GONE.test(errMsg(err))) return null;
+    throw err;
+  }
+}
+
+async function responseBody(g: Gecko, e: NetEntry, clip = false): Promise<BodyData | null> {
+  const r = await ask(g, e, 'getResponseContent');
+  const c = r?.content;
+  if (!c || r!.contentDiscarded || c.text === undefined) return null;
+  return { body: await g.use((rdp) => gripText(rdp, c.text, clip ? EVAL_RESULT_CAP + 1 : BODY_MAX, clip)), base64Encoded: c.encoding === 'base64' };
+}
+
+// Headers and request body are fetched when asked for, not for every request; failures leave the entry as it was.
+async function hydrate(g: Gecko, e: NetEntry): Promise<void> {
+  const tasks: Promise<unknown>[] = [
+    ask(g, e, 'getRequestHeaders').then((r) => void (r && (e.reqHeaders = headerRecord(r.headers)))),
+  ];
+  if (e.status !== undefined) tasks.push(ask(g, e, 'getResponseHeaders').then((r) => void (r && (e.resHeaders = headerRecord(r.headers)))));
+  if (e.hasPostData && !e.postData) {
+    tasks.push(ask(g, e, 'getRequestPostData').then(async (r) => {
+      const t = r?.postData?.text;
+      if (t === undefined) return;
+      e.postData = await g.use((rdp) => gripText(rdp, t, POST_MAX)).catch(() => `(request body too large: ${t.length ?? '?'} chars)`);
+    }));
+  }
+  await Promise.allSettled(tasks);
+}
+const hasResponse = (e: NetEntry) => !e.error && (e.status !== undefined || e.end !== undefined);
+
+export async function handleWatch(g: Gecko, req: Req, loc: Located): Promise<unknown> {
+  const { tabId } = loc;
+  if (req.op === 'watch') {
+    return g.withTab(loc, async (s) => {
+      await startWatch(g, s);
+      if (req.reload) await g.request(s.desc, 'reloadDescriptor', {});
+      return { tabId, watching: true };
+    });
+  }
+  if (req.op === 'unwatch') {
+    await g.detach(tabId);
+    return { tabId, watching: false };
+  }
+  const s = g.tabs.get(tabId);
+  if (!s?.watching) throw notWatched(tabId);
+  return g.withTab(loc, async () => {
+    if (req.op === 'net' || req.op === 'console') return readLog(req, s);
+    if (req.op === 'req') {
+      const e = requestEntry(s.net, req.n, tabId);
+      await hydrate(g, e);
+      let body: string | undefined;
+      if (hasResponse(e)) {
+        const r = e.redirectTo ? null : await responseBody(g, e).catch((err) => ({ err: errMsg(err) }));
+        body = describeBody(r, e.mimeType);
+      }
+      return formatDetail(e, { raw: req.raw, body });
+    }
+    // har
+    const entries = s.net.entries();
+    await Promise.all(entries.map((e) => hydrate(g, e)));
+    const bodies = await harBodies(entries, (e) => !e.redirectTo, (e) => responseBody(g, e, true));
+    return buildHar(entries, { raw: req.raw, bodies });
+  });
+}

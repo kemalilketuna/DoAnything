@@ -23,7 +23,7 @@ The installer downloads the signed XPI and prints the command to open it (`open 
 
 ## What differs from Chrome
 
-- Being moved over to the DevTools server: `watch`, `unwatch`, `net`, `req`, `har`, `console`, `click`, `key`, `listeners`, `ax`, `sources` and `source` fail with "not available yet on Zen/Firefox" for now. `eval`, `inspect`, `shot`, `nav`, `wait` and `type` work.
+- Being moved over to the DevTools server: `click`, `key`, `listeners`, `ax`, `sources` and `source` fail with "not available yet on Zen/Firefox" for now. `eval`, `inspect`, `shot`, `nav`, `wait`, `type`, `watch`, `unwatch`, `net`, `req`, `har` and `console` work.
 - `coverage` fails with a clear error: Firefox has no API for it.
 - While remote control is on, Firefox shows a robot icon and a striped address bar. That is its own warning that the browser can be driven; pages cannot see it, and `navigator.webdriver` stays `false`.
 - On macOS and Linux the DevTools server is a Unix socket in your DoAnything data folder (`gecko-zen.sock`). Anyone who can open it controls the browser with full privileges, so `da start` and every command check that the folder is private to you (mode 700) and the socket is yours and held by your browser (`lsof`; without it only the folder is checked), and refuse otherwise. On Windows there is no such socket: the server listens on `127.0.0.1` with the port from `--port` (default 9333 for Zen), and any local user or program can connect to it, so only start it on a PC you trust. The port owner is checked with `Get-NetTCPConnection`.

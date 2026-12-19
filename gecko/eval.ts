@@ -13,12 +13,14 @@ export async function chromeConsole(rdp: Rdp): Promise<string> {
 }
 
 // One string grip's text; the server sends strings over ~10000 chars as a longString actor read in pieces.
-async function text(rdp: Rdp, v: any): Promise<string> {
+// Over `max` chars it throws, or with `clip` gives the first `max`.
+export async function gripText(rdp: Rdp, v: any, max = MAX_RESULT, clip = false): Promise<string> {
   if (typeof v === 'string') return v;
   if (v?.type !== 'longString') throw new Error(`unexpected result ${JSON.stringify(v)?.slice(0, 80)}`);
-  if (!(v.length <= MAX_RESULT)) throw new Error(`result is too large (${v.length} chars, limit ${MAX_RESULT})`);
+  if (!(v.length <= max) && !clip) throw new Error(`result is too large (${v.length} chars, limit ${max})`);
+  const n = Math.min(v.length, max);
   let out = '';
-  for (let i = 0; i < v.length; i += CHUNK) out += (await rdp.request(v.actor, 'substring', { start: i, end: Math.min(v.length, i + CHUNK) })).substring;
+  for (let i = 0; i < n; i += CHUNK) out += (await rdp.request(v.actor, 'substring', { start: i, end: Math.min(n, i + CHUNK) })).substring;
   return out;
 }
 
@@ -53,7 +55,7 @@ export async function evalRaw(rdp: Rdp, con: string, source: string, ms = EVAL_M
 export async function evalIn(rdp: Rdp, con: string, expression: string, ms = EVAL_MS): Promise<unknown> {
   const run = `(async () => { try { const v = await (${expression}\n); return JSON.stringify({ v: v === undefined ? undefined : JSON.stringify(v) }); } catch (e) { return JSON.stringify({ e: String(e) }); } })()`;
   const r = await evalRaw(rdp, con, run, ms, { mapped: { await: true } });
-  const o = JSON.parse(await text(rdp, r));
+  const o = JSON.parse(await gripText(rdp, r));
   if (o.e !== undefined) throw new Error(o.e);
   return o.v === undefined ? undefined : JSON.parse(o.v);
 }
@@ -61,5 +63,5 @@ export async function evalIn(rdp: Rdp, con: string, expression: string, ms = EVA
 // A string result of a plain (synchronous) expression; undefined for anything else.
 export async function evalString(rdp: Rdp, con: string, source: string, ms = EVAL_MS): Promise<string | undefined> {
   const r = await evalRaw(rdp, con, source, ms);
-  return typeof r === 'string' || r?.type === 'longString' ? text(rdp, r) : undefined;
+  return typeof r === 'string' || r?.type === 'longString' ? gripText(rdp, r) : undefined;
 }
