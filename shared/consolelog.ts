@@ -59,7 +59,7 @@ export const redactText = (t: string, raw = false): string => raw ? t : t.replac
 
 export const formatConsoleEntry = (e: ConsoleEntry, raw = false): string => `${e.level}  ${redactText(e.text, raw)}${e.url ? `  (${redactUrl(e.url, raw)}:${e.line})` : ''}`;
 
-// `parse` maps a browser event to an entry (CDP by default; Firefox passes its BiDi mapping).
+// `parse` maps a browser event to an entry (CDP by default; Firefox passes its own mapping).
 export function createConsoleLog(max = CONSOLE_MAX, parse: (method: string, params: P) => ConsoleEntry | null = toConsoleEntry) {
   let list: ConsoleEntry[] = [];
   return {

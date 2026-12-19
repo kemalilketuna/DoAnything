@@ -41,7 +41,7 @@ const HELP = `da - DoAnything CLI
   da nav <tab> <url>           navigate (http(s) or about:blank), wait for load: url<TAB>title
   da wait <tab> <selector> [ms]  wait for an element to exist (default 5000 ms): found|timeout <ms>
   da start [zen|firefox|firefox-developer-edition|nightly] [--restart] [--install <xpi>] [--port n] [--bin path]
-                               start the browser with remote control (needed for watch, net, shot... on Zen/Firefox)
+                               start the browser with remote control (needed for nav, shot... on Zen/Firefox); --port is for Windows only
   da ls                        list scripts: id<TAB>enabled|disabled<TAB>name
   da cat <id>                  print a script
   da write <id> <file|->       write a script (validated); - reads stdin
@@ -240,7 +240,7 @@ async function runDoctor(a: string[]): Promise<void> {
     home,
     platform: process.platform,
     geckoApps: installed({ home, platform: process.platform, exists: fs.existsSync, onPath, env: process.env }),
-    ports: Object.fromEntries(Object.entries(cfg).map(([k, v]) => [k, v.port])),
+    ports: Object.fromEntries(Object.entries(cfg).flatMap(([k, v]) => (v.port ? [[k, v.port]] : []))),
     exists: fs.existsSync,
     read: (p) => { try { return fs.readFileSync(p, 'utf8'); } catch { return undefined; } },
     profile: defaultProfile,

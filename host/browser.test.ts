@@ -63,7 +63,7 @@ test('hostApp: DOANYTHING_GECKO_APP (one Gecko app installed) skips the parent l
   assert.ok(endpoint.WIN_PARENT_TIMEOUT_MS > 0 && endpoint.WIN_PARENT_TIMEOUT_MS <= 10_000);
 });
 
-test('hostApp: the Firefox flavour picks its own BiDi port (POSIX and Windows)', () => {
+test('hostApp: the Firefox flavour picks its own app (POSIX and Windows)', () => {
   const g = { DOANYTHING_BROWSER: 'gecko' };
   const c = (s: string) => () => s;
   assert.equal(endpoint.hostApp({ DOANYTHING_BROWSER: 'edge' }, c('zen'), 'win32'), 'edge');
@@ -110,20 +110,9 @@ test('sockPath and launcherPath names (POSIX and Windows)', () => {
   assert.equal(launcherPath('C:\\Users\\Alice', 'host-gecko', 'win32'), 'C:\\Users\\Alice\\.doanything\\bin\\host-gecko.cmd');
 });
 
-// A gecko host must never fall back to a default BiDi port (9333-9346): the user's real Zen may listen there.
-async function closedPort(): Promise<number> {
-  const srv = net.createServer();
-  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', () => r()));
-  const port = (srv.address() as net.AddressInfo).port;
-  await new Promise((r) => srv.close(r));
-  return port;
-}
+// A gecko host talks to the DevTools socket in its own data dir (never a default port): the user's real Zen may be running.
 async function geckoHome(): Promise<string> {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'da-'));
-  const port = await closedPort();
-  fs.writeFileSync(path.join(home, 'gecko.json'), JSON.stringify({ firefox: { bin: '', profileRoot: '', port }, zen: { bin: '', profileRoot: '', port } }));
-  assert.ok(port < 9333 || port > 9346);
-  return home;
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'da-'));
 }
 
 function da(home: string, args: string[], env: Record<string, string> = {}) {
@@ -312,13 +301,18 @@ test('a gecko host locates devtools ops through the extension, forwards the rest
   };
   try {
     assert.ok(await waitSock(ffSock), `no listener on ${ffSock}`);
-    const net = da(home, ['net', 'a.com', '--browser', 'firefox']);
-    const loc = await frame('locate'); // no BiDi is touched: the locate failure ends the request
+    const nav = da(home, ['nav', 'a.com', 'http://x/', '--browser', 'firefox']);
+    const loc = await frame('locate'); // the DevTools server is not touched: the locate failure ends the request
     assert.equal(loc.tab, 'a.com');
     host.h.stdin!.write(encodeFrame({ id: loc.id, ok: false, error: 'no tab matches "a.com"' }));
-    const r = await net;
+    const r = await nav;
     assert.equal(r.code, 1);
     assert.match(r.err, /no tab matches "a.com"/);
+    // an op not moved over yet answers on its own, without asking the extension
+    const net = await da(home, ['net', 'a.com', '--browser', 'firefox']);
+    assert.equal(net.code, 1);
+    assert.match(net.err, /net is not available yet on Zen\/Firefox/);
+    assert.equal(frames.filter((m) => m.op === 'locate').length, 1);
     const tabs = da(home, ['tabs', '--browser', 'firefox']);
     const t = await frame('tabs');
     host.h.stdin!.write(encodeFrame({ id: t.id, ok: true, result: [{ id: 1, url: 'u', title: 't' }] }));

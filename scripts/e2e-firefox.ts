@@ -1,17 +1,17 @@
 #!/usr/bin/env node
-// End-to-end in a real Zen (temp profile, temp DOANYTHING_HOME, free port).
+// End-to-end in a real Zen (temp profile, temp DOANYTHING_HOME; the DevTools server is a socket in its data dir).
 // Zen ignores $HOME for native messaging (spike 0.10), so this TEMPORARILY writes the real Gecko host manifest
 // and removes exactly what it created in a finally and on signals.
 import { execFile, execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { HOST_NAME } from '../shared/constants.ts';
 import { dataDirIn } from '../shared/home.ts';
-import { connectBidi, newSession } from '../gecko/bidi.ts';
+import { evalIn } from '../gecko/eval.ts';
+import { connectRdp } from '../gecko/rdp.ts';
 import { APPS } from '../gecko/apps.ts';
 import { geckoManifestDir } from '../host/layout.ts';
 import { check, eq, results, until } from './harness.ts';
@@ -117,9 +117,6 @@ try {
   await new Promise<void>((r) => server!.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/`;
 
-  const freePort = await new Promise<number>((ok) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = (s.address() as net.AddressInfo).port; s.close(() => ok(p)); }); });
-  if (freePort >= 9333 && freePort <= 9346) throw new Error(`picked a reserved port ${freePort}`);
-
   // ---- build + xpi ----
   const ext = path.join(repo, 'extension/.output/firefox-mv3');
   if (!fs.existsSync(path.join(ext, 'manifest.json'))) spawnSync('pnpm', ['build'], { cwd: repo, stdio: 'inherit' });
@@ -152,7 +149,7 @@ try {
   wroteManifest = true;
 
   // ---- leftovers check, then start the one test Zen ----
-  const stray = procs().filter((p) => /scratchpad|remote-debugging/.test(p.cmd) && !/^\/Applications\/Zen\.app\/Contents\/MacOS\/zen --remote-debugging-port 9333$/.test(p.cmd) && !p.cmd.includes('ps -axo'));
+  const stray = procs().filter((p) => /scratchpad|remote-debugging|start-debugger-server/.test(p.cmd) && !/^\/Applications\/Zen\.app\/Contents\/MacOS\/zen --remote-debugging-port 9333$/.test(p.cmd) && !p.cmd.includes('ps -axo'));
   if (stray.length) throw new Error(`unexpected processes, stopping:\n${stray.map((p) => `${p.pid} ${p.cmd}`).join('\n')}`);
 
   const da = async (...a: string[]) => (await execP(process.execPath, [path.join(repo, 'host/da.ts'), '--browser', 'zen', ...a], { env, timeout: 40000 })).stdout.trim();
@@ -161,12 +158,11 @@ try {
     throw new Error(`da ${a.join(' ')} should have failed`);
   };
 
-  // MOZ_REMOTE_ALLOW_SYSTEM_ACCESS lets BiDi click inside the extension's own page (spike 0.7); the browser inherits it.
-  const start = await execP(process.execPath, [path.join(repo, 'host/da.ts'), 'start', 'zen', '--profile', profile, '--port', String(freePort), '--install', xpi], { env: { ...env, MOZ_REMOTE_ALLOW_SYSTEM_ACCESS: '1' }, timeout: 60000 });
+  const start = await execP(process.execPath, [path.join(repo, 'host/da.ts'), 'start', 'zen', '--profile', profile, '--install', xpi], { env, timeout: 60000 });
   console.log(start.stdout.trim());
   zenPid = procs().find((p) => p.cmd.includes(` -no-remote -profile ${profile} `) && !p.cmd.includes('node'))?.pid;
   if (!zenPid) throw new Error('could not find the test Zen pid');
-  console.log(`test Zen pid ${zenPid} port ${freePort} profile ${profile}`);
+  console.log(`test Zen pid ${zenPid} socket ${path.join(dataDir, 'gecko-zen.sock')} profile ${profile}`);
 
   await until('extension connected through native messaging', async () => fs.existsSync(path.join(dataDir, 'da-zen.sock')) && (await da('tabs')) !== undefined, 60000);
 
@@ -174,21 +170,17 @@ try {
   const tabLine = async (sub: string) => (await da('tabs')).split('\n').find((l) => l.split('\t')[1]?.includes(sub));
 
   let T2 = '';
-  await check('0. a BiDi click on "Grant permissions" then grants it', async () => {
-    const s = await newSession(await connectBidi(`ws://127.0.0.1:${freePort}/session`));
+  await check('0. a click on "Grant permissions" then grants it', async () => {
+    // shortcut: a page-level click(); trusted input over the DevTools server comes with `da click` (step 9 re-checks this one).
+    const rdp = await connectRdp(path.join(dataDir, 'gecko-zen.sock'));
     try {
-      const b = s.bidi;
-      const ctx = await until('manager tab', async () => {
-        const { contexts } = await b.send('browsingContext.getTree', {});
-        return contexts.find((c: any) => c.url.startsWith('moz-extension://') && c.url.endsWith('/manager.html'))?.context as string | undefined;
+      const desc = await until('manager tab', async () => {
+        const { tabs } = await rdp.request('root', 'listTabs');
+        return tabs.find((t: any) => t.url.startsWith('moz-extension://') && t.url.endsWith('/manager.html'))?.actor as string | undefined;
       }, 30000);
-      const rect = await until('Grant button', async () => {
-        const r = await b.send('script.evaluate', { target: { context: ctx }, awaitPromise: false, expression: `(() => { const e = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === 'Grant permissions'); if (!e) return ''; const r = e.getBoundingClientRect(); return JSON.stringify({ x: r.x + r.width / 2, y: r.y + r.height / 2 }); })()` });
-        return r.result?.value ? JSON.parse(r.result.value) : false;
-      }, 30000);
-      await b.send('input.performActions', { context: ctx, actions: [{ type: 'pointer', id: 'mouse', parameters: { pointerType: 'mouse' }, actions: [
-        { type: 'pointerMove', x: Math.round(rect.x), y: Math.round(rect.y), origin: 'viewport' }, { type: 'pointerDown', button: 0 }, { type: 'pointerUp', button: 0 }] }] });
-    } finally { await s.end(); }
+      const con = (await rdp.request(desc, 'getTarget')).frame.consoleActor as string;
+      await until('Grant button', async () => evalIn(rdp, con, `(() => { const e = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === 'Grant permissions'); if (!e) return false; e.click(); return true; })()`), 30000);
+    } finally { rdp.close(); }
     T2 = idOf(await da('open', base)); // opened after the click, so the manager tab stayed in front for it
     await until('T2 loaded', async () => (await tabLine(base))?.includes('DA Test'));
     await until('eval works after the grant', async () => (await da('eval', T2, '1+1')) === '2', 30000);

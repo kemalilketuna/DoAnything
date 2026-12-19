@@ -36,7 +36,6 @@ test('zen shape: two profiles, install path with spaces', () => {
 
 test('userPrefs', () => {
   assert.deepEqual(userPrefs({ allowUnsigned: false }), {
-    'remote.prefs.recommended': false,
     'devtools.debugger.remote-enabled': true,
     'devtools.chrome.enabled': true,
     'devtools.debugger.prompt-connection': false,

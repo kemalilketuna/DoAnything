@@ -141,7 +141,7 @@ test('gecko: manifest, launcher, user.js, idempotent, uninstall', () => {
     assert.ok(!fs.readFileSync(path.join(home, '.doanything', 'bin', 'host.cmd'), 'utf8').includes('DOANYTHING_BROWSER'));
   }
   let js = fs.readFileSync(uj, 'utf8');
-  assert.match(js, /remote\.prefs\.recommended/);
+  assert.match(js, /devtools\.debugger\.remote-enabled/);
   assert.ok(!js.includes('xpinstall'));
   assert.equal(js.split('doanything:start').length, 2);
 

@@ -7,33 +7,50 @@ import { parseWinPids, start, type Deps } from './launch.ts';
 import type { Found } from './apps.ts';
 
 const f = (app: string, name: string): Found => ({ app: app as any, name, bin: `/x/${app}`, profileRoot: '/r', port: 9333 });
+const me = process.getuid?.() ?? 0;
 const setup = (over: Partial<Deps> = {}, apps = [f('zen', 'Zen')]) => {
-  process.env.DOANYTHING_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'dals-'));
-  const out: string[] = [], spawned: string[][] = [], installs: any[] = [];
+  const home = (process.env.DOANYTHING_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'dals-')));
+  const sock = path.join(home, 'gecko-zen.sock');
+  const out: string[] = [], spawned: string[][] = [], installs: any[] = [], removed: string[] = [];
   let up = false;
   const d: Deps = {
-    installed: () => apps, pids: () => [], busy: async () => false, listeners: () => `p1\nczen\nu${process.getuid?.() ?? 0}\nn127.0.0.1:9333\n`, remote: async () => up,
+    installed: () => apps, pids: () => [], busy: async () => false, remote: async () => up,
+    listeners: (t) => (typeof t === 'number' ? `p1\nczen\nu${me}\nn127.0.0.1:${t}\n` : `p1\nczen\nu${me}\nn${t}\n`),
+    sock: () => ({ isSocket: true, uid: me, dirUid: me, dirMode: 0o40700 }),
+    rm: (p) => void removed.push(p),
     spawn: (bin, args) => { spawned.push([bin, ...args]); up = true; return 1; },
-    install: async (port, app, xpi) => { installs.push([port, app, xpi]); return 'id@x'; },
-    run: (c, a) => { out.push(`run ${c} ${a.join(' ')}`); }, sleep: async () => {}, isTTY: false, log: (m) => out.push(m), ...over,
+    install: async (target, xpi) => { installs.push([target, xpi]); return 'id@x'; },
+    run: (c, a) => { out.push(`run ${c} ${a.join(' ')}`); }, sleep: async () => {}, isTTY: false, log: (m) => out.push(m), platform: 'darwin', ...over,
   };
-  return { d, out, spawned, installs, cfg: () => JSON.parse(fs.readFileSync(path.join(process.env.DOANYTHING_HOME!, 'gecko.json'), 'utf8')) };
+  return { d, out, spawned, installs, removed, home, sock, cfg: () => JSON.parse(fs.readFileSync(path.join(home, 'gecko.json'), 'utf8')) };
 };
 
-test('not running: spawns with the port, saves it', async () => {
+test('not running: spawns with the socket in the data dir; the config keeps no port', async () => {
   const s = setup();
   await start({}, s.d);
-  assert.deepEqual(s.spawned, [['/x/zen', '--remote-debugging-port', '9333']]);
-  assert.equal(s.cfg().zen.port, 9333);
+  assert.deepEqual(s.spawned, [['/x/zen', '--start-debugger-server', s.sock]]);
+  assert.deepEqual(s.cfg().zen, { bin: '/x/zen', profileRoot: '/r' });
+  assert.match(s.out.at(-1)!, /^started Zen with remote control on .*gecko-zen\.sock$/);
+  if (process.platform !== 'win32') assert.equal(fs.statSync(s.home).mode & 0o077, 0);
 });
 
-test('port busy: next free, or error after +10', async () => {
-  const s = setup({ busy: async (p) => p < 9335 });
+test('a leftover socket file is removed before spawning; --port is Windows only', async () => {
+  const s = setup();
   await start({}, s.d);
-  assert.equal(s.spawned[0]![2], '9335');
+  assert.deepEqual(s.removed, [s.sock]); // the fake `sock` always finds a file and `remote` said no
+  await assert.rejects(start({ port: 9400 }, setup().d), /--port is for Windows only/);
+});
+
+test('Windows: TCP port, next free one, error after +10, saved in the config', async () => {
+  const s = setup({ platform: 'win32', busy: async (p) => p < 9335 });
+  await start({}, s.d);
+  assert.deepEqual(s.spawned, [['/x/zen', '--start-debugger-server', '9335']]);
   assert.equal(s.cfg().zen.port, 9335);
-  const s2 = setup({ busy: async () => true });
-  await assert.rejects(start({}, s2.d), /no free port/);
+  const s2 = setup({ platform: 'win32', busy: async () => true });
+  await assert.rejects(start({}, s2.d), /no free port in 9333\.\.9343/);
+  const s3 = setup({ platform: 'win32' });
+  await start({ port: 9400 }, s3.d);
+  assert.equal(s3.spawned[0]![2], '9400');
 });
 
 test('app choice: several without a saved one lists them; argument wins; unknown fails', async () => {
@@ -41,13 +58,14 @@ test('app choice: several without a saved one lists them; argument wins; unknown
   await assert.rejects(start({}, s.d), /zen\|firefox/);
   await start({ app: 'firefox' }, s.d);
   assert.equal(s.spawned[0]![0], '/x/firefox');
+  assert.equal(s.spawned[0]![2], path.join(s.home, 'gecko-firefox.sock'));
   await assert.rejects(start({ app: 'nope' }, s.d), /unknown app/);
 });
 
 test('running with remote on / without / --restart', async () => {
   const on = setup({ pids: () => [5], remote: async () => true });
   await start({}, on.d);
-  assert.match(on.out[0]!, /already running with remote control on port 9333/);
+  assert.match(on.out[0]!, /already running with remote control on .*gecko-zen\.sock/);
   assert.equal(on.spawned.length, 0);
 
   const off = setup({ pids: () => [5] });
@@ -70,16 +88,32 @@ test('running with remote on / without / --restart', async () => {
   await assert.rejects(start({ restart: true }, stuck.d), /did not quit/);
 });
 
-test('--profile ignores a running browser and uses -no-remote', async () => {
+test('--profile: a second start finds the first one and says so', async () => {
+  const s = setup({ remote: async () => true });
+  await start({ profile: path.join(os.tmpdir(), 'x') }, s.d);
+  assert.match(s.out[0]!, /^already running with remote control on /);
+  assert.equal(s.out.length, 1);
+  assert.equal(s.spawned.length, 0);
+});
+
+test('--profile ignores a running browser, uses -no-remote and writes the devtools prefs into the profile', async () => {
   const s = setup({ pids: () => [5] });
-  await start({ profile: '/tmp/p' }, s.d);
-  assert.deepEqual(s.spawned[0], ['/x/zen', '-no-remote', '-profile', '/tmp/p', '--remote-debugging-port', '9333']);
+  const profile = path.join(s.home, 'prof');
+  await start({ profile }, s.d);
+  assert.deepEqual(s.spawned[0], ['/x/zen', '-no-remote', '-profile', profile, '--start-debugger-server', s.sock]);
+  const js = fs.readFileSync(path.join(profile, 'user.js'), 'utf8');
+  for (const k of ['devtools.debugger.remote-enabled', 'devtools.chrome.enabled', 'devtools.debugger.prompt-connection']) assert.match(js, new RegExp(`"${k}"`));
+});
+
+test('the socket never appearing is a clear error that names the relaunch', async () => {
+  const s = setup({ spawn: (b, a) => (s.spawned.push([b, ...a]), 1), remote: async () => false });
+  await assert.rejects(start({}, s.d), /Zen did not open its DevTools server on .*gecko-zen\.sock within 10 s \(a first run can make Zen relaunch itself without the flag/);
 });
 
 test('--install passes the xpi; failure prints the fallback, runs it only on a TTY', async () => {
   const s = setup();
   await start({ install: 'a.xpi' }, s.d);
-  assert.deepEqual(s.installs[0], [9333, 'Zen', path.resolve('a.xpi')]);
+  assert.deepEqual(s.installs[0], [s.sock, path.resolve('a.xpi')]);
   assert.ok(s.out.includes('installed id@x'));
   const bad = { install: async () => { throw new Error('boom'); } };
   const n = setup(bad);
@@ -104,13 +138,19 @@ test('parseWinPids matches executable path case-insensitively', () => {
   assert.deepEqual(parseWinPids(out, 'C:\\Program Files\\Zen Browser\\zen.exe'), [1234, 9012]);
 });
 
-test('answering port held by another process, or bound wide, or unverifiable: refuse', async () => {
-  const evil = setup({ pids: () => [5], remote: async () => true, listeners: () => `p77\ncevil\nu${process.getuid?.() ?? 0}\nn127.0.0.1:9333\n` });
-  await assert.rejects(start({}, evil.d), /port 9333 is held by "evil" \(pid 77\), not Zen/);
-  const idle = setup({ remote: async () => true, listeners: () => `p77\ncevil\nu${process.getuid?.() ?? 0}\nn127.0.0.1:9333\n` });
+test('an answering server held by another process, in an open folder, or unverifiable: refuse', async () => {
+  const held = (c: string, u = me) => (t: string | number) => `p77\nc${c}\nu${u}\nn${t}\n`;
+  const evil = setup({ pids: () => [5], remote: async () => true, listeners: held('evil') });
+  await assert.rejects(start({}, evil.d), /socket .*gecko-zen\.sock is held by "evil" \(pid 77\), not Zen/);
+  const idle = setup({ remote: async () => true, listeners: held('evil') });
   await assert.rejects(start({}, idle.d), /held by "evil"/);
-  const wide = setup({ pids: () => [5], remote: async () => true, listeners: () => `p5\ncx\nu${process.getuid?.() ?? 0}\nn*:9333\n` });
+  const open = setup({ pids: () => [5], remote: async () => true, sock: () => ({ isSocket: true, uid: me, dirUid: me, dirMode: 0o40755 }) });
+  await assert.rejects(start({}, open.d), /accessible to other users/);
+  const other = setup({ pids: () => [5], remote: async () => true, listeners: held('zen', me + 1) });
+  await assert.rejects(start({}, other.d), /held by uid/);
+  // Windows keeps the port-owner check
+  const wide = setup({ platform: 'win32', pids: () => [5], remote: async () => true, listeners: () => `p5\ncx\nu${me}\nn*:9333\n` });
   await assert.rejects(start({}, wide.d), /not loopback only/);
-  const nolsof = setup({ pids: () => [5], remote: async () => true, listeners: () => { throw new Error('cannot run lsof'); } });
-  await assert.rejects(start({}, nolsof.d), /cannot run lsof/);
+  const alien = setup({ platform: 'win32', pids: () => [5], remote: async () => true, listeners: () => { throw new Error('cannot run PowerShell'); } });
+  await assert.rejects(start({}, alien.d), /cannot run PowerShell/);
 });

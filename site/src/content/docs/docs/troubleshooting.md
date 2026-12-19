@@ -28,5 +28,5 @@ Start with `da doctor`. It checks every link, changes nothing, and prints one `F
 - **A script throws:** `da eval <tab> 'globalThis.__da?.errors'` lists errors of scripts in the page's world; scripts with extension grants log to `da console <tab>`.
 - **`da shot` fails:** it only captures the visible tab of a window.
 - **Several browsers connected:** pass `--browser chrome|brave|edge|zen|firefox`, or set `DA_BROWSER`.
-- **"port N is held by …" on Zen or Firefox:** another process holds the remote-control port. Free it or pass `--port`.
-- **`listeners`, `ax` or `coverage` fail on Zen or Firefox:** Firefox has no API for them. Use `da source <tab> <url> --grep addEventListener`, or `da eval` with `getComputedStyle` and `aria-*` attributes.
+- **"socket … is held by …" or "… is accessible to other users" on Zen or Firefox:** `da` only talks to a DevTools socket that is yours, in a folder only you can open, held by your browser. Fix the folder (`chmod 700 ~/.doanything`) or quit the other program. On Windows the message names a port instead: free it or pass `--port`.
+- **"… is not available yet on Zen/Firefox":** that devtools command is still being moved to the DevTools server. `coverage` is not available on Firefox at all.

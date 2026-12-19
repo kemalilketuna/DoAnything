@@ -70,7 +70,7 @@ export type HostApp = App | 'chrome' | 'edge' | 'brave';
 // Which browser started this host. Chrome, Edge and Brave hosts get it from their launcher (DOANYTHING_BROWSER),
 // except where Brave shares Chrome's launcher (macOS, `chrome-or-brave`): there the parent process tells.
 // A gecko host takes DOANYTHING_GECKO_APP when the installer found a single Gecko app (Windows: no process spawn),
-// otherwise the parent process tells which app it is, and so its BiDi port
+// otherwise the parent process tells which app it is, and so its DevTools socket
 // (Firefox, Developer Edition and Nightly share the binary name, but on macOS the path names the .app).
 export function hostApp(env = process.env, comm?: () => string, platform: NodeJS.Platform = process.platform): HostApp {
   const b = env.DOANYTHING_BROWSER;

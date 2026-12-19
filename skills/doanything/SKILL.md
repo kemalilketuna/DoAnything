@@ -175,7 +175,7 @@ signal.addEventListener('abort', () => mo.disconnect());
 ## Troubleshooting
 
 - Several browsers connected: pass `--browser chrome|brave|edge|zen|firefox` (or set `DA_BROWSER`).
-- On Zen/Firefox, `da listeners|ax|coverage` fail with "not available in Firefox/Zen". Instead: `da source <tab> <url> --grep addEventListener` for listeners; `da eval` with `getComputedStyle` / `role` and `aria-*` attributes for ax; `da net`, `da source --grep` and `console` for what code ran. `da sources` lists only script elements and loaded files, `da net` has no initiator, and WebSocket frames are not captured.
+- On Zen/Firefox some devtools commands are still being moved over and fail with "not available yet on Zen/Firefox" (`watch`, `net`, `req`, `har`, `console`, `click`, `key`, `listeners`, `ax`, `sources`, `source`); `da coverage` is not available there at all. Meanwhile use `da eval` (for example `getComputedStyle`, `role` and `aria-*` attributes) and `da shot`/`inspect`/`nav`/`wait`/`type`.
 - Devtools commands on Zen/Firefox need remote control: `da start [zen|firefox]`. `da start --restart` quits and restarts the user's browser: ask the user first, never run it unprompted.
 
 - "DoAnything is not connected to a browser", or any connection error: run `da doctor` and follow its FIX lines (it checks every link and changes nothing).
