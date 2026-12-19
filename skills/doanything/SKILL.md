@@ -175,7 +175,7 @@ signal.addEventListener('abort', () => mo.disconnect());
 ## Troubleshooting
 
 - Several browsers connected: pass `--browser chrome|brave|edge|zen|firefox` (or set `DA_BROWSER`).
-- On Zen/Firefox some devtools commands are still being moved over and fail with "not available yet on Zen/Firefox" (`sources`, `source`); `da coverage` is not available there at all. Meanwhile use `da eval` (for example `getComputedStyle`, `role` and `aria-*` attributes) and `da ax`/`listeners`/`shot`/`inspect`/`nav`/`wait`/`type`/`click`/`key`; `watch`/`net`/`req`/`har`/`console` work.
+- On Zen/Firefox `da coverage` is not available at all; every other devtools command works. `da sources` also lists worker scripts, but not `eval`/`new Function` code without a `//# sourceURL`, and a script id is its position in the list (it can shift if the page loads a new script between `sources` and `source`; a url part is stable).
 - Devtools commands on Zen/Firefox need remote control: `da start [zen|firefox]`. `da start --restart` quits and restarts the user's browser: ask the user first, never run it unprompted.
 
 - "DoAnything is not connected to a browser", or any connection error: run `da doctor` and follow its FIX lines (it checks every link and changes nothing).

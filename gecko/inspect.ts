@@ -3,9 +3,10 @@ import { unknownOp, type ExtensionRequest } from '../shared/protocol.ts';
 import { finite } from './eval.ts';
 import { ax } from './ax.ts';
 import { listeners } from './listeners.ts';
+import { source, sources } from './sources.ts';
 import type { Gecko, Located, Tab } from './session.ts';
 
-type Req = Extract<ExtensionRequest, { op: 'inspect' | 'shot' | 'listeners' | 'ax' }>;
+type Req = Extract<ExtensionRequest, { op: 'inspect' | 'shot' | 'listeners' | 'ax' | 'sources' | 'source' }>;
 
 // Top document only (cross-origin frames cannot be read from the page): its address, <iframe>/<frame> sources, script count
 // (<script> elements plus scripts the resource timing saw that no element names). shortcut: nested frames are not counted.
@@ -67,6 +68,8 @@ export function handleInspect(g: Gecko, req: Req, loc: Located): Promise<unknown
       case 'shot': return shot(g, s);
       case 'listeners': return listeners(g, s, req.selector, req.ancestors);
       case 'ax': return ax(g, s, req.selector);
+      case 'sources': return sources(g, s);
+      case 'source': return source(g, s, req.query, req.grep, req.lines);
       default: return unknownOp(req);
     }
   });

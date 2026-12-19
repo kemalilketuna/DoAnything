@@ -24,7 +24,8 @@ export type Located = LocateResult & { desc: string; bcid: number };
 export type Tab = {
   tabId: number; desc: string; bcid: number; timer?: ReturnType<typeof setTimeout>;
   procs: Map<number, string>; // pid -> chrome console of that content process; dropped with the tab
-  watching: boolean; net: NetLog; con: ReturnType<typeof createConsoleLog>; watcher?: string; off?: () => void;
+  watching: boolean; targets: Map<string, string | undefined>; // frame/worker target actor -> its thread actor, kept by `watch`
+  net: NetLog; con: ReturnType<typeof createConsoleLog>; watcher?: string; off?: () => void;
 };
 
 // shortcut: env override applies to every timer; test-only.
@@ -143,7 +144,7 @@ export function createGecko(open: () => Promise<Rdp>) {
       s = undefined;
     }
     if (!s) {
-      s = { tabId: l.tabId, desc: l.desc, bcid: l.bcid, procs: new Map(), watching: false, net: createRdpNetLog(), con: createRdpConsole() };
+      s = { tabId: l.tabId, desc: l.desc, bcid: l.bcid, procs: new Map(), watching: false, targets: new Map(), net: createRdpNetLog(), con: createRdpConsole() };
       tabs.set(l.tabId, s);
       clearTimeout(endTimer);
     }

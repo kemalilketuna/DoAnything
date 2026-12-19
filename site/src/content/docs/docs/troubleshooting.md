@@ -29,4 +29,4 @@ Start with `da doctor`. It checks every link, changes nothing, and prints one `F
 - **`da shot` fails:** it only captures the visible tab of a window.
 - **Several browsers connected:** pass `--browser chrome|brave|edge|zen|firefox`, or set `DA_BROWSER`.
 - **"socket … is held by …" or "… is accessible to other users" on Zen or Firefox:** `da` only talks to a DevTools socket that is yours, in a folder only you can open, held by your browser. Fix the folder (`chmod 700 ~/.doanything`) or quit the other program. On Windows the message names a port instead: free it or pass `--port`.
-- **"… is not available yet on Zen/Firefox":** that devtools command is still being moved to the DevTools server. `coverage` is not available on Firefox at all.
+- **"coverage is not available in Firefox/Zen":** Firefox has no API for it; every other devtools command works.

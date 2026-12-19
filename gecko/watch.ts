@@ -32,13 +32,13 @@ async function startWatch(g: Gecko, s: Tab): Promise<void> {
     const { actor } = await g.request(s.desc, 'getWatcher', { isServerTargetSwitchingEnabled: true });
     s.watcher = actor;
     // network events come from the watcher itself, console messages from the target actors it announces (one per frame, per process)
-    const targets = new Set<string>();
+    const targets = s.targets;
     const mine = (p: RdpPacket) => p.from === actor || targets.has(p.from as string);
     const offs = [
       await g.on('target-available-form', (p) => {
         if (p.from !== actor || typeof p.target?.actor !== 'string') return;
-        if (targets.size >= TARGETS_MAX) targets.delete(targets.values().next().value!);
-        targets.add(p.target.actor);
+        if (targets.size >= TARGETS_MAX) targets.delete(targets.keys().next().value!);
+        targets.set(p.target.actor, p.target.threadActor);
       }),
       await g.on('target-destroyed-form', (p) => void (p.from === actor && targets.delete(p.target?.actor))),
       await g.on('resources-available-array', (p) => mine(p) && feed(s, p, 'available')),
