@@ -23,7 +23,7 @@ export type Located = LocateResult & { desc: string; bcid: number };
 // While `watching`, `watcher` streams the tab's network and console resources into `net` and `con`; `off` stops that.
 export type Tab = {
   tabId: number; desc: string; bcid: number; timer?: ReturnType<typeof setTimeout>;
-  proc?: { pid: number; con: string }; // chrome console of the content process holding the top frame; dropped with the tab
+  procs: Map<number, string>; // pid -> chrome console of that content process; dropped with the tab
   watching: boolean; net: NetLog; con: ReturnType<typeof createConsoleLog>; watcher?: string; off?: () => void;
 };
 
@@ -87,23 +87,30 @@ export function createGecko(open: () => Promise<Rdp>) {
   // Chrome-privileged code in the parent process (cookies, screenshots, add-on install). Never returns page-controlled code's result.
   const chrome = (expression: string, ms = EVAL_MS) => use(async (r) => evalIn(r, await chromeConsole(r), expression, ms));
 
-  // Chrome-privileged code in the content process that hosts the tab's top frame (the only place trusted input can be sent
-  // from while the window is inactive). `body` runs with `w` = that frame's window. The process may change on navigation,
-  // so the target is asked every time and the process console is reused only while the pid stays.
-  const content = (s: Tab, body: string, ms = EVAL_MS) => use(async (r) => {
+  // Chrome-privileged code in a content process (the only place trusted input can be sent from while the window is
+  // inactive): the one hosting the tab's top frame, or the one hosting `frame` (a browsing context id of the tab's tree).
+  // `body` runs with `w` = that frame's window. The target is asked every time (navigation can switch process); process
+  // consoles are kept per pid with the tab.
+  const content = (s: Tab, body: string, frame?: number, ms = EVAL_MS) => use(async (r) => {
     const t = (await r.request(s.desc, 'getTarget')).frame;
-    let proc = s.proc;
-    if (proc?.pid !== t.processID) {
-      s.proc = proc = undefined;
-      const p = ((await r.request('root', 'listProcesses')).processes ?? []).find((x: any) => x.id === t.processID);
-      if (!p) throw new Error(`the tab's content process ${t.processID} is gone; retry`);
-      s.proc = proc = { pid: t.processID, con: (await r.request(p.actor, 'getTarget')).process.consoleActor };
+    let bc = finite(t.browsingContextID), pid = t.processID;
+    if (frame !== undefined) {
+      bc = finite(frame);
+      pid = await evalIn(r, await chromeConsole(r), `BrowsingContext.get(${bc})?.currentWindowGlobal?.osPid`, ms);
+      if (typeof pid !== 'number') throw new Error('the frame is gone; retry');
     }
-    const con = proc!.con;
+    let con = s.procs.get(pid);
+    if (!con) {
+      const p = ((await r.request('root', 'listProcesses')).processes ?? []).find((x: any) => x.id === pid);
+      if (!p) throw new Error(`the content process ${pid} is gone; retry`);
+      if (s.procs.size >= 8) s.procs.clear();
+      con = (await r.request(p.actor, 'getTarget')).process.consoleActor as string;
+      s.procs.set(pid, con);
+    }
     try {
-      return await evalIn(r, con, `(() => { let w; for (const x of Services.ww.getWindowEnumerator()) if (x.browsingContext?.id === ${finite(t.browsingContextID)}) w = x; if (!w) throw new Error('the tab window was not found in its process'); ${body} })()`, ms);
+      return await evalIn(r, con, `(() => { let w; for (const x of Services.ww.getWindowEnumerator()) if (x.browsingContext?.id === ${bc}) w = x; if (!w) throw new Error('the frame window was not found in its process'); ${body} })()`, ms);
     } catch (e) {
-      s.proc = undefined;
+      s.procs.delete(pid);
       throw new Error(errMsg(e).replace(/^Error: /, ''));
     }
   });
@@ -136,7 +143,7 @@ export function createGecko(open: () => Promise<Rdp>) {
       s = undefined;
     }
     if (!s) {
-      s = { tabId: l.tabId, desc: l.desc, bcid: l.bcid, watching: false, net: createRdpNetLog(), con: createRdpConsole() };
+      s = { tabId: l.tabId, desc: l.desc, bcid: l.bcid, procs: new Map(), watching: false, net: createRdpNetLog(), con: createRdpConsole() };
       tabs.set(l.tabId, s);
       clearTimeout(endTimer);
     }

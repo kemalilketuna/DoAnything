@@ -30,18 +30,42 @@ export async function click(g: Gecko, s: Tab, selector: string): Promise<string>
   return clickedAt(selector, x, y);
 }
 
-export async function key(g: Gecko, s: Tab, name: string): Promise<string> {
-  const k = keySpec(name); // validates before touching the page
-  const text = [...k.key].length === 1; // printable: keypress carries charCode, everything else keyCode
-  const init = (ty: string) => ({ bubbles: true, cancelable: true, composed: true, key: k.key, code: k.code, keyCode: ty === 'keypress' && text ? 0 : k.vk, charCode: ty === 'keypress' && text ? k.key.codePointAt(0) : 0 });
-  await g.content(s, `
+// What a key does after keydown, as Firefox does it: printable keys and Enter get a keypress that pages can see; the editing
+// keys run their editor command (beforeinput/input, no page-visible keypress); Tab moves focus; the rest (arrows, ...) get a
+// keypress that only the browser's own handlers see (dispatchEventToChromeOnly). Nothing here shows a page a keypress that
+// real Firefox would not.
+const AFTER_KEYDOWN: Record<string, string> = {
+  Backspace: "d.execCommand('delete')",
+  Delete: "d.execCommand('forwardDelete')",
+  Tab: 'Services.focus.moveFocus(v, null, Services.focus.MOVEFOCUS_FORWARD, Services.focus.FLAG_BYKEY)',
+};
+
+// The body of one key press in window `w`. An OOP iframe holding the focus answers {frame: its browsing context id}.
+const press = (name: string): string => {
+  const k = keySpec(name);
+  const text = [...k.key].length === 1;
+  const init = (ty: string) => JSON.stringify({ bubbles: true, cancelable: true, composed: true, key: k.key, code: k.code, keyCode: ty === 'keypress' && text ? 0 : k.vk, charCode: ty === 'keypress' && text ? k.key.codePointAt(0) : 0 });
+  const down = text || k.key === 'Enter' ? `fire(el, 'keypress', ${init('keypress')})` : AFTER_KEYDOWN[k.key] ?? `v.windowUtils.dispatchEventToChromeOnly(el, new v.KeyboardEvent('keypress', { ...${init('keypress')}, view: v }))`;
+  return `
     let d = w.document, el = d.activeElement || d.body;
     while (el && /^i?frame$/i.test(el.localName)) { // same-process iframes: the focus is in the innermost document
-      if (!el.contentDocument) throw new Error('the focus is inside a cross-origin iframe, which key cannot reach');
+      if (!el.contentDocument) { const id = el.browsingContext?.id; if (id === undefined) throw new Error('the focus is inside a frame key cannot reach'); return { frame: id }; }
       d = el.contentDocument; el = d.activeElement || d.body;
     }
     const v = d.defaultView;
-    for (const [ty, init] of Object.entries(${JSON.stringify(Object.fromEntries(['keydown', 'keypress', 'keyup'].map((t) => [t, init(t)])))})) v.windowUtils.dispatchDOMEventViaPresShellForTesting(el, new v.KeyboardEvent(ty, { ...init, view: v }));
-    return true;`);
-  return `pressed ${name}`;
+    const fire = (t, ty, init) => v.windowUtils.dispatchDOMEventViaPresShellForTesting(t, new v.KeyboardEvent(ty, { ...init, view: v }));
+    if (fire(el, 'keydown', ${init('keydown')})) ${down};
+    fire(d.activeElement || d.body, 'keyup', ${init('keyup')});
+    return {};`;
+};
+
+export async function key(g: Gecko, s: Tab, name: string): Promise<string> {
+  const body = press(name); // validates the name before touching the page
+  let frame: number | undefined;
+  for (let depth = 0; depth < 8; depth++) {
+    const r = await g.content(s, body, frame) as { frame?: number };
+    if (r.frame === undefined) return `pressed ${name}`;
+    frame = finite(r.frame); // the focus is in this out-of-process frame: continue in its process
+  }
+  throw new Error('the focus is nested too deep in iframes');
 }
