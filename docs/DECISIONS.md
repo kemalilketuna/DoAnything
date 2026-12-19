@@ -27,7 +27,8 @@ Only the decisions taken and why. The phase plans behind them are in git history
 - **Setup is easy:** `./install.sh` plus one click, `da start` for remote control, and `da doctor` to say what is broken.
 - **`da start --install` installs the XPI permanently through the parent process's AddonManager** (no prompt); if that fails it prints the by-hand command.
 - **Zen and Firefox install the release's AMO-signed XPI.** Unsigned add-ons in Zen (`xpinstall.signatures.required=false`) are opt-in, default No, only for an extension you built yourself.
-- **Ops Gecko cannot do fail with a clear error**, never a fake result: `coverage`. While the devtools ops move to the DevTools server, `click`, `key`, `listeners`, `ax`, `sources` and `source` say "not available yet on Zen/Firefox".
+- **Ops Gecko cannot do fail with a clear error**, never a fake result: `coverage`. While the devtools ops move to the DevTools server, `listeners`, `ax`, `sources` and `source` say "not available yet on Zen/Firefox".
+- **`click` and `key` on Gecko are trusted synthesized input, not OS input:** chrome code in the content process hosting the tab's top frame hands `pointerdown`/`mousedown`/`pointerup`/`mouseup` (the browser makes the click) or `keydown`/`keypress`/`keyup` to the presShell (`isTrusted`, default actions run, works with the window inactive). There is no OS hit test, so `click` checks noMatch/noBox/covered itself first; no hover, drag or wheel; `key` has no modifiers (as on Chrome) and cannot reach a focus inside a cross-origin iframe. Never `dispatchEvent`.
 - **`da start --restart` does not quit the user's browser itself:** the user quits it (Cmd+Q). `browser.close` does not quit Zen.
 - **Known risks are accepted and written down:** the DevTools server has no password (see above), and Firefox allows one remote-debugging client per connection, not per browser.
 

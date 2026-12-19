@@ -23,6 +23,7 @@ export type Located = LocateResult & { desc: string; bcid: number };
 // While `watching`, `watcher` streams the tab's network and console resources into `net` and `con`; `off` stops that.
 export type Tab = {
   tabId: number; desc: string; bcid: number; timer?: ReturnType<typeof setTimeout>;
+  proc?: { pid: number; con: string }; // chrome console of the content process holding the top frame; dropped with the tab
   watching: boolean; net: NetLog; con: ReturnType<typeof createConsoleLog>; watcher?: string; off?: () => void;
 };
 
@@ -85,6 +86,27 @@ export function createGecko(open: () => Promise<Rdp>) {
   const evaluate = (s: { desc: string }, expression: string, ms = EVAL_MS) => use(async (r) => evalIn(r, await pageConsole(s.desc), expression, ms));
   // Chrome-privileged code in the parent process (cookies, screenshots, add-on install). Never returns page-controlled code's result.
   const chrome = (expression: string, ms = EVAL_MS) => use(async (r) => evalIn(r, await chromeConsole(r), expression, ms));
+
+  // Chrome-privileged code in the content process that hosts the tab's top frame (the only place trusted input can be sent
+  // from while the window is inactive). `body` runs with `w` = that frame's window. The process may change on navigation,
+  // so the target is asked every time and the process console is reused only while the pid stays.
+  const content = (s: Tab, body: string, ms = EVAL_MS) => use(async (r) => {
+    const t = (await r.request(s.desc, 'getTarget')).frame;
+    let proc = s.proc;
+    if (proc?.pid !== t.processID) {
+      s.proc = proc = undefined;
+      const p = ((await r.request('root', 'listProcesses')).processes ?? []).find((x: any) => x.id === t.processID);
+      if (!p) throw new Error(`the tab's content process ${t.processID} is gone; retry`);
+      s.proc = proc = { pid: t.processID, con: (await r.request(p.actor, 'getTarget')).process.consoleActor };
+    }
+    const con = proc!.con;
+    try {
+      return await evalIn(r, con, `(() => { let w; for (const x of Services.ww.getWindowEnumerator()) if (x.browsingContext?.id === ${Number(t.browsingContextID)}) w = x; if (!w) throw new Error('the tab window was not found in its process'); ${body} })()`, ms);
+    } catch (e) {
+      s.proc = undefined;
+      throw new Error(errMsg(e).replace(/^Error: /, ''));
+    }
+  });
 
   async function detach(tabId: number): Promise<void> {
     const s = tabs.get(tabId);
@@ -155,7 +177,7 @@ export function createGecko(open: () => Promise<Rdp>) {
     return { ...r, desc: hit.actor, bcid: hit.browsingContextID };
   }
 
-  return { locate, withTab, detach, request, on, use, evaluate, chrome, shutdown: end, tabs, cache };
+  return { locate, withTab, detach, request, on, use, evaluate, content, chrome, shutdown: end, tabs, cache };
 }
 export type Gecko = ReturnType<typeof createGecko>;
 

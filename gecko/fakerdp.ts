@@ -9,7 +9,7 @@ export type FakeTab = { actor: string; url: string; browsingContextID: number; i
 const grip = (v: any, n: number): any =>
   v === undefined ? { type: 'undefined' } : v === null ? { type: 'null' } : typeof v === 'object' || typeof v === 'function' ? { type: 'object', class: v?.constructor?.name ?? 'Object', actor: `obj${n}` } : v;
 
-export function fakeRdp(tabs: FakeTab[], chrome: Record<string, unknown> = {}, hooks: { navigateTo?: (t: FakeTab, p: any) => unknown } = {}) {
+export function fakeRdp(tabs: FakeTab[], chrome: Record<string, unknown> = {}, hooks: { navigateTo?: (t: FakeTab, p: any) => unknown; content?: Record<string, unknown> } = {}) {
   const ctxs = new Map<string, vm.Context>(); // console actor -> context
   const ctxOf = (con: string, page: Record<string, unknown>) => ctxs.get(con) ?? (ctxs.set(con, vm.createContext(page)), ctxs.get(con)!);
   const tabByCon = (con: string) => tabs.find((t) => `con:${t.actor}` === con);
@@ -24,14 +24,16 @@ export function fakeRdp(tabs: FakeTab[], chrome: Record<string, unknown> = {}, h
       calls.push([to, type, params]);
       if (to === 'root' && type === 'listTabs') return { from: to, tabs: tabs.map(({ page: _p, ...t }) => ({ title: '', selected: true, ...t })) };
       if (to === 'root' && type === 'getProcess') return { from: to, processDescriptor: { actor: 'pd0' } };
+      if (to === 'root' && type === 'listProcesses') return { from: to, processes: [{ actor: 'pd0', id: 0, isParent: true }, { actor: 'pd7', id: 7, isParent: false }] };
+      if (to === 'pd7') return { from: to, process: { consoleActor: 'con:content' } };
       if (to === 'pd0') return { from: to, process: { consoleActor: 'con:chrome' } };
       const tab = tabs.find((t) => t.actor === to);
-      if (tab && type === 'getTarget') return { from: to, frame: { consoleActor: `con:${to}` } };
+      if (tab && type === 'getTarget') return { from: to, frame: { consoleActor: `con:${to}`, processID: 7, browsingContextID: tab.browsingContextID } };
       if (tab && type === 'navigateTo') { await hooks.navigateTo?.(tab, params); return { from: to }; }
       if (type === 'substring') return { from: to, substring: longs.get(to)!.slice(params.start, params.end) };
       if (type === 'evaluateJSAsync') {
         const resultID = `r${++results}`;
-        const ctx = to === 'con:chrome' ? ctxOf(to, chrome) : ctxOf(to, tabByCon(to)?.page ?? {});
+        const ctx = to === 'con:chrome' ? ctxOf(to, chrome) : to === 'con:content' ? ctxOf(to, hooks.content ?? {}) : ctxOf(to, tabByCon(to)?.page ?? {});
         const emit = (packet: RdpPacket) => setImmediate(() => subs.filter((s) => s.type === 'evaluationResult').forEach((s) => s.fn(packet)));
         void (async () => {
           try {

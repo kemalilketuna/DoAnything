@@ -9,7 +9,7 @@ type Ask = (req: Omit<LocateRequest, 'id'>) => Promise<LocateResult>;
 const has = (ops: readonly string[], op: string) => ops.includes(op);
 
 // Each of these gets its own step of the move from WebDriver BiDi to the DevTools server; until then they say so.
-const NOT_YET = ['click', 'key', 'listeners', 'ax', 'sources', 'source'];
+const NOT_YET = ['listeners', 'ax', 'sources', 'source'];
 const COVERAGE = 'coverage is not available in Firefox/Zen (no debugger API)';
 
 // Devtools ops of the Gecko host: locate the tab through the extension, then run them over the DevTools server.

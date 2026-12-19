@@ -1,8 +1,9 @@
 import { checkNavUrl, NAV_TIMEOUT_ERROR, NAV_TIMEOUT_MS, noMatch, waitExpression, waitLimit } from '../shared/page.ts';
 import { unknownOp, type ExtensionRequest } from '../shared/protocol.ts';
+import { click, key } from './input.ts';
 import type { Gecko, Located, Tab } from './session.ts';
 
-type Req = Extract<ExtensionRequest, { op: 'type' | 'nav' | 'wait' }>;
+type Req = Extract<ExtensionRequest, { op: 'click' | 'key' | 'type' | 'nav' | 'wait' }>;
 
 // 0.5: insertText needs the caret at the end of a contenteditable.
 const TYPE = `function(t){this.focus();if(this.isContentEditable){const r=document.createRange();r.selectNodeContents(this);r.collapse(false);const s=getSelection();s.removeAllRanges();s.addRange(r)}document.execCommand('insertText',false,t);return typeof this.value==='string'?this.value:null}`;
@@ -31,6 +32,8 @@ async function wait(g: Gecko, s: Tab, selector: string, ms?: number): Promise<{ 
 export function handleActions(g: Gecko, req: Req, loc: Located): Promise<unknown> {
   return g.withTab(loc, (s) => {
     switch (req.op) {
+      case 'click': return click(g, s, req.selector);
+      case 'key': return key(g, s, req.key);
       case 'type': return type(g, s, req.selector, req.text);
       case 'nav': return nav(g, s, req.url);
       case 'wait': return wait(g, s, req.selector, req.ms);
