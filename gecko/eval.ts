@@ -1,5 +1,3 @@
-import crypto from 'node:crypto';
-import { errMsg } from '../shared/error.ts';
 import type { Rdp, RdpPacket } from './rdp.ts';
 
 // Evaluation through a console actor of the DevTools server: a tab's (page privileges) or the parent process's (chrome).
@@ -26,7 +24,7 @@ async function text(rdp: Rdp, v: any): Promise<string> {
 
 // One evaluateJSAsync: the ack carries a resultID, the answer comes as an `evaluationResult` event of the console.
 // Returns the raw result (a primitive, or a grip such as {type:'undefined'}); a thrown error becomes an Error.
-export async function evalRaw(rdp: Rdp, con: string, source: string, ms = EVAL_MS): Promise<any> {
+export async function evalRaw(rdp: Rdp, con: string, source: string, ms = EVAL_MS, extra: object = {}): Promise<any> {
   const early = new Map<string, RdpPacket>(); // a result may arrive in the same chunk as its ack
   let want: string | undefined;
   let done!: (p: RdpPacket) => void;
@@ -37,8 +35,9 @@ export async function evalRaw(rdp: Rdp, con: string, source: string, ms = EVAL_M
   });
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    want = (await rdp.request(con, 'evaluateJSAsync', { text: source }, ms)).resultID;
+    want = (await rdp.request(con, 'evaluateJSAsync', { text: source, ...extra }, ms)).resultID;
     const p = early.get(want!) ?? (await Promise.race([answer, new Promise<never>((_, no) => (timer = setTimeout(() => no(new Error(`evaluation timed out after ${ms} ms`)), ms)))]));
+    if (p.topLevelAwaitRejected) throw new Error('evaluation rejected without a message');
     if (p.hasException) throw new Error(String(p.exceptionMessage ?? 'script error'));
     return p.result;
   } finally {
@@ -48,29 +47,15 @@ export async function evalRaw(rdp: Rdp, con: string, source: string, ms = EVAL_M
 }
 
 // The value of a JS expression, as `da eval` gives it: JSON-able values come back as is, undefined as undefined, a thrown
-// error as an Error ("TypeError: x is not a function"). Promises are awaited. The page runs the expression as a job and
-// parks the outcome in a slot (devtools evaluation has no top-level await); we poll the slot, then delete it.
+// error as an Error ("TypeError: x is not a function"). Promises are awaited: the console actor awaits an async IIFE
+// when `mapped.await` is set, so nothing is left in the page. The IIFE catches itself, because a rejection reaches us
+// as `topLevelAwaitRejected` with no message.
 export async function evalIn(rdp: Rdp, con: string, expression: string, ms = EVAL_MS): Promise<unknown> {
-  const end = Date.now() + ms;
-  const slot = `globalThis[Symbol.for(${JSON.stringify(`doanything.eval.${crypto.randomUUID()}`)})]`;
-  const run = `(() => { const o = ${slot} = {}; Promise.resolve().then(() => (${expression}\n)).then((v) => { o.v = v === undefined ? undefined : JSON.stringify(v); o.d = 1; }).catch((e) => { o.e = String(e); o.d = 1; }); })()`;
-  const read = `(() => { const o = ${slot}; if (!o || !o.d) return 0; delete ${slot}; return JSON.stringify(o); })()`;
-  await evalRaw(rdp, con, run, ms);
-  try {
-    for (let wait = 5; ; wait = Math.min(wait * 2, 100)) {
-      const r = await evalRaw(rdp, con, read, Math.max(1000, end - Date.now()));
-      if (r !== 0) {
-        const o = JSON.parse(await text(rdp, r));
-        if (o.e !== undefined) throw new Error(o.e);
-        return o.v === undefined ? undefined : JSON.parse(o.v);
-      }
-      if (Date.now() + wait > end) throw new Error(`evaluation timed out after ${ms} ms`);
-      await new Promise((r) => setTimeout(r, wait));
-    }
-  } catch (e) {
-    await evalRaw(rdp, con, `delete ${slot}`, 2000).catch(() => {});
-    throw e instanceof Error ? e : new Error(errMsg(e));
-  }
+  const run = `(async () => { try { const v = await (${expression}\n); return JSON.stringify({ v: v === undefined ? undefined : JSON.stringify(v) }); } catch (e) { return JSON.stringify({ e: String(e) }); } })()`;
+  const r = await evalRaw(rdp, con, run, ms, { mapped: { await: true } });
+  const o = JSON.parse(await text(rdp, r));
+  if (o.e !== undefined) throw new Error(o.e);
+  return o.v === undefined ? undefined : JSON.parse(o.v);
 }
 
 // A string result of a plain (synchronous) expression; undefined for anything else.

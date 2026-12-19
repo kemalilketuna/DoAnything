@@ -32,15 +32,17 @@ export function fakeRdp(tabs: FakeTab[], chrome: Record<string, unknown> = {}, h
       if (type === 'evaluateJSAsync') {
         const resultID = `r${++results}`;
         const ctx = to === 'con:chrome' ? ctxOf(to, chrome) : ctxOf(to, tabByCon(to)?.page ?? {});
-        let packet: RdpPacket;
-        try {
-          let v = vm.runInContext(params.text, ctx);
-          if (typeof v === 'string' && v.length > 10_000) { const actor = `ls${++objs}`; longs.set(actor, v); v = { type: 'longString', length: v.length, initial: v.slice(0, 1000), actor }; } else v = grip(v, ++objs);
-          packet = { from: to, type: 'evaluationResult', resultID, hasException: false, result: v };
-        } catch (e: any) {
-          packet = { from: to, type: 'evaluationResult', resultID, hasException: true, exceptionMessage: `${e?.name}: ${e?.message}` };
-        }
-        setImmediate(() => subs.filter((s) => s.type === 'evaluationResult').forEach((s) => s.fn(packet)));
+        const emit = (packet: RdpPacket) => setImmediate(() => subs.filter((s) => s.type === 'evaluationResult').forEach((s) => s.fn(packet)));
+        void (async () => {
+          try {
+            let v = vm.runInContext(params.text, ctx);
+            if (params.mapped?.await) v = await v; // the console actor awaits an async IIFE
+            if (typeof v === 'string' && v.length > 10_000) { const actor = `ls${++objs}`; longs.set(actor, v); v = { type: 'longString', length: v.length, initial: v.slice(0, 1000), actor }; } else v = grip(v, ++objs);
+            emit({ from: to, type: 'evaluationResult', resultID, hasException: false, result: v });
+          } catch (e: any) {
+            emit({ from: to, type: 'evaluationResult', resultID, hasException: true, exceptionMessage: `${e?.name}: ${e?.message}` });
+          }
+        })();
         return { from: to, resultID };
       }
       throw new Error(`fake rdp: unexpected ${type} to ${to}`);
