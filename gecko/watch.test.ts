@@ -148,3 +148,27 @@ test('har: valid HAR with headers, request body and a response body read in boun
   assert.ok(f.calls.filter((c) => c[1] === 'substring').every((c) => c[2].end - c[2].start <= 4 * 1024 * 1024 && c[2].end <= 100_001));
   await g.shutdown();
 });
+
+test('redirects are linked by Location, also with concurrent requests in between; req skips the body of the hop', async () => {
+  const f = fake();
+  const orig = f.rdp.request;
+  f.rdp.request = async (to, type, p, ms) => {
+    if (type === 'watchResources') {
+      setImmediate(() => {
+        const ev = (actor: string, id: number, url: string) => ({ actor, resourceId: id, method: 'GET', url, cause: { type: 'fetch' }, timeStamp: id });
+        f.emit({ from: 'w1', type: 'resources-available-array', array: [['network-event', [ev('r1', 1, 'http://h/redir'), ev('o1', 2, 'http://h/other'), ev('t1', 3, 'http://h/echo?via=redir')]]] });
+        f.emit({ from: 'w1', type: 'resources-updated-array', array: [['network-event', [{ resourceId: 1, resourceUpdates: { status: '302', isRedirect: true } }, { resourceId: 3, resourceUpdates: { status: '200' } }]]] });
+      });
+      return { from: to };
+    }
+    if (to === 'r1' && type === 'getResponseHeaders') return { from: to, headers: [{ name: 'Location', value: '/echo?via=redir' }] };
+    return orig(to, type, p, ms);
+  };
+  const g = createGecko(async () => f.rdp);
+  await run(g, 'watch');
+  await sleep(10);
+  const out = await run(g, 'req', { n: 1 }) as string;
+  assert.match(out, /response body:\n\(body no longer available\)/);
+  assert.deepEqual(g.tabs.get(7)!.net.entries().map((e) => e.redirectTo), [3, undefined, undefined]);
+  await g.shutdown();
+});

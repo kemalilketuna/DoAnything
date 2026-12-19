@@ -87,6 +87,23 @@ async function hydrate(g: Gecko, e: NetEntry): Promise<void> {
   }
   await Promise.allSettled(tasks);
 }
+// A redirect response points (Location) at a later request for that URL; concurrent requests make "the next one" a wrong guess.
+export function linkRedirects(entries: NetEntry[]): void {
+  const taken = new Set(entries.map((e) => e.redirectTo));
+  for (const e of entries) {
+    const loc = e.resHeaders && Object.entries(e.resHeaders).find(([k]) => k.toLowerCase() === 'location')?.[1];
+    if (!e.status || e.status < 300 || e.status > 399 || !loc || e.redirectTo) continue;
+    let to: string;
+    try { to = new URL(loc, e.url).href; } catch { continue; }
+    const next = entries.find((x) => x.n > e.n && !taken.has(x.n) && x.url === to);
+    if (next) ((e.redirectTo = next.n), taken.add(next.n));
+  }
+}
+// Redirect responses are the only ones whose headers `req` needs besides its own entry's: Location ties them to their target.
+async function redirects(g: Gecko, entries: NetEntry[]): Promise<void> {
+  await Promise.all(entries.filter((e) => e.status && e.status >= 300 && e.status < 400 && !e.resHeaders).map((e) => hydrate(g, e)));
+  linkRedirects(entries);
+}
 const hasResponse = (e: NetEntry) => !e.error && (e.status !== undefined || e.end !== undefined);
 
 export async function handleWatch(g: Gecko, req: Req, loc: Located): Promise<unknown> {
@@ -109,6 +126,7 @@ export async function handleWatch(g: Gecko, req: Req, loc: Located): Promise<unk
     if (req.op === 'req') {
       const e = requestEntry(s.net, req.n, tabId);
       await hydrate(g, e);
+      await redirects(g, s.net.entries());
       let body: string | undefined;
       if (hasResponse(e)) {
         const r = e.redirectTo ? null : await responseBody(g, e).catch((err) => ({ err: errMsg(err) }));
@@ -119,6 +137,7 @@ export async function handleWatch(g: Gecko, req: Req, loc: Located): Promise<unk
     // har
     const entries = s.net.entries();
     await Promise.all(entries.map((e) => hydrate(g, e)));
+    linkRedirects(entries);
     const bodies = await harBodies(entries, (e) => !e.redirectTo, (e) => responseBody(g, e, true));
     return buildHar(entries, { raw: req.raw, bodies });
   });

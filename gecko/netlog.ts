@@ -27,7 +27,6 @@ export function headerRecord(list: unknown): Record<string, string> {
 export function createRdpNetLog(max = NET_MAX): NetLog {
   let list: NetEntry[] = [];
   let byId = new Map<string, NetEntry>(); // resourceId
-  let redirect: NetEntry | undefined; // last entry that said isRedirect: the next request is its target
   let counter = 0;
 
   const handlers: Record<string, (p: P) => void> = {
@@ -44,7 +43,6 @@ export function createRdpNetLog(max = NET_MAX): NetLog {
         const old = list.shift()!;
         for (const [k, v] of byId) if (v === old) byId.delete(k);
       }
-      if (redirect) ((redirect.redirectTo = entry.n), (redirect = undefined));
     },
     updated(p) {
       const e = byId.get(String(p.resourceId));
@@ -58,11 +56,11 @@ export function createRdpNetLog(max = NET_MAX): NetLog {
       if (str(u.httpVersion)) e.protocol = u.httpVersion;
       const size = num(u.transferredSize) ?? num(u.contentSize);
       if (size !== undefined) e.size = size;
-      if (u.isRedirect) redirect = e;
       const total = num(u.totalTime);
       if (total !== undefined) e.end = e.start + total / 1000;
-      const blocked = num(u.blockedReason);
-      if (blocked) e.error = `blocked (reason ${blocked})`;
+      // blockedReason: 0 when fine, an error name for a failed request (NS_ERROR_UNKNOWN_HOST), a number for a content block
+      const blocked = typeof u.blockedReason === 'string' && u.blockedReason ? u.blockedReason : num(u.blockedReason) ? `blocked (reason ${u.blockedReason})` : undefined;
+      if (blocked) e.error = blocked;
       if (u.responseEndAvailable || blocked) e.end ??= Date.now() / 1000;
     },
   };
@@ -77,7 +75,6 @@ export function createRdpNetLog(max = NET_MAX): NetLog {
     clear() {
       list = [];
       byId = new Map();
-      redirect = undefined;
     },
   };
 }

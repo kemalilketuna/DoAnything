@@ -47,17 +47,15 @@ test('detail and HAR show the request body once it is attached', () => {
   assert.equal(har.log.entries[0].startedDateTime, '2026-12-19T21:41:48.479Z');
 });
 
-test('redirect: the request after an isRedirect response is its target', () => {
+test('failed request (real DNS failure packets): ERR row with the Gecko error name', () => {
   const l = createRdpNetLog();
-  l.handle('available', { ...doc, url: 'http://a/redir' });
-  l.handle('updated', upd(23622320131, { status: '302', isRedirect: true, totalTime: 3 }));
-  l.handle('available', { ...post, url: 'http://a/api' });
-  const [a, b] = l.entries();
-  assert.deepEqual([a!.status, a!.redirectTo, b!.n], [302, 2, 2]);
-  assert.equal(b!.redirectTo, undefined);
+  l.handle('available', post);
+  l.handle('updated', upd(34, { totalTime: 27, eventTimingsAvailable: true, contentSize: 0, transferredSize: 0, mimeType: '' }));
+  l.handle('updated', upd(34, { extension: {}, blockedReason: 'NS_ERROR_UNKNOWN_HOST', truncated: false, responseEndAvailable: true }));
+  assert.match(formatDetail(l.get(1)!), /status: NS_ERROR_UNKNOWN_HOST/);
 });
 
-test('blocked request: ERR row with the reason', () => {
+test('blocked by content policy: ERR row with the reason', () => {
   const l = createRdpNetLog();
   l.handle('available', post);
   l.handle('updated', upd(34, { blockedReason: 2001 }));
