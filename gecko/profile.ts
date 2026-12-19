@@ -34,6 +34,10 @@ export type Prefs = Record<string, boolean | string | number>;
 
 export const userPrefs = ({ allowUnsigned }: { allowUnsigned: boolean }): Prefs => ({
   'remote.prefs.recommended': false,
+  // --start-debugger-server refuses to start without the first two; the third skips a prompt on every connection.
+  'devtools.debugger.remote-enabled': true,
+  'devtools.chrome.enabled': true,
+  'devtools.debugger.prompt-connection': false,
   ...(allowUnsigned ? { 'xpinstall.signatures.required': false } : {}),
 });
 
