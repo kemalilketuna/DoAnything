@@ -2,7 +2,7 @@ import { ONE_SHOT_MS, WATCH_MS } from '../shared/protocol.ts';
 import type { LocateResult } from '../shared/protocol.ts';
 import { APPS, type App } from './apps.ts';
 import { readConfig, targetFor } from './config.ts';
-import { chromeConsole, evalIn, evalRaw, evalString, EVAL_MS } from './eval.ts';
+import { chromeConsole, evalIn, evalRaw, evalString, finite, EVAL_MS } from './eval.ts';
 import { checkListener, checkSocket, sockHolders, lsofListeners, statSock } from './listener.ts';
 import { connectRdp, RdpRefused, type Rdp, type RdpPacket } from './rdp.ts';
 import { errMsg } from '../shared/error.ts';
@@ -101,7 +101,7 @@ export function createGecko(open: () => Promise<Rdp>) {
     }
     const con = proc!.con;
     try {
-      return await evalIn(r, con, `(() => { let w; for (const x of Services.ww.getWindowEnumerator()) if (x.browsingContext?.id === ${Number(t.browsingContextID)}) w = x; if (!w) throw new Error('the tab window was not found in its process'); ${body} })()`, ms);
+      return await evalIn(r, con, `(() => { let w; for (const x of Services.ww.getWindowEnumerator()) if (x.browsingContext?.id === ${finite(t.browsingContextID)}) w = x; if (!w) throw new Error('the tab window was not found in its process'); ${body} })()`, ms);
     } catch (e) {
       s.proc = undefined;
       throw new Error(errMsg(e).replace(/^Error: /, ''));

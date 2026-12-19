@@ -1,5 +1,6 @@
 import { inspectReport, PAGE_INFO } from '../shared/page.ts';
 import { unknownOp, type ExtensionRequest } from '../shared/protocol.ts';
+import { finite } from './eval.ts';
 import type { Gecko, Located, Tab } from './session.ts';
 
 type Req = Extract<ExtensionRequest, { op: 'inspect' | 'shot' }>;
@@ -15,7 +16,7 @@ const PAGE = `(() => {
 // Cookie names, domains and flags of the tab's container for the frame hosts. Chrome code, so it filters before anything
 // leaves the browser: values are never read into the result.
 const cookiesOf = (bcid: number, hosts: string[]) => `(() => {
-  const uc = BrowsingContext.get(${bcid})?.originAttributes?.userContextId ?? 0, hosts = ${JSON.stringify(hosts)};
+  const uc = BrowsingContext.get(${finite(bcid)})?.originAttributes?.userContextId ?? 0, hosts = ${JSON.stringify(hosts)};
   const out = [];
   for (const c of Services.cookies.cookies) {
     const d = c.host.replace(/^\\./, '');
@@ -38,9 +39,9 @@ async function inspect(g: Gecko, s: Tab): Promise<string> {
 // visible window, and sees the page as laid out. The canvas is the hidden window's, so nothing flashes on screen.
 const MAX_PIXELS = 50_000_000;
 const snapshot = (bcid: number, w: number, h: number, scale: number) => `(async () => {
-  const wg = BrowsingContext.get(${bcid})?.currentWindowGlobal;
+  const wg = BrowsingContext.get(${finite(bcid)})?.currentWindowGlobal;
   if (!wg) throw new Error('the tab has no page to capture');
-  const bmp = await wg.drawSnapshot(new DOMRect(0, 0, ${w}, ${h}), ${scale}, 'rgb(255,255,255)');
+  const bmp = await wg.drawSnapshot(new DOMRect(0, 0, ${finite(w)}, ${finite(h)}), ${finite(scale)}, 'rgb(255,255,255)');
   const c = Services.appShell.hiddenDOMWindow.document.createElementNS('http://www.w3.org/1999/xhtml', 'canvas');
   c.width = bmp.width; c.height = bmp.height;
   c.getContext('2d').drawImage(bmp, 0, 0);
@@ -50,6 +51,7 @@ const snapshot = (bcid: number, w: number, h: number, scale: number) => `(async 
 
 async function shot(g: Gecko, s: Tab): Promise<string> {
   const v = await g.evaluate(s, '({ w: innerWidth, h: innerHeight, dpr: devicePixelRatio })') as { w: number; h: number; dpr: number };
+  [v.w, v.h, v.dpr].forEach(finite);
   if (!(v.w > 0 && v.h > 0)) throw new Error('the tab has no visible area to capture');
   const scale = v.w * v.h * v.dpr * v.dpr <= MAX_PIXELS ? v.dpr : 1;
   if (v.w * v.h * scale * scale > MAX_PIXELS) throw new Error(`the page is too large to capture (${v.w}x${v.h})`);

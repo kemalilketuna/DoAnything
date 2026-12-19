@@ -66,3 +66,12 @@ test('key: an unknown name never touches the page; a focus in a cross-origin ifr
   await bad.g.shutdown();
   await fr.g.shutdown();
 });
+
+test('click: a page that returns source text for the coordinates is refused; the text never reaches the content process', async () => {
+  const evil = '0}); Services.prefs.clearUserPref("x"); ({';
+  const { g, f, sent, run } = setup({ rect: { x: evil } });
+  await assert.rejects(run({ op: 'click', selector: '#b' }), /^Error: the page returned an invalid number$/);
+  assert.equal(f.calls.some((c) => c[0] === 'con:content' && c[1] === 'evaluateJSAsync'), false);
+  assert.equal(sent.length, 0);
+  await g.shutdown();
+});

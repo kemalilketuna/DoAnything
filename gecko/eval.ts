@@ -12,6 +12,13 @@ export async function chromeConsole(rdp: Rdp): Promise<string> {
   return process.consoleActor;
 }
 
+// Chrome-privileged code is built from text: a number put into it must be a real number, or a page that controls the
+// value (it can override getBoundingClientRect, JSON, ...) could return source text and run it with system privileges.
+export function finite(n: unknown): number {
+  if (typeof n !== 'number' || !Number.isFinite(n)) throw new Error('the page returned an invalid number');
+  return n;
+}
+
 // One string grip's text; the server sends strings over ~10000 chars as a longString actor read in pieces.
 // Over `max` chars it throws, or with `clip` gives the first `max`.
 export async function gripText(rdp: Rdp, v: any, max = MAX_RESULT, clip = false): Promise<string> {

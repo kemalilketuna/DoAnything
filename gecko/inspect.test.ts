@@ -61,3 +61,11 @@ test('shot: no area, an oversized page, or a tab without a page are clear errors
   const none = setup({ DOMRect: class {}, BrowsingContext: { get: () => ({ currentWindowGlobal: null }) } }, { innerWidth: 10, innerHeight: 10, devicePixelRatio: 1 });
   await assert.rejects(none.run({ op: 'shot' }), /the tab has no page to capture/);
 });
+
+test('shot: a page that returns source text for its size is refused; the text never reaches the chrome console', async () => {
+  const evil = '1}); Services.prefs.clearUserPref("x"); ({';
+  const { g, f, run } = setup({}, { innerWidth: evil, innerHeight: 10, devicePixelRatio: 1 });
+  await assert.rejects(run({ op: 'shot' }), /^Error: the page returned an invalid number$/);
+  assert.equal(f.calls.some((c) => c[0] === 'con:chrome' && c[1] === 'evaluateJSAsync'), false);
+  await g.shutdown();
+});

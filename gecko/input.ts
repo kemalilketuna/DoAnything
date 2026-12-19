@@ -1,5 +1,6 @@
 import { keySpec } from '../shared/keys.ts';
 import { clickedAt, covered, HIT, noBox, noMatch } from '../shared/page.ts';
+import { finite } from './eval.ts';
 import type { Gecko, Tab } from './session.ts';
 
 // Trusted input without an OS event: chrome code in the content process of the tab's top frame hands events to the
@@ -12,12 +13,13 @@ export async function click(g: Gecko, s: Tab, selector: string): Promise<string>
   const sel = JSON.stringify(selector);
   const box = await g.evaluate(s, `(() => { const el = document.querySelector(${sel}); if (!el) return null; const b = (${RECT}).call(el); b.hit = b.w > 0 && b.h > 0 ? (${HIT}).call(el, b.x, b.y) : ''; return b; })()`) as { x: number; y: number; w: number; h: number; hit: string } | null;
   if (!box) throw new Error(noMatch(selector));
-  if (!(box.w > 0 && box.h > 0)) throw new Error(noBox(selector));
-  if (box.hit) throw new Error(covered(selector, box.x, box.y, box.hit));
+  const [x, y, bw, bh] = [box.x, box.y, box.w, box.h].map(finite) as [number, number, number, number]; // page-made: validated before it reaches chrome code
+  if (!(bw > 0 && bh > 0)) throw new Error(noBox(selector));
+  if (box.hit) throw new Error(covered(selector, x, y, String(box.hit)));
   // pointerdown, mousedown, pointerup, mouseup: the browser synthesizes the click itself (sending one doubles it)
   const found = await g.content(s, `
     const el = w.document.querySelector(${sel}); if (!el) return false;
-    const o = { bubbles: true, cancelable: true, composed: true, view: w, clientX: ${box.x}, clientY: ${box.y}, button: 0, detail: 1 };
+    const o = { bubbles: true, cancelable: true, composed: true, view: w, clientX: ${x}, clientY: ${y}, button: 0, detail: 1 };
     const P = { pointerId: 1, pointerType: 'mouse', isPrimary: true };
     ${send("new w.PointerEvent('pointerdown', { ...o, ...P, buttons: 1 })")};
     ${send("new w.MouseEvent('mousedown', { ...o, buttons: 1 })")};
@@ -25,7 +27,7 @@ export async function click(g: Gecko, s: Tab, selector: string): Promise<string>
     ${send("new w.MouseEvent('mouseup', o)")};
     return true;`);
   if (!found) throw new Error(noMatch(selector));
-  return clickedAt(selector, box.x, box.y);
+  return clickedAt(selector, x, y);
 }
 
 export async function key(g: Gecko, s: Tab, name: string): Promise<string> {
