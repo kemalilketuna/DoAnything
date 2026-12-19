@@ -309,9 +309,9 @@ test('a gecko host locates devtools ops through the extension, forwards the rest
     assert.equal(r.code, 1);
     assert.match(r.err, /no tab matches "a.com"/);
     // an op not moved over yet answers on its own, without asking the extension
-    const net = await da(home, ['ax', 'a.com', '--browser', 'firefox']);
+    const net = await da(home, ['sources', 'a.com', '--browser', 'firefox']);
     assert.equal(net.code, 1);
-    assert.match(net.err, /ax is not available yet on Zen\/Firefox/);
+    assert.match(net.err, /sources is not available yet on Zen\/Firefox/);
     assert.equal(frames.filter((m) => m.op === 'locate').length, 1);
     const tabs = da(home, ['tabs', '--browser', 'firefox']);
     const t = await frame('tabs');
