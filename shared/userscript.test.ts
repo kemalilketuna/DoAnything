@@ -221,6 +221,9 @@ test('widens: each way a header gets more powerful, and no change', () => {
   assert.deepEqual(w(`${base}\n// @require https://x.com/l.js`), ['new @require https://x.com/l.js']);
   assert.deepEqual(w(`${base}\n// @resource r https://x.com/r.css`), ['new @resource https://x.com/r.css']);
   assert.deepEqual(w(`${base}\n// @world main`), ['@world main']);
+  assert.deepEqual(w(`${base}\n// @updateURL https://x.com/a.js`), ['@updateURL changed']);
+  assert.deepEqual(w(`${base}\n// @downloadURL https://x.com/a.js`), ['@downloadURL changed']);
+  assert.deepEqual(widens(m(`${base}\n// @downloadURL https://x.com/a.js`), m(`${base}\n// @downloadURL https://y.com/a.js`)), ['@downloadURL changed']);
   assert.deepEqual(widens(m(`${base}\n// @world main`), m(`${base}\n// @world main`)), []);
   assert.deepEqual(widens(m(`${base}\n// @world main`), m(base)), ['@world user']);
   assert.deepEqual(w(`${base}\n// @all-frames true`), ['now runs in frames']);
