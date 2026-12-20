@@ -16,7 +16,7 @@ const PREFIX = 'script:';
 const key = (id: string) => PREFIX + id;
 const size = (s: string) => new TextEncoder().encode(s).length;
 
-type VersionStore = { active: number; list: { n: number; note?: string; by?: string; at: string; code: string }[] };
+export type VersionStore = { active: number; list: { n: number; note?: string; by?: string; at: string; code: string }[] };
 type Rec = { code: string; enabled: boolean; files?: Record<string, string>; versions?: VersionStore };
 
 const meta = (v: VersionStore): Versions => ({ active: v.active, list: v.list.map(({ code: _, ...m }) => m) });
@@ -37,6 +37,16 @@ function checkFiles(code: string, files: Record<string, string> | undefined): vo
 function checkFile(name: string, text: string): void {
   if (!isLocalRequire(name)) throw new Error(`not a lib/ path: ${name}`);
   if (size(text) > MAX_FILE) throw new Error(`${name} over ${MAX_FILE} bytes`);
+}
+
+// Where a script imported from disk goes when `id` is taken: `<id>-imported`, then `<id>-imported-2`...; null if none is a valid id.
+export function importId(id: string, taken: ReadonlySet<string>): string | null {
+  for (let n = 1; n <= 99; n++) {
+    const c = `${id}-imported${n > 1 ? `-${n}` : ''}`;
+    if (!isValidId(c)) return null;
+    if (!taken.has(c)) return c;
+  }
+  return null;
 }
 
 export function makeStore(kv: Kv) {
@@ -68,6 +78,16 @@ export function makeStore(kv: Kv) {
 
   return {
     write,
+    // A whole record at once (the disk import): one storage write, so a script is there complete or not at all.
+    // A missing `@require lib/` file is allowed here: the script then shows its own error instead of being lost.
+    async putRecord(id: string, r: { code: string; enabled: boolean; files?: Record<string, string>; versions?: VersionStore }): Promise<void> {
+      checkId(id);
+      checkCode(r.code);
+      for (const [n, t] of Object.entries(r.files ?? {})) checkFile(n, t);
+      for (const x of r.versions?.list ?? []) checkCode(x.code);
+      if (r.versions && !r.versions.list.some((x) => x.n === r.versions!.active)) throw new Error('the active version is not in the list');
+      await put(id, { code: r.code, enabled: !!r.enabled, ...(r.files ? { files: r.files } : {}), ...(r.versions ? { versions: r.versions } : {}) });
+    },
     async writeFile(id: string, name: string, text: string): Promise<void> {
       const r = await must(id);
       checkFile(name, text);

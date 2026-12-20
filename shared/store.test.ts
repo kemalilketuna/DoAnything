@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { makeStore, MAX_FILE, type Kv } from './store.ts';
+import { importId, makeStore, MAX_FILE, type Kv } from './store.ts';
 
 const code = (n = 'x', extra = '') => `// ==UserScript==\n// @name ${n}\n// @match https://a.com/*\n${extra}// ==/UserScript==\nconsole.log(1)\n`;
 const mem = (): Kv & { m: Map<string, unknown> } => {
@@ -121,4 +121,27 @@ test('@require lib/x must name a file the script carries', async () => {
   // a version whose code needs a file the script does not have is refused
   await assert.rejects(s.newVersion('a', c), /@require lib\/u\.js/);
   assert.equal(await s.versions('a'), null);
+});
+
+test('putRecord stores a whole record at once, checked; a missing lib file does not lose the script', async () => {
+  const { s, kv } = fresh();
+  const v = { active: 2, list: [{ n: 1, at: 'a', code: code('one') }, { n: 2, at: 'b', note: 'n', by: 'me', code: code('two') }] };
+  await s.putRecord('a', { code: code('two'), enabled: false, files: { 'lib/u.js': '1' }, versions: v });
+  assert.deepEqual(kv.m.get('script:a'), { code: code('two'), enabled: false, files: { 'lib/u.js': '1' }, versions: v });
+  assert.deepEqual((await s.versions('a'))!.list.map((x) => x.n), [1, 2]);
+  await s.putRecord('b', { code: code('r', '// @require lib/gone.js\n'), enabled: true, files: {} }); // listed, shows its own error later
+  assert.equal((await s.read('b')).enabled, true);
+  await assert.rejects(s.putRecord('../x', { code: code(), enabled: true }), /invalid script id/);
+  await assert.rejects(s.putRecord('c', { code: 'nope', enabled: true }), /invalid script header/);
+  await assert.rejects(s.putRecord('c', { code: code(), enabled: true, files: { 'x.js': '1' } }), /not a lib\/ path/);
+  await assert.rejects(s.putRecord('c', { code: code(), enabled: true, versions: { active: 3, list: v.list } }), /active version/);
+  await assert.rejects(s.putRecord('c', { code: code(), enabled: true, versions: { active: 1, list: [{ n: 1, at: 'a', code: 'bad' }] } }), /invalid script header/);
+  assert.deepEqual((await s.list()).map((x) => x.id), ['a', 'b']); // nothing half-written
+});
+
+test('importId: -imported, then a number, always a valid id', () => {
+  assert.equal(importId('a', new Set(['a'])), 'a-imported');
+  assert.equal(importId('a', new Set(['a', 'a-imported'])), 'a-imported-2');
+  assert.equal(importId('a', new Set(['a', 'a-imported', 'a-imported-2'])), 'a-imported-3');
+  assert.equal(importId('x'.repeat(60), new Set()), null); // over 64 characters
 });
