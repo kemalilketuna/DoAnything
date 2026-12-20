@@ -115,7 +115,7 @@ const BP_BATCH = 100;
 
 async function coverage(s: CdpSession, action: 'start' | 'stop'): Promise<string> {
   if (action === 'start') {
-    if (s.cov) throw new Error('coverage is already running: run "da coverage start" first');
+    if (s.cov) throw new Error('coverage is already running: run "da coverage stop" first');
     const g = '__da' + [...crypto.getRandomValues(new Uint8Array(8))].map((b) => b.toString(16).padStart(2, '0')).join('');
     type Parsed = { url: string; startLine: number; startColumn: number; length: number };
     const scripts = new Map<string, Parsed>();
