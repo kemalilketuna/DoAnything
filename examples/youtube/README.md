@@ -5,6 +5,7 @@
 | `youtube-classic-font.user.js` | Brings back Roboto in place of YouTube's "YouTube Marquee" font. |
 | `youtube-download.user.js` | Download button next to Share: save a video, or part of it, as MP4, or audio as M4A. Gets the media as the VISIONOS client. |
 | `youtube-sabr.user.js` | The same downloader, but it gets the media through SABR, the web player's own streaming protocol. |
+| `youtube-shorts-autoscroll.user.js` | Moves to the next Short when the current one ends instead of replaying it. |
 
 Install one with `da write <id> <file>`. The downloaders load files from `lib/youtube/`, so copy that folder first: `cp -R lib/youtube ~/.doanything/lib/`. Run only one downloader at a time, because both add a Download button.
 
