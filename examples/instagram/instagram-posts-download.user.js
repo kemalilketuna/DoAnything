@@ -10,7 +10,7 @@
 // own "more posts" request (only the cursor changes), and fetches the media the page shows. Talks to instagram.com and its CDN only.
 // shortcut: needs the page's first grid request (Polaris* friendly names, X-FB-* headers); when Instagram renames them, look
 // again at the profile's /api/graphql requests (da watch + da net --grep graphql).
-const KEY = 'xdt_api__v1__feed__user_timeline_graphql_connection', REELS = 'xdt_api__v1__feed__reels_media';
+const KEY = 'xdt_api__v1__feed__user_timeline_graphql_connection', REELS = 'xdt_api__v1__feed__reels_media', CONN = `${REELS}__connection`;
 const RESERVED = new Set(['explore', 'reels', 'direct', 'accounts', 'stories', 'p', 'reel', 'tv', 'about', 'legal']);
 const objectURL = URL.createObjectURL.bind(URL); // the native one: Instagram replaces it with its own wrapper later
 const clock = (s) => `${s.toFixed(1)}s`; // mp4.js names times in its errors with it
@@ -26,8 +26,10 @@ const storyPage = () => {
   return u ? { user: u[1], name: u[1] } : null;
 };
 // Story reels by id (a user's pk, or highlight:<id>), from the page's requests and from the JSON a direct load embeds.
+// A direct load sends them as reels_media; opening one from the story tray, as the edges of reels_media__connection.
 const reels = new Map();
 const keepReels = (list) => { for (const r of list ?? []) if (r?.id && r.items) reels.set(r.id, r); };
+const keepData = (d) => { dig(d, REELS).forEach((x) => keepReels(x?.reels_media)); dig(d, CONN).forEach((x) => keepReels(x?.edges?.map((e) => e?.node))); };
 const dig = (o, k, out = []) => { if (o && typeof o === 'object') { if (k in o) out.push(o[k]); for (const v of Object.values(o)) dig(v, k, out); } return out; };
 
 // 1. Tap the grid requests: which profile (variables.username), which page (variables.after) and what came back.
@@ -37,7 +39,7 @@ let tpl = null;
 const reqs = new WeakMap();
 const take = (xhr, text) => {
   const q = reqs.get(xhr);
-  if (text?.includes(REELS)) try { keepReels(JSON.parse(text).data?.[REELS]?.reels_media); } catch {}
+  if (text?.includes(REELS)) try { keepData(JSON.parse(text).data); } catch {}
   if (!q?.body || !text?.includes(KEY)) return;
   const form = new URLSearchParams(q.body);
   if (!/^PolarisProfilePosts/.test(form.get('fb_api_req_friendly_name') ?? '')) return; // not hover cards and the like
@@ -215,7 +217,7 @@ css.textContent = `
 #da-ig-dl button.stop::before { display: none; }
 #da-ig-dl button.stop:hover { background: rgb(var(--ig-colors-button-secondary-background--hover, 219, 223, 228)); }
 #da-ig-dl :focus-visible { outline: 2px solid rgb(var(--ig-colors-button-primary-background, 74, 93, 249)); outline-offset: 2px; }
-#da-ig-dl output { font-size: 12px; line-height: 16px; text-align: center; color: rgb(var(--ig-secondary-text, 115, 115, 115)); }
+#da-ig-dl output { contain: inline-size; font-size: 12px; line-height: 16px; text-align: center; color: rgb(var(--ig-secondary-text, 115, 115, 115)); }
 #da-ig-dl.story output { padding: 0 8px 2px; }
 #da-ig-dl output:empty { display: none; }
 #da-ig-dl.story label { display: none; }`;
@@ -292,7 +294,7 @@ async function run(n, who) {
 // Every item of the reel being watched, oldest first as Instagram plays them: one file alone, more as a zip.
 async function runStories(sp) {
   for (const s of document.querySelectorAll('script[type="application/json"]'))
-    if (s.textContent.includes(REELS)) try { dig(JSON.parse(s.textContent), REELS).forEach((x) => keepReels(x?.reels_media)); } catch {}
+    if (s.textContent.includes(REELS)) try { keepData(JSON.parse(s.textContent)); } catch {}
   const reel = sp.key ? reels.get(sp.key) : [...reels.values()].find((r) => r.user?.username === sp.user && !String(r.id).startsWith('highlight:'));
   if (!reel?.items?.length) throw new Error('no story loaded yet: let it start playing, then try again');
   const base = (it) => `${new Date(it.taken_at * 1000).toISOString().slice(0, 19).replace(/:/g, '-')}_${it.pk}`;
