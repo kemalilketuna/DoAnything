@@ -1,5 +1,5 @@
 # Push a tag v<version> (matching extension/package.json) to build, sign the Firefox add-on and publish a release.
-# Needs repo secrets WEB_EXT_API_KEY and WEB_EXT_API_SECRET (addons.mozilla.org > Tools > Manage API Keys).
+# Needs WEB_EXT_API_KEY and WEB_EXT_API_SECRET as secrets of the "release" environment (addons.mozilla.org > Tools > Manage API Keys).
 name: release
 on:
   push:
