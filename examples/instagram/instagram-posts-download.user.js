@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name        Instagram posts and stories download
-// @description Downloads the newest N posts of an Instagram profile, or the story being watched, as one zip with a JSON record of each post or story
+// @description Downloads the newest N posts of an Instagram profile, the post on screen, or the story being watched, as one zip with a JSON record of each post or story
 // @match       https://www.instagram.com/*
 // @run-at      document-start
 // @world       main
@@ -11,6 +11,7 @@
 // shortcut: needs the page's first grid request (Polaris* friendly names, X-FB-* headers); when Instagram renames them, look
 // again at the profile's /api/graphql requests (da watch + da net --grep graphql).
 const KEY = 'xdt_api__v1__feed__user_timeline_graphql_connection', REELS = 'xdt_api__v1__feed__reels_media', CONN = `${REELS}__connection`;
+const POST = 'xdt_api__v1__media__shortcode__web_info', CLIPS = 'xdt_api__v1__clips__home__connection_v2';
 const RESERVED = new Set(['explore', 'reels', 'direct', 'accounts', 'stories', 'p', 'reel', 'tv', 'about', 'legal']);
 const objectURL = URL.createObjectURL.bind(URL); // the native one: Instagram replaces it with its own wrapper later
 const clock = (s) => `${s.toFixed(1)}s`; // mp4.js names times in its errors with it
@@ -25,12 +26,23 @@ const storyPage = () => {
   const u = location.pathname.match(/^\/stories\/([\w.]+)(?:\/(\d+))?/);
   return u ? { user: u[1], name: u[1], item: u[2] } : null;
 };
+// The post on screen, on its own page or over the grid: /p/<code>/, /<user>/p/<code>/, /reel/<code>/ or /reels/<code>/ (where /reel/ leads).
+const postCode = () => location.pathname.match(/^\/(?:[\w.]+\/)?(?:p|reels?)\/(?!audio\/)([\w-]+)/)?.[1] ?? null;
 // Story reels by id (a user's pk, or highlight:<id>), from the page's requests and from the JSON a direct load embeds.
 // A direct load sends them as reels_media; opening one from the story tray, as the edges of reels_media__connection.
-const reels = new Map();
+// Posts opened on their own (shortcode web_info, by code) come the same two ways; reels in the /reels/ viewer, as the edges of clips__home.
+const reels = new Map(), opened = new Map();
 const keepReels = (list) => { for (const r of list ?? []) if (r?.id && r.items) reels.set(r.id, r); };
-const keepData = (d) => { dig(d, REELS).forEach((x) => keepReels(x?.reels_media)); dig(d, CONN).forEach((x) => keepReels(x?.edges?.map((e) => e?.node))); };
+const keepData = (d) => { dig(d, REELS).forEach((x) => keepReels(x?.reels_media)); dig(d, CONN).forEach((x) => keepReels(x?.edges?.map((e) => e?.node)));
+  dig(d, POST).forEach((x) => keepPosts(x?.items)); dig(d, CLIPS).forEach((x) => keepPosts(x?.edges?.map((e) => e?.node?.media))); };
+const keepPosts = (list) => { for (const p of list ?? []) if (p?.code) opened.set(p.code, p); };
 const dig = (o, k, out = []) => { if (o && typeof o === 'object') { if (k in o) out.push(o[k]); for (const v of Object.values(o)) dig(v, k, out); } return out; };
+const findReel = (sp) => sp.key ? reels.get(sp.key) : [...reels.values()].find((r) => r.user?.username === sp.user && !String(r.id).startsWith('highlight:'));
+// A direct load embeds the reel or post in the page's JSON: read it once it is needed.
+const scanPage = () => { for (const s of document.querySelectorAll('script[type="application/json"]'))
+  if ([REELS, POST, CLIPS].some((k) => s.textContent.includes(k))) try { keepData(JSON.parse(s.textContent)); } catch {} };
+const watchedReel = (sp) => findReel(sp) ?? (scanPage(), findReel(sp));
+const findPost = (code) => opened.get(code) ?? store.posts.get(code) ?? (scanPage(), opened.get(code));
 
 // 1. Tap the grid requests: which profile (variables.username), which page (variables.after) and what came back.
 // pages: after-cursor (null = first page) -> { end, more }; tpl: the page's own next-page request, replayed with another cursor.
@@ -39,7 +51,7 @@ let tpl = null;
 const reqs = new WeakMap();
 const take = (xhr, text) => {
   const q = reqs.get(xhr);
-  if (text?.includes(REELS)) try { keepData(JSON.parse(text).data); } catch {}
+  if ([REELS, POST, CLIPS].some((k) => text?.includes(k))) try { keepData(JSON.parse(text).data); show(); } catch {}
   if (!q?.body || !text?.includes(KEY)) return;
   const form = new URLSearchParams(q.body);
   if (!/^PolarisProfilePosts/.test(form.get('fb_api_req_friendly_name') ?? '')) return; // not hover cards and the like
@@ -213,7 +225,7 @@ css.textContent = `
 #da-ig-dl button::before { content: ''; width: 16px; height: 16px; background: currentColor; -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 4v11m-5-5 5 5 5-5M5 20h14'/%3E%3C/svg%3E") center / contain no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 4v11m-5-5 5 5 5-5M5 20h14'/%3E%3C/svg%3E") center / contain no-repeat; }
 #da-ig-dl button.all { background: rgb(var(--ig-colors-button-secondary-background, 239, 243, 245)); color: inherit; }
 #da-ig-dl button.all:hover { background: rgb(var(--ig-colors-button-secondary-background--hover, 219, 223, 228)); }
-#da-ig-dl:not(.story) button.all { display: none; }
+#da-ig-dl:not(.many) button.all { display: none; }
 #da-ig-dl.busy button:not(.stop) { opacity: .4; pointer-events: none; }
 #da-ig-dl button:hover { background: rgb(var(--ig-colors-button-primary-background--hover, 65, 80, 247)); }
 #da-ig-dl button.stop { background: rgb(var(--ig-colors-button-secondary-background, 239, 243, 245)); color: inherit; }
@@ -223,21 +235,26 @@ css.textContent = `
 #da-ig-dl :focus-visible { outline: 2px solid rgb(var(--ig-colors-button-primary-background, 74, 93, 249)); outline-offset: 2px; }
 #da-ig-dl output { contain: inline-size; font-variant-numeric: tabular-nums; font-size: 12px; line-height: 16px; text-align: center; color: rgb(var(--ig-secondary-text, 115, 115, 115)); }
 #da-ig-dl output:empty { display: none; }
-#da-ig-dl.story label { display: none; }`;
+#da-ig-dl:not([data-kind=grid]) label { display: none; }`;
 document.documentElement.append(css);
 const box = document.createElement('div');
 box.id = 'da-ig-dl';
 box.innerHTML = '<label>Last <input type="number" min="1" max="2000" value="50" aria-label="Number of posts"> posts</label><button type="button">Download zip</button><button type="button" class="all">All stories</button><output aria-live="polite"></output>';
 const [input, btn, all, status] = [box.querySelector('input'), box.querySelector('button'), box.querySelector('.all'), box.querySelector('output')];
 input.addEventListener('keydown', (e) => e.key === 'Enter' && btn.click(), { signal });
-// Posts on a profile; on a story, the one on screen or the whole reel being watched (no number to pick).
+// Posts on a profile; on a post, that one; on a story or a carousel, the one on screen or all of them (no number to pick).
 const show = () => {
-  const sp = storyPage();
-  box.classList.toggle('on', !!(profile() || sp));
+  const sp = storyPage(), code = postCode();
+  box.classList.toggle('on', !!(profile() || sp || code));
   if (box.classList.contains('busy')) return;
-  if (box.classList.contains('story') !== !!sp) status.textContent = ''; // the last result was for the other kind of page
-  box.classList.toggle('story', !!sp);
-  btn.textContent = sp ? 'This story' : 'Download zip';
+  const kind = sp ? 'story' : code ? 'post' : 'grid';
+  if (box.dataset.kind !== kind) status.textContent = ''; // the last result was for another kind of page
+  box.dataset.kind = kind;
+  const carousel = !sp && code && findPost(code)?.carousel_media?.length > 1;
+  // A reel of one: This story already saves it all; a reel not loaded yet still offers All stories.
+  box.classList.toggle('many', sp ? watchedReel(sp)?.items?.length !== 1 : !!carousel);
+  btn.textContent = sp ? 'This story' : carousel ? 'This photo' : code ? 'This post' : 'Download zip';
+  all.textContent = sp ? 'All stories' : 'All photos';
 };
 const mount = () => { document.body.append(box); show(); };
 document.body ? mount() : addEventListener('DOMContentLoaded', mount, { once: true, signal });
@@ -273,32 +290,65 @@ async function run(n, who) {
   let files = 0, failed = 0;
   for (const [i, p] of posts.entries()) {
     if (stop) break;
-    const items = p.carousel_media?.length ? p.carousel_media : [p];
-    const media = [];
-    for (const [j, m] of items.entries()) {
-      if (stop) break;
-      status.textContent = `${i + 1}/${posts.length} posts · ${files} files · ${mb(zip.size)}`;
-      const item = { index: j + 1, ...(await saveMedia(zip, who, `${day(p.taken_at)}_${p.code}_${String(j + 1).padStart(2, '0')}`, m, p.taken_at * 1000)) };
-      item.error ? failed++ : files++;
-      media.push(item);
-    }
-    record.push({
-      code: p.code, url: `https://www.instagram.com/p/${p.code}/`, taken_at: new Date(p.taken_at * 1000).toISOString(),
-      type: p.carousel_media?.length ? 'carousel' : p.video_versions?.length ? 'video' : 'photo', pinned: pinned(p),
-      owner: p.user?.username, coauthors: (p.coauthor_producers ?? []).map((u) => u.username),
-      caption: p.caption?.text ?? '', likes: p.like_count ?? null, comments: p.comment_count ?? null,
-      location: p.location?.name ?? null, tagged: (p.usertags?.in ?? []).map((t) => t.user?.username), media,
+    const post = await savePost(zip, who, p, (media) => {
+      status.textContent = `${i + 1}/${posts.length} posts · ${files + media.length} files · ${mb(zip.size)}`;
     });
+    for (const m of post.media) m.error ? failed++ : files++;
+    record.push(post);
   }
   await saveZip(zip, who, 'posts', { profile: who, saved_at: new Date().toISOString(), posts: record });
   status.textContent = `${record.length} posts · ${files} files · ${mb(zip.size)}${failed ? ` · ${failed} failed` : ''}${stop ? ' · stopped' : ''}`;
 }
 
+// Every photo and video of one post into the zip as <folder>/<day>_<code>_<nn>.<ext>, and its JSON record; tick(media so far) before each.
+async function savePost(zip, folder, p, tick) {
+  const media = [];
+  for (const [j, m] of (p.carousel_media?.length ? p.carousel_media : [p]).entries()) {
+    if (stop) break;
+    tick(media);
+    media.push({ index: j + 1, ...(await saveMedia(zip, folder, `${day(p.taken_at)}_${p.code}_${String(j + 1).padStart(2, '0')}`, m, p.taken_at * 1000)) });
+  }
+  return {
+    code: p.code, url: `https://www.instagram.com/p/${p.code}/`, taken_at: new Date(p.taken_at * 1000).toISOString(),
+    type: p.carousel_media?.length ? 'carousel' : p.video_versions?.length ? 'video' : 'photo', pinned: pinned(p),
+    owner: p.user?.username, coauthors: (p.coauthor_producers ?? []).map((u) => u.username),
+    caption: p.caption?.text ?? '', likes: p.like_count ?? null, comments: p.comment_count ?? null,
+    location: p.location?.name ?? null, tagged: (p.usertags?.in ?? []).map((t) => t.user?.username), media,
+  };
+}
+
+// One photo or video saved as the file itself, <folder>_<base>.<ext>; returns its size.
+async function saveAlone(folder, base, m, when) {
+  let blob;
+  const item = await saveMedia({ add: async (_, b) => void (blob = b) }, folder, base, m, when);
+  if (item.error) throw new Error(item.error);
+  saveBlob(blob, `${folder}_${item.file}`);
+  return blob.size;
+}
+
+// The post on screen: a photo or video as the file itself; of a carousel, the item on screen (one) the same way, or all as a zip with <code>.json.
+async function runPost(code, one) {
+  const p = findPost(code);
+  if (!p) throw new Error('post not loaded yet: reload the page, then try again');
+  const who = p.user?.username ?? 'instagram', alone = async (base, m) => {
+    status.textContent = `1 file · ${mb(await saveAlone(who, `${day(p.taken_at)}_${p.code}${base}`, m, p.taken_at * 1000))}`;
+  };
+  if (!p.carousel_media?.length) return alone('', p);
+  if (one) { // Instagram keeps the item on screen in the URL, as ?img_index=<n> from 1, on the post page and over the grid
+    const n = parseInt(new URLSearchParams(location.search).get('img_index'), 10) || 1;
+    if (!p.carousel_media[n - 1]) throw new Error(`no item ${n} in this post`);
+    return alone(`_${String(n).padStart(2, '0')}`, p.carousel_media[n - 1]);
+  }
+  const zip = makeZip();
+  const post = await savePost(zip, who, p, (media) => { status.textContent = `${media.length + 1}/${p.carousel_media.length} files · ${mb(zip.size)}`; });
+  await saveZip(zip, who, p.code, { saved_at: new Date().toISOString(), post });
+  const failed = post.media.filter((m) => m.error).length;
+  status.textContent = `${post.media.length} files · ${mb(zip.size)}${failed ? ` · ${failed} failed` : ''}${stop ? ' · stopped' : ''}`;
+}
+
 // The story on screen (one), or every item of the reel being watched, oldest first as Instagram plays them: one file alone, more as a zip.
 async function runStories(sp, one) {
-  for (const s of document.querySelectorAll('script[type="application/json"]'))
-    if (s.textContent.includes(REELS)) try { keepData(JSON.parse(s.textContent)); } catch {}
-  const reel = sp.key ? reels.get(sp.key) : [...reels.values()].find((r) => r.user?.username === sp.user && !String(r.id).startsWith('highlight:'));
+  const reel = watchedReel(sp);
   if (!reel?.items?.length) throw new Error('no story loaded yet: let it start playing, then try again');
   const base = (it) => `${new Date(it.taken_at * 1000).toISOString().slice(0, 19).replace(/:/g, '-')}_${it.pk}`;
   let items = reel.items;
@@ -310,14 +360,8 @@ async function runStories(sp, one) {
     if (!it) throw new Error('could not tell which story is on screen: go to the next one and back, then try again');
     items = [it];
   }
-  if (items.length === 1) { // one photo or video: the file itself, no zip
-    const it = items[0];
-    let blob;
-    const item = await saveMedia({ add: async (_, b) => void (blob = b) }, sp.name, base(it), it, it.taken_at * 1000);
-    if (item.error) throw new Error(item.error);
-    saveBlob(blob, `${sp.name}_${item.file}`);
-    return void (status.textContent = `1 story · ${mb(blob.size)}`);
-  }
+  if (items.length === 1) // one photo or video: the file itself, no zip
+    return void (status.textContent = `1 story · ${mb(await saveAlone(sp.name, base(items[0]), items[0], items[0].taken_at * 1000))}`);
   const zip = makeZip(), stories = [];
   let failed = 0;
   for (const [i, it] of items.entries()) {
@@ -344,14 +388,14 @@ const go = (b, one) => b.addEventListener('click', async () => {
   if (b.classList.contains('stop')) return void (stop = true);
   if (box.classList.contains('busy')) return; // the dimmed one, reached by keyboard
   const n = Math.max(1, Math.min(2000, parseInt(input.value, 10) || 0));
-  const who = profile(), sp = storyPage();
-  if (!who && !sp) return;
+  const who = profile(), sp = storyPage(), code = postCode();
+  if (!who && !sp && !code) return;
   const label = b.textContent;
   stop = false;
   b.textContent = 'Stop';
   b.classList.add('stop');
   box.classList.add('busy');
-  try { await (sp ? runStories(sp, one) : run(n, who)); } catch (e) { status.textContent = 'Error: ' + e.message; } finally {
+  try { await (sp ? runStories(sp, one) : code ? runPost(code, one) : run(n, who)); } catch (e) { status.textContent = 'Error: ' + e.message; } finally {
     b.textContent = label; b.classList.remove('stop'); box.classList.remove('busy'); show();
   }
 }, { signal });
