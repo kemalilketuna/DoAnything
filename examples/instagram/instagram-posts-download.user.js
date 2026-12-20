@@ -18,12 +18,12 @@ const profile = () => {
   const m = location.pathname.match(/^\/([\w.]+)\/?(?:reels\/|tagged\/)?$/);
   return m && !RESERVED.has(m[1]) ? m[1] : null;
 };
-// The story being watched: /stories/<user>/[<item>/] or /stories/highlights/<id>/.
+// The story being watched: /stories/<user>/[<item>/] or /stories/highlights/<id>/[<item>/].
 const storyPage = () => {
-  const h = location.pathname.match(/^\/stories\/highlights\/(\d+)/);
-  if (h) return { key: `highlight:${h[1]}`, name: `highlight_${h[1]}` };
-  const u = location.pathname.match(/^\/stories\/([\w.]+)/);
-  return u ? { user: u[1], name: u[1] } : null;
+  const h = location.pathname.match(/^\/stories\/highlights\/(\d+)(?:\/(\d+))?/);
+  if (h) return { key: `highlight:${h[1]}`, name: `highlight_${h[1]}`, item: h[2] };
+  const u = location.pathname.match(/^\/stories\/([\w.]+)(?:\/(\d+))?/);
+  return u ? { user: u[1], name: u[1], item: u[2] } : null;
 };
 // Story reels by id (a user's pk, or highlight:<id>), from the page's requests and from the JSON a direct load embeds.
 // A direct load sends them as reels_media; opening one from the story tray, as the edges of reels_media__connection.
@@ -200,8 +200,8 @@ css.textContent = `
   background: rgb(var(--ig-elevated-background, 255, 255, 255)); box-shadow: 0 4px 24px rgb(0 0 0 / .35);
   border: 1px solid rgb(var(--ig-elevated-separator, 219, 219, 219)); animation: da-ig-in .2s ease-out; }
 #da-ig-dl.on { display: flex; }
-#da-ig-dl.story { width: auto; padding: 6px; border-radius: 23px; }
 @keyframes da-ig-in { from { opacity: 0; transform: translateY(-8px); } }
+@keyframes da-ig-spin { to { transform: rotate(360deg); } }
 #da-ig-dl label { display: flex; align-items: center; justify-content: center; gap: 6px; height: 34px; border-radius: 10px; font-weight: 600; font-size: 13px;
   background: rgb(var(--ig-colors-button-secondary-background, 239, 243, 245)); }
 #da-ig-dl input { width: 46px; height: 24px; padding: 0 4px; box-sizing: border-box; border: 1px solid rgb(var(--ig-elevated-separator, 219, 219, 219));
@@ -211,30 +211,33 @@ css.textContent = `
   cursor: pointer; font-family: inherit; font-weight: 600; font-size: 13px;
   background: rgb(var(--ig-colors-button-primary-background, 74, 93, 249)); color: rgb(var(--ig-colors-button-primary-text, 255, 255, 255)); }
 #da-ig-dl button::before { content: ''; width: 16px; height: 16px; background: currentColor; -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 4v11m-5-5 5 5 5-5M5 20h14'/%3E%3C/svg%3E") center / contain no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 4v11m-5-5 5 5 5-5M5 20h14'/%3E%3C/svg%3E") center / contain no-repeat; }
-#da-ig-dl.story button { border-radius: 999px; }
+#da-ig-dl button.all { background: rgb(var(--ig-colors-button-secondary-background, 239, 243, 245)); color: inherit; }
+#da-ig-dl button.all:hover { background: rgb(var(--ig-colors-button-secondary-background--hover, 219, 223, 228)); }
+#da-ig-dl:not(.story) button.all { display: none; }
+#da-ig-dl.busy button:not(.stop) { opacity: .4; pointer-events: none; }
 #da-ig-dl button:hover { background: rgb(var(--ig-colors-button-primary-background--hover, 65, 80, 247)); }
 #da-ig-dl button.stop { background: rgb(var(--ig-colors-button-secondary-background, 239, 243, 245)); color: inherit; }
-#da-ig-dl button.stop::before { display: none; }
+#da-ig-dl button.stop::before { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%;
+  background: none; -webkit-mask: none; mask: none; animation: da-ig-spin .8s linear infinite; }
 #da-ig-dl button.stop:hover { background: rgb(var(--ig-colors-button-secondary-background--hover, 219, 223, 228)); }
 #da-ig-dl :focus-visible { outline: 2px solid rgb(var(--ig-colors-button-primary-background, 74, 93, 249)); outline-offset: 2px; }
-#da-ig-dl output { contain: inline-size; font-size: 12px; line-height: 16px; text-align: center; color: rgb(var(--ig-secondary-text, 115, 115, 115)); }
-#da-ig-dl.story output { padding: 0 8px 2px; }
+#da-ig-dl output { contain: inline-size; font-variant-numeric: tabular-nums; font-size: 12px; line-height: 16px; text-align: center; color: rgb(var(--ig-secondary-text, 115, 115, 115)); }
 #da-ig-dl output:empty { display: none; }
 #da-ig-dl.story label { display: none; }`;
 document.documentElement.append(css);
 const box = document.createElement('div');
 box.id = 'da-ig-dl';
-box.innerHTML = '<label>Last <input type="number" min="1" max="2000" value="50" aria-label="Number of posts"> posts</label><button type="button">Download zip</button><output aria-live="polite"></output>';
-const [input, btn, status] = [box.querySelector('input'), box.querySelector('button'), box.querySelector('output')];
+box.innerHTML = '<label>Last <input type="number" min="1" max="2000" value="50" aria-label="Number of posts"> posts</label><button type="button">Download zip</button><button type="button" class="all">All stories</button><output aria-live="polite"></output>';
+const [input, btn, all, status] = [box.querySelector('input'), box.querySelector('button'), box.querySelector('.all'), box.querySelector('output')];
 input.addEventListener('keydown', (e) => e.key === 'Enter' && btn.click(), { signal });
-// Posts on a profile; on a story, the whole reel being watched (no number to pick).
+// Posts on a profile; on a story, the one on screen or the whole reel being watched (no number to pick).
 const show = () => {
   const sp = storyPage();
   box.classList.toggle('on', !!(profile() || sp));
-  if (btn.classList.contains('stop')) return;
+  if (box.classList.contains('busy')) return;
   if (box.classList.contains('story') !== !!sp) status.textContent = ''; // the last result was for the other kind of page
   box.classList.toggle('story', !!sp);
-  btn.textContent = sp ? 'Download story' : 'Download zip';
+  btn.textContent = sp ? 'This story' : 'Download zip';
 };
 const mount = () => { document.body.append(box); show(); };
 document.body ? mount() : addEventListener('DOMContentLoaded', mount, { once: true, signal });
@@ -291,15 +294,24 @@ async function run(n, who) {
   status.textContent = `${record.length} posts · ${files} files · ${mb(zip.size)}${failed ? ` · ${failed} failed` : ''}${stop ? ' · stopped' : ''}`;
 }
 
-// Every item of the reel being watched, oldest first as Instagram plays them: one file alone, more as a zip.
-async function runStories(sp) {
+// The story on screen (one), or every item of the reel being watched, oldest first as Instagram plays them: one file alone, more as a zip.
+async function runStories(sp, one) {
   for (const s of document.querySelectorAll('script[type="application/json"]'))
     if (s.textContent.includes(REELS)) try { keepData(JSON.parse(s.textContent)); } catch {}
   const reel = sp.key ? reels.get(sp.key) : [...reels.values()].find((r) => r.user?.username === sp.user && !String(r.id).startsWith('highlight:'));
   if (!reel?.items?.length) throw new Error('no story loaded yet: let it start playing, then try again');
   const base = (it) => `${new Date(it.taken_at * 1000).toISOString().slice(0, 19).replace(/:/g, '-')}_${it.pk}`;
-  if (reel.items.length === 1) { // one photo or video: the file itself, no zip
-    const it = reel.items[0];
+  let items = reel.items;
+  if (one) { // its id is in the URL once Instagram moves past the first story; before that, the progress bar at the top
+    // has one segment per story, and only the playing one holds the moving fill.
+    const bar = [...document.querySelectorAll('div')].find((d) => { const h = d.getBoundingClientRect().height;
+      return h > 0 && h <= 4 && d.childElementCount === items.length && [...d.children].some((c) => c.firstElementChild); });
+    const it = sp.item ? items.find((x) => x.pk === sp.item) : bar && items[[...bar.children].findIndex((c) => c.firstElementChild)];
+    if (!it) throw new Error('could not tell which story is on screen: go to the next one and back, then try again');
+    items = [it];
+  }
+  if (items.length === 1) { // one photo or video: the file itself, no zip
+    const it = items[0];
     let blob;
     const item = await saveMedia({ add: async (_, b) => void (blob = b) }, sp.name, base(it), it, it.taken_at * 1000);
     if (item.error) throw new Error(item.error);
@@ -308,9 +320,9 @@ async function runStories(sp) {
   }
   const zip = makeZip(), stories = [];
   let failed = 0;
-  for (const [i, it] of reel.items.entries()) {
+  for (const [i, it] of items.entries()) {
     if (stop) break;
-    status.textContent = `${i + 1}/${reel.items.length} stories · ${mb(zip.size)}`;
+    status.textContent = `${i + 1}/${items.length} stories · ${mb(zip.size)}`;
     const item = await saveMedia(zip, sp.name, base(it), it, it.taken_at * 1000);
     if (item.error) failed++;
     stories.push({
@@ -327,14 +339,21 @@ async function runStories(sp) {
   status.textContent = `${stories.length} stories · ${mb(zip.size)}${failed ? ` · ${failed} failed` : ''}${stop ? ' · stopped' : ''}`;
 }
 
-btn.addEventListener('click', async () => {
-  if (btn.classList.contains('stop')) return void (stop = true);
+// While one runs, it becomes Stop with a spinner and the other button is dimmed (same size, so the card keeps its height).
+const go = (b, one) => b.addEventListener('click', async () => {
+  if (b.classList.contains('stop')) return void (stop = true);
+  if (box.classList.contains('busy')) return; // the dimmed one, reached by keyboard
   const n = Math.max(1, Math.min(2000, parseInt(input.value, 10) || 0));
   const who = profile(), sp = storyPage();
   if (!who && !sp) return;
-  const label = btn.textContent;
+  const label = b.textContent;
   stop = false;
-  btn.textContent = 'Stop';
-  btn.classList.add('stop');
-  try { await (sp ? runStories(sp) : run(n, who)); } catch (e) { status.textContent = 'Error: ' + e.message; } finally { btn.textContent = label; btn.classList.remove('stop'); }
+  b.textContent = 'Stop';
+  b.classList.add('stop');
+  box.classList.add('busy');
+  try { await (sp ? runStories(sp, one) : run(n, who)); } catch (e) { status.textContent = 'Error: ' + e.message; } finally {
+    b.textContent = label; b.classList.remove('stop'); box.classList.remove('busy'); show();
+  }
 }, { signal });
+go(btn, true);
+go(all, false);
