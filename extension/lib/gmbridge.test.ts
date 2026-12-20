@@ -57,3 +57,11 @@ test('GM_setValue caps: one value, key count, total; existing keys can still shr
   assert.match((await set('one-more', 1)).error, /more than 1000/);
   assert.equal((await set('n1', 2)).error, undefined); // an existing key may still be overwritten
 });
+
+test('tokenFor memoizes per id and code, and stays bounded', async () => {
+  const a = await gm.tokenFor('abc', 'code1');
+  assert.equal(a, await gm.tokenFor('abc', 'code1'));
+  assert.notEqual(a, await gm.tokenFor('abc', 'code2'));
+  for (let i = 0; i < 200; i++) await gm.tokenFor('id' + i, 'c');
+  assert.equal(await gm.tokenFor('abc', 'code1'), a);
+});

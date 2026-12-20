@@ -18,6 +18,8 @@ const UI_MAX_PER_MIN = 10;
 const VALUE_MAX_BYTES = 1024 * 1024;
 const VALUES_MAX_BYTES = 5 * 1024 * 1024;
 const VALUES_MAX_KEYS = 1000;
+// Remembered tokens, so a big script is not hashed in full on every GM_* call.
+const TOKEN_CACHE_MAX = 64;
 
 export function initGmBridge(getScripts: () => Promise<Status['scripts']>, hostRequest: (msg: Without<HostRequest, 'id'>, ms?: number) => Promise<unknown>, hostUp: () => boolean) {
   const uiTimes = new Map<string, number[]>();
@@ -30,7 +32,17 @@ export function initGmBridge(getScripts: () => Promise<Status['scripts']>, hostR
       return crypto.subtle.importKey('raw', new TextEncoder().encode(raw), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
     })());
   // Bound to the code: any save changes it, so an old instance's token stops working. Derived from stored state, so a restarted worker accepts the current code's token.
+  const tokens = new Map<string, { code: string; token: string }>();
   async function tokenFor(id: string, code: string): Promise<string> {
+    const hit = tokens.get(id);
+    if (hit?.code === code) return hit.token;
+    const token = await hmac(id, code);
+    tokens.delete(id);
+    tokens.set(id, { code, token });
+    if (tokens.size > TOKEN_CACHE_MAX) tokens.delete(tokens.keys().next().value!);
+    return token;
+  }
+  async function hmac(id: string, code: string): Promise<string> {
     const sig = await crypto.subtle.sign('HMAC', await key(), new TextEncoder().encode(`${id}\0${code}`));
     return [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, '0')).join('');
   }
