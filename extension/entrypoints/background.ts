@@ -26,10 +26,13 @@ import { readStatus, STATUS_KEY, writeUpdates } from '../lib/status.ts';
 import { allowEvent } from '../lib/ratelimit.ts';
 import type { Updates } from '../lib/status.ts';
 import type { Action } from '../lib/messages.ts';
+import { initSiteTheme, trustStorage } from '../lib/sitetheme.ts';
 
 const log = (...a: unknown[]) => console.warn('[da]', ...a);
 
 export default defineBackground(() => {
+  trustStorage(); // first, on every service worker start: before any content script can run
+  initSiteTheme();
   // ---- status for the UI (chrome.storage.session) ----
   let statusChain: Promise<unknown> = Promise.resolve();
   const patchStatus = (patch: Partial<Status>) => {

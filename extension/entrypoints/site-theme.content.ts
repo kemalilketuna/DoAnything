@@ -1,6 +1,6 @@
-// The site and the extension show one theme: this carries the choice between the site's localStorage and chrome.storage.local.
+// The site and the extension show one theme: this carries the choice between the site's localStorage and the background
 import { SITE_URL } from '../../shared/constants.ts';
-import { ICON_THEME_KEY, THEME_KEY } from '../lib/icon.ts';
+import { SITE_THEME_PORT } from '../lib/sitetheme.ts';
 
 const KEY = 'starlight-theme'; // site/src/components/ThemeToggle.astro
 
@@ -20,14 +20,13 @@ export default defineContentScript({
       // The site's toggle repaints on this event (it is otherwise only sent by other tabs).
       dispatchEvent(new StorageEvent('storage', { key: KEY }));
     };
+    const port = chrome.runtime.connect({ name: SITE_THEME_PORT });
     const save = () => {
       const v = choice();
-      if (!v) return;
-      void chrome.storage.local.set({ [THEME_KEY]: v, [ICON_THEME_KEY]: document.documentElement.dataset.theme === 'light' ? 'light' : 'dark' });
+      if (v) port.postMessage({ theme: v, icon: document.documentElement.dataset.theme === 'light' ? 'light' : 'dark' });
     };
     // The extension's choice wins; with none yet, the site's becomes it.
-    void chrome.storage.local.get(THEME_KEY).then((r) => (r[THEME_KEY] ? show(r[THEME_KEY]) : save()));
-    chrome.storage.onChanged.addListener((c, area) => area === 'local' && THEME_KEY in c && show(c[THEME_KEY].newValue));
+    port.onMessage.addListener((m: { theme: unknown }) => (m.theme ? show(m.theme) : save()));
     addEventListener('da-theme', save); // the site's toggle was clicked
   },
 });
