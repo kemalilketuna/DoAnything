@@ -203,7 +203,7 @@ try {
 
   // A self-signed https server for the install-from-a-link check: the install page takes https links only.
   // Chrome trusts exactly this key (--ignore-certificate-errors-spki-list), nothing else.
-  await execP('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-days', '1', '-subj', '/CN=127.0.0.1', '-keyout', path.join(tmp, 'k.pem'), '-out', path.join(tmp, 'c.pem')]);
+  await execP('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-days', '1', '-subj', '/CN=e2e-link.test', '-addext', 'subjectAltName=DNS:e2e-link.test', '-keyout', path.join(tmp, 'k.pem'), '-out', path.join(tmp, 'c.pem')]);
   const certPem = fs.readFileSync(path.join(tmp, 'c.pem'));
   const spki = crypto.createHash('sha256').update(new crypto.X509Certificate(certPem).publicKey.export({ type: 'spki', format: 'der' })).digest('base64');
   const LINK = `// ==UserScript==
@@ -218,7 +218,10 @@ document.documentElement.dataset.fromLink = '1';
     res.end(LINK);
   });
   await new Promise<void>((r) => tlsServer!.listen(0, '127.0.0.1', r));
-  const linkUrl = `https://127.0.0.1:${(tlsServer.address() as { port: number }).port}/e2e-link.user.js`;
+  const tlsPort = (tlsServer.address() as { port: number }).port;
+  // The install page refuses local addresses: a non-local name that Chrome maps to the server (--host-resolver-rules) stands in.
+  const linkUrl = `https://e2e-link.test:${tlsPort}/e2e-link.user.js`;
+  const localLinkUrl = `https://127.0.0.1:${tlsPort}/e2e-link.user.js`;
 
   const ext = path.join(repo, 'extension/.output/chrome-mv3');
   if (!fs.existsSync(path.join(ext, 'manifest.json'))) throw new Error('run `pnpm build` first');
@@ -233,7 +236,7 @@ document.documentElement.dataset.fromLink = '1';
   const bin = await chromeBinary();
   chrome = spawn(
     bin,
-    [`--user-data-dir=${udd}`, `--load-extension=${ext}`, `--ignore-certificate-errors-spki-list=${spki}`, '--remote-debugging-port=0', '--no-first-run', '--no-default-browser-check', '--window-size=1200,800', 'about:blank'],
+    [`--user-data-dir=${udd}`, `--load-extension=${ext}`, `--ignore-certificate-errors-spki-list=${spki}`, '--host-resolver-rules=MAP e2e-link.test 127.0.0.1', '--remote-debugging-port=0', '--no-first-run', '--no-default-browser-check', '--window-size=1200,800', 'about:blank'],
     { stdio: 'ignore' },
   );
   const exited = new Promise<void>((r) => chrome!.on('exit', () => r()));
@@ -804,6 +807,16 @@ GM_download({ url: '/redir', name: 'e2e-redir.json', onload: () => (document.bod
     await da('rm', 'e2e-patch');
   });
 
+  await check('27a2. a link on a local address is refused: no Install button', async () => {
+    const link = await cdp.open_(localLinkUrl);
+    const found = await until('install page opened', async () => (((await cdp.send('Target.getTargets')).targetInfos as { targetId: string; url: string }[]).find((t) => t.url.includes('/manager.html#/install'))) ?? false);
+    const { sessionId } = await cdp.send('Target.attachToTarget', { targetId: found.targetId, flatten: true });
+    await until('refusal shown', async () => cdp.evalIn(sessionId, `document.body.innerText.includes('Cannot install from this link')`));
+    eq(await cdp.evalIn(sessionId, `[...document.querySelectorAll('button')].some(b => b.textContent === 'Install and turn on')`), false, 'no install button');
+    await cdp.send('Target.closeTarget', { targetId: found.targetId });
+    await cdp.send('Target.closeTarget', { targetId: link.targetId });
+  });
+
   await check('27b. install from a link with the host stopped; the script runs on a page', async () => {
     // Chrome starts the host from this launcher: moved away, a reconnect finds no host. Only the pid this test started is stopped.
     const launcher = path.join(dataDirIn(home), 'bin', 'host');
@@ -829,9 +842,9 @@ GM_download({ url: '/redir', name: 'e2e-redir.json', onload: () => (document.bod
       await cdp.send('Target.closeTarget', { targetId: link.targetId });
     } finally {
       fs.renameSync(launcher + '.off', launcher);
+      await reconnect();
+      await until('host back', async () => (await status())?.connected, 30000);
     }
-    await reconnect();
-    await until('host back', async () => (await status())?.connected, 30000);
     await da('rm', 'e2e-link');
   });
 
