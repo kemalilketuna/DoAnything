@@ -78,14 +78,13 @@ test('withAssets: downloading, then cached, lib files in order', async () => {
   const kv = memKv();
   const calls: string[] = [];
   let ready = 0;
-  const done = () => new Promise<void>((r) => setTimeout(r, 5));
   const withAssets = makeAssets(kv, () => ready++, fakeFetch('var a=1;', calls));
   const code = HDR('// @require https://cdn.example.org/a.js\n// @require lib/b.js\n// @resource logo https://cdn.example.org/l.png');
   const files = { 'lib/b.js': 'var b=2;' };
   const first = await withAssets({ id: 's', code, enabled: true }, files);
   assert.match(first.error!, /downloading/);
   assert.equal(first.requires, undefined);
-  await done();
+  for (let i = 0; i < 2000 && ready < 2; i++) await new Promise((r) => setTimeout(r, 5)); // the downloads finish in the background
   assert.equal(ready, 2);
   assert.ok(kv.m.has(await assetKey('https://cdn.example.org/a.js')));
   const second = await withAssets({ id: 's', code, enabled: true }, files);
@@ -102,8 +101,9 @@ test('withAssets: errors', async () => {
   const w = makeAssets(kv, () => {}, (async () => new Response('', { status: 500 })) as unknown as typeof fetch);
   const code = HDR('// @require https://cdn.example.org/a.js');
   await w({ id: 's', code, enabled: true });
-  await new Promise((r) => setTimeout(r, 5));
-  assert.match((await w({ id: 's', code, enabled: true })).error!, /could not download.*HTTP 500/); // retried only after 60 s
+  let again = await w({ id: 's', code, enabled: true });
+  for (let i = 0; i < 2000 && /downloading/.test(again.error ?? ''); i++) { await new Promise((r) => setTimeout(r, 5)); again = await w({ id: 's', code, enabled: true }); }
+  assert.match(again.error!, /could not download.*HTTP 500/); // retried only after 60 s
   assert.match((await w({ id: 's', code: HDR('// @require lib/x.js'), enabled: true })).error!, /no such file/);
   assert.match((await w({ id: 's', code: HDR('// @downloadURL https://a.com/s.user.js\n// @require lib/x.js'), enabled: true }, { 'lib/x.js': '' })).error!, /downloadURL/);
   const plain = { id: 's', code: HDR(''), enabled: true };
