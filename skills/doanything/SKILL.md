@@ -175,7 +175,7 @@ signal.addEventListener('abort', () => mo.disconnect());
 ## Troubleshooting
 
 - Several browsers connected: pass `--browser chrome|brave|edge|zen|firefox` (or set `DA_BROWSER`). Each browser has its own scripts; copy one across by piping `da cat --browser chrome <id>` into `da write --browser zen <id> -` (stdin sends the script only, so lib files do not follow: write from the file instead).
-- `da sources` also lists worker scripts, but not `eval`/`new Function` code without a `//# sourceURL`, and a script id is its position in the list (it can shift if the page loads a new script between `sources` and `source`; a url part is stable).
+- On Zen/Firefox `da sources` also lists worker scripts, but not `eval`/`new Function` code without a `//# sourceURL`, and a script id is its position in the list (it can shift if the page loads a new script between `sources` and `source`; a url part is stable).
 - Devtools commands on Zen/Firefox need remote control: `da start [zen|firefox]`. `da start --restart` quits and restarts the user's browser: ask the user first, never run it unprompted.
 
 - "DoAnything is not connected to a browser", or any connection error: run `da doctor` and follow its FIX lines (it checks every link and changes nothing).
