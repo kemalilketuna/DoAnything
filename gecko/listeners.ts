@@ -21,12 +21,14 @@ const nodeName = (n: any): string => {
 // not apply to that entry. Both are only what the protocol reports.
 const flagsOf = (l: any): string[] => [l.capturing && !l.hide?.capturing && 'capture', ...String(l.tags ?? '').split(',').map((t) => t.trim())].filter(Boolean) as string[];
 
+// devtools.chrome.enabled (needed for the DevTools server) makes the collector list Firefox's own handlers; the packet has no marker, so go by origin.
+const isChromeOrigin = (origin: unknown) => /^(resource|chrome|moz-src|jar):/.test(String(origin ?? ''));
 const collapse = (t: unknown) => String(t ?? '').replace(/\s+/g, ' ').trim();
 const TARGETS = [['window', 'w'], ['#document', 'w.document'], ['html', 'w.document.documentElement']] as const;
 
 // What the browser itself lists on window, document and the html element: only strings and booleans leave the page's process.
 async function targetsOf(g: Gecko, s: Tab): Promise<{ name: string; type: string; capturing: boolean; src: string }[][]> {
-  const r = await g.content(s, `return [${TARGETS.map((t) => t[1]).join(', ')}].map((x) => (Services.els.getListenerInfoFor(x) || []).map((i) => {
+  const r = await g.content(s, `return [${TARGETS.map((t) => t[1]).join(', ')}].map((x) => (Services.els.getListenerInfoFor(x) || []).filter((i) => !i.inSystemEventGroup).map((i) => {
     let src = ''; try { src = Function.prototype.toString.call(i.listenerObject); } catch {}
     return { type: String(i.type), capturing: !!i.capturing, src };
   }));`) as { type: string; capturing: boolean; src: string }[][];
@@ -73,6 +75,7 @@ export async function listeners(g: Gecko, s: Tab, selector: string, ancestors?: 
       // devtools merges window, html and document listeners into the html node: the browser says whose each one is
       const owners = isHtml && list.length ? await targetsOf(g, s) : [];
       for (const l of list) {
+        if (isChromeOrigin(l.origin)) continue;
         const key = `${l.type}|${!!l.capturing}|${l.origin}|${l.handler}`;
         if (isDoc && merged.get(key)) { merged.set(key, merged.get(key)! - 1); continue; }
         if (isHtml) merged.set(key, (merged.get(key) ?? 0) + 1);

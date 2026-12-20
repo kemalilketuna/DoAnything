@@ -11,10 +11,10 @@ const info: Record<string, object[]> = {
   dn1: [ev({ handler: "function onPlain(e) {\n  console.log('plain clicked', e.isTrusted);\n}" })],
   dn2: [ev({ handler: 'function capFn() {}', origin: 'http://127.0.0.1:8801/:18:71', capturing: true }), ev({ handler: '() => {}', origin: 'http://127.0.0.1:8801/:18:90' })],
   dn3: [ev({ type: 'click', handler: 'function myJqHandler(e) {}', origin: 'http://127.0.0.1:8801/jq.html:5:20', tags: 'jQuery', hide: { capturing: true }, capturing: true, enabled: false }), ev({ handler: 'x'.repeat(400), origin: 'http://127.0.0.1:8801/jquery.js:2:37925' })],
-  dn4: [], doc: [ev({ type: 'load' })], dn5: [ev({ type: 'keydown', handler: 'function delegated(e) {}', origin: 'http://h/:9:9' })],
+  dn4: [], dn9: [ev({ origin: 'resource:///actors/SearchSERPTelemetryChild.sys.mjs:269:22' }), ev({ origin: 'chrome://browser/content/x.js:1:1' }), ev({ origin: 'http://a/p.js:1:1' })], doc: [ev({ type: 'load' })], dn5: [ev({ type: 'keydown', handler: 'function delegated(e) {}', origin: 'http://h/:9:9' })],
 };
 const bySel: Record<string, any> = { '#plain': node(1, 'BUTTON', 'plain'), '#cap': node(2, 'BUTTON', 'cap'), '#wrap': node(3, 'DIV', 'wrap'), '#none': node(4, 'P'), '#item': node(7, 'LI'),
-  ':root>:nth-child(2)>:nth-child(1)': node(5, 'DIV', 'app'), ':root>:nth-child(2)': node(8, 'BODY'), ':root': node(6, 'HTML') };
+  ':root>:nth-child(2)>:nth-child(1)': node(5, 'DIV', 'app'), ':root>:nth-child(2)': node(8, 'BODY'), ':root': node(6, 'HTML'), '#chrome': node(9, 'TEXTAREA', 'chrome') };
 
 function setup() {
   const mk = (parent?: any): any => { const e: any = { parentElement: parent, children: [] }; parent?.children.push(e); return e; };
@@ -78,4 +78,9 @@ test('listeners: devtools merges window, document and html into the html node; e
   info.doc = [e('click', 'function onDoc() {}', true), e('load', 'function same() {}'), e('load', 'function docOnly() {}')];
   const out = (await run('#item', true)).split('\n').map((l) => l.split('  ').slice(0, 2).join(' '));
   assert.deepEqual(out, ['div#app keydown', 'window resize', 'html keydown', '#document click [capture]', '#document|html load', '#document|html load', 'window|#document|html mystery', '#document load']);
+});
+
+test('listeners: Firefox own chrome handlers are dropped, page ones kept', async () => {
+  const { run } = setup();
+  assert.equal(await run('#chrome'), 'textarea#chrome  click  http://a/p.js:1:1  function f() {}');
 });
