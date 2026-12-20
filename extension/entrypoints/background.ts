@@ -1,7 +1,6 @@
 import { HOST_NAME } from '../../shared/constants.ts';
 import { runsHere } from '../../shared/matchPattern.ts';
 import { tabMatches } from '../../shared/page.ts';
-import { checkUrl, fetchChecked } from '../lib/assets.ts';
 import { readCapped } from '../lib/gmfetch.ts';
 import { handleActions } from '../lib/actions.ts';
 import { handleCdp, initCdp } from '../lib/cdp.ts';
@@ -18,7 +17,7 @@ import { errMsg } from '../../shared/error.ts';
 import { RAN_CHECK, unwrapEval, wrapEval } from '../../shared/evalcode.ts';
 import { checkNavUrl, NAV_TIMEOUT_ERROR, NAV_TIMEOUT_MS } from '../../shared/page.ts';
 import { makeStore } from '../../shared/store.ts';
-import { makeAssets } from '../lib/assets.ts';
+import { checkUrl, fetchChecked, makeAssets } from '../lib/assets.ts';
 import { importFromHost, importSync } from '../lib/import.ts';
 import { chromeKv } from '../lib/kv.ts';
 import { coalesce, makeSerial } from '../lib/serial.ts';
