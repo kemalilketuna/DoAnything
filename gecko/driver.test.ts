@@ -22,12 +22,6 @@ test('locates through the extension, then runs the op over the DevTools server',
   await d.shutdown();
 });
 
-test('coverage says it is not available before touching the browser', async () => {
-  const { d, f, asked } = setup();
-  await assert.rejects(d.handle({ id: 1, op: 'coverage', tab: 3, action: 'start' } as any), /^Error: coverage is not available in Firefox\/Zen \(no debugger API\)$/);
-  assert.deepEqual([asked.length, f.calls.length], [0, 0]);
-});
-
 test('locate failures are thrown as plain errors', async () => {
   const bad = setup('no tab matches "zz"');
   await assert.rejects(bad.d.handle({ id: 1, op: 'inspect', tab: 'zz' }), /no tab matches "zz"/);

@@ -2,11 +2,12 @@ import { inspectReport, PAGE_INFO } from '../shared/page.ts';
 import { unknownOp, type ExtensionRequest } from '../shared/protocol.ts';
 import { finite } from './eval.ts';
 import { ax } from './ax.ts';
+import { coverage } from './coverage.ts';
 import { listeners } from './listeners.ts';
 import { source, sources } from './sources.ts';
 import type { Gecko, Located, Tab } from './session.ts';
 
-type Req = Extract<ExtensionRequest, { op: 'inspect' | 'shot' | 'listeners' | 'ax' | 'sources' | 'source' }>;
+type Req = Extract<ExtensionRequest, { op: 'inspect' | 'shot' | 'listeners' | 'ax' | 'sources' | 'source' | 'coverage' }>;
 
 // Script count of the top document: <script> elements plus scripts the resource timing saw that no element names.
 const PAGE = `(() => {
@@ -75,6 +76,7 @@ export function handleInspect(g: Gecko, req: Req, loc: Located): Promise<unknown
       case 'ax': return ax(g, s, req.selector);
       case 'sources': return sources(g, s);
       case 'source': return source(g, s, req.query, req.grep, req.lines);
+      case 'coverage': return coverage(g, s, req.action);
       default: return unknownOp(req);
     }
   });
