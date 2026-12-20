@@ -203,7 +203,7 @@ try {
 
   // A self-signed https server for the install-from-a-link check: the install page takes https links only.
   // Chrome trusts exactly this key (--ignore-certificate-errors-spki-list), nothing else.
-  await execP('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-days', '1', '-subj', '/CN=e2e-link.test', '-addext', 'subjectAltName=DNS:e2e-link.test', '-keyout', path.join(tmp, 'k.pem'), '-out', path.join(tmp, 'c.pem')]);
+  await execP('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-days', '1', '-subj', '/CN=e2e-link.example.com', '-addext', 'subjectAltName=DNS:e2e-link.example.com', '-keyout', path.join(tmp, 'k.pem'), '-out', path.join(tmp, 'c.pem')]);
   const certPem = fs.readFileSync(path.join(tmp, 'c.pem'));
   const spki = crypto.createHash('sha256').update(new crypto.X509Certificate(certPem).publicKey.export({ type: 'spki', format: 'der' })).digest('base64');
   const LINK = `// ==UserScript==
@@ -220,7 +220,7 @@ document.documentElement.dataset.fromLink = '1';
   await new Promise<void>((r) => tlsServer!.listen(0, '127.0.0.1', r));
   const tlsPort = (tlsServer.address() as { port: number }).port;
   // The install page refuses local addresses: a non-local name that Chrome maps to the server (--host-resolver-rules) stands in.
-  const linkUrl = `https://e2e-link.test:${tlsPort}/e2e-link.user.js`;
+  const linkUrl = `https://e2e-link.example.com:${tlsPort}/e2e-link.user.js`;
   const localLinkUrl = `https://127.0.0.1:${tlsPort}/e2e-link.user.js`;
 
   const ext = path.join(repo, 'extension/.output/chrome-mv3');
@@ -236,7 +236,7 @@ document.documentElement.dataset.fromLink = '1';
   const bin = await chromeBinary();
   chrome = spawn(
     bin,
-    [`--user-data-dir=${udd}`, `--load-extension=${ext}`, `--ignore-certificate-errors-spki-list=${spki}`, '--host-resolver-rules=MAP e2e-link.test 127.0.0.1', '--remote-debugging-port=0', '--no-first-run', '--no-default-browser-check', '--window-size=1200,800', 'about:blank'],
+    [`--user-data-dir=${udd}`, `--load-extension=${ext}`, `--ignore-certificate-errors-spki-list=${spki}`, '--host-resolver-rules=MAP e2e-link.example.com 127.0.0.1', '--remote-debugging-port=0', '--no-first-run', '--no-default-browser-check', '--window-size=1200,800', 'about:blank'],
     { stdio: 'ignore' },
   );
   const exited = new Promise<void>((r) => chrome!.on('exit', () => r()));
@@ -831,7 +831,8 @@ GM_download({ url: '/redir', name: 'e2e-redir.json', onload: () => (document.bod
       const found = await until('install page opened', async () => (await targets())[0] ?? false);
       const { sessionId } = await cdp.send('Target.attachToTarget', { targetId: found.targetId, flatten: true });
       const btn = (label: string) => `[...document.querySelectorAll('button')].find(b => b.textContent === ${JSON.stringify(label)} && !b.disabled)`;
-      await until('install button', async () => cdp.evalIn(sessionId, `!!(${btn('Install and turn on')})`));
+      await until('install button', async () => cdp.evalIn(sessionId, `!!(${btn('Install and turn on')})`))
+        .catch(async (e) => { throw new Error(`${(e as Error).message} | page: ${String(await cdp.evalIn(sessionId, 'document.body.innerText.slice(0, 400)'))}`); });
       await cdp.evalIn(sessionId, `${btn('Install and turn on')}.click()`);
       await until('stored', async () => mgr.eval(`chrome.storage.local.get('script:e2e-link').then(r => !!r['script:e2e-link']?.code)`));
       eq((await status())?.connected, false, 'the host stayed down');
