@@ -63,3 +63,8 @@ test('redact: accessKey/licenseKey/passcode/csrf and #state= are secret, ordinar
   assert.match(redactUrl('https://a/cb#state=abc&x=1'), /#state=<redacted 3 chars>&x=1/);
   assert.equal(redactUrl('https://a/?state=open'), 'https://a/?state=open');
 });
+
+test('redactUrl: state is masked anywhere in the fragment, not in the query', () => {
+  assert.match(redactUrl('https://a/cb#a=1&state=XYZ'), /state=<redacted 3 chars>/);
+  assert.equal(redactUrl('https://a/cb?state=XYZ#a=1'), 'https://a/cb?state=XYZ#a=1');
+});

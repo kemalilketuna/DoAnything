@@ -36,10 +36,10 @@ export const isSensitiveParam = (name: string) => {
 // A value that embeds a URL/query (`?next=https://y/%3Ftoken%3Dabc`) is masked whole when its decoded form holds a secret.
 export function redactUrl(url: string, raw = false): string {
   if (raw || !url) return url;
-  return String(url).replace(/^([a-z][a-z0-9+.-]*:)?\/\/[^/?#\s]*@/i, (_, s = '') => `${s}//<redacted>@`).replace(/([?&#;])([^=&#;\s]+)=([^&#;\s]*)/g, (m, sep: string, name: string, val: string) => {
+  return String(url).replace(/^([a-z][a-z0-9+.-]*:)?\/\/[^/?#\s]*@/i, (_, s = '') => `${s}//<redacted>@`).replace(/([?&#;])([^=&#;\s]+)=([^&#;\s]*)/g, (m, sep: string, name: string, val: string, at: number, whole: string) => {
     let n = name, d = val;
     try { n = decodeURIComponent(name); } catch {}
     try { d = decodeURIComponent(val); } catch {}
-    return isSensitiveParam(n) || (sep === '#' && n.toLowerCase() === 'state') || (/[?&#;@]/.test(d) && redactUrl(d) !== d) ? `${sep}${name}=<redacted ${val.length} chars>` : m;
+    return isSensitiveParam(n) || (n.toLowerCase() === 'state' && whole.lastIndexOf('#', at) >= 0) || (/[?&#;@]/.test(d) && redactUrl(d) !== d) ? `${sep}${name}=<redacted ${val.length} chars>` : m;
   });
 }
