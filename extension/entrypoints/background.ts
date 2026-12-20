@@ -178,6 +178,8 @@ export default defineBackground(() => {
   async function locate(req: LocateRequest): Promise<LocateResult> {
     const t = await resolveTab(req.tab);
     const nonce = crypto.randomUUID();
+    // A tab restored lazily by session restore (or discarded) has no page yet, so nothing can run in it.
+    if (t.discarded) throw new Error(`tab ${t.id} is not loaded yet (restored or discarded); open or reload it first`);
     try {
       await chrome.scripting.executeScript({ target: { tabId: t.id!, frameIds: [0] }, world: 'MAIN', func: (n: string) => void ((globalThis as any)[Symbol.for('doanything.locate')] = n), args: [nonce] });
     } catch {
