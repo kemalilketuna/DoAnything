@@ -106,10 +106,23 @@ const APP_JS = `function namedHandler(e) {
 }
 document.getElementById('btn').addEventListener('click', namedHandler);
 `;
+// coverage fixtures: hot function, a function at the end of a >2000-statement script, a lazy script with a load-time and a timer function
+const COV_JS = `function hotFn() { return 1; }
+document.getElementById('cvg').addEventListener('click', function covClick() {
+  for (let i = 0; i < 50; i++) hotFn();
+  bigEnd();
+  const s = document.createElement('script'); s.src = '/lazy.js'; document.head.append(s);
+  const f = document.createElement('iframe'); f.src = '/frame'; document.body.append(f);
+});
+`;
+const BIG_JS = `var x = 0;\n${Array.from({ length: 2500 }, (_, i) => `x += ${i};`).join('\n')}\nfunction bigEnd() { return x; }\n`;
+const LAZY_JS = `function lazyLoad() { return 1; }\nlazyLoad();\nsetTimeout(function lazyTimer() { return 2; }, 100);\n`;
+const FRAME = `<!doctype html><title>F</title><script>\nfunction frameFn() { return 3; }\nframeFn();\n</script>`;
 const MIN_JS = `(function(){var a=1,b=2;window.__min="MARKER_XYZ_12345";${'a=a+b;'.repeat(60)}})();`;
 const TPAGE = `<!doctype html><title>T Page</title><meta charset=utf-8>
 <style>#ov { position: fixed; left: 0; top: 200px; width: 400px; height: 80px; background: rgba(0,0,0,.2); }</style>
 <button id="btn">Press me</button>
+<button id="cvg" style="position:absolute;left:200px;top:300px">cvg</button>
 <input id="inp" aria-label="Name field">
 <form id="f"><input id="fi" name="q"></form>
 <div id="hid" style="display:none">hidden</div>
@@ -127,7 +140,9 @@ window.__ready = Promise.all([
 new WebSocket('ws://' + location.host + '/ws');
 </script>
 <script src="/app.js"></script>
-<script src="/min.js"></script>`;
+<script src="/min.js"></script>
+<script src="/big.js"></script>
+<script src="/cov.js"></script>`;
 const DBG = `<!doctype html><title>Dbg</title><script>window.__c = 0; setInterval(() => window.__c++, 100); setInterval(() => { debugger; }, 200);</script>`;
 
 const CSS = `// ==UserScript==
@@ -172,6 +187,10 @@ try {
     if (u === '/other') return send('text/html', '<!doctype html><title>Other</title><p>other');
     if (u === '/dbg') return send('text/html', DBG);
     if (u === '/app.js') return send('text/javascript', APP_JS);
+    if (u === '/cov.js') return send('text/javascript', COV_JS);
+    if (u === '/big.js') return send('text/javascript', BIG_JS);
+    if (u === '/lazy.js') return send('text/javascript', LAZY_JS);
+    if (u === '/frame') return send('text/html', FRAME);
     if (u === '/min.js') return send('text/javascript', MIN_JS);
     if (u === '/report') return send('text/csv', 'a,b\n1,2\n', { 'content-disposition': `attachment; filename*=UTF-8''r%C3%A9port.csv` });
     if (u === '/slow') {
@@ -706,9 +725,13 @@ GM_download({ url: '/redir', name: 'e2e-redir.json', onload: () => (document.bod
   await check('18. coverage start -> click -> stop lists namedHandler', async () => {
     await da('coverage', 'start', tn);
     await da('click', tn, '#btn');
-    await sleep(300);
+    await da('click', tn, '#cvg');
+    await sleep(500);
     const c = await da('coverage', 'stop', tn);
-    if (!c.includes('namedHandler')) throw new Error(c);
+    console.log(c);
+    for (const re of [/namedHandler \S+\/app\.js:\d+ 1\b/, /covClick /, /hotFn \S+\/cov\.js:\d+ 20\+/, /bigEnd \S+\/big\.js:2502 1\b/, /lazyLoad \S+\/lazy\.js:1 1\b/, /lazyTimer /, /frameFn \S+\/frame:2 1\b/]) {
+      if (!re.test(c)) throw new Error(`missing ${re}:\n${c}`);
+    }
   });
 
   await check('19. inspect: cookie name + httpOnly, storage key, no values', async () => {

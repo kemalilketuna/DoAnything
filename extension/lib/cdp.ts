@@ -14,7 +14,7 @@ export type CdpSession = {
   tabId: number;
   watching: boolean;
   covering?: boolean; // coverage running: keep the session as long as a watch
-  cov?: { stop(): void; scripts: unknown[]; hits: Map<string, { name: string; scriptId: string; line: number; n: number }>; urls: Map<string, string> };
+  cov?: { g: string; stop(): void; scripts: Map<string, unknown>; contexts: Set<number>; meta: Map<string, { name: string; url: string; line: number }>; notes: string[]; skipped(): number };
   listeners: Set<(method: string, params: any) => void>; // temporary hooks for one-shot calls
   listen(fn: (method: string, params: any) => void): () => void; // returns the remover
   net: ReturnType<typeof createNetLog>;

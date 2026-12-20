@@ -5,8 +5,10 @@ import { cap, frameUrls, inspectReport, listenerLine, pickScript, PAGE_INFO, rea
 import type { Script } from '../../shared/page.ts';
 import { INSPECT_OPS, unknownOp } from '../../shared/protocol.ts';
 import type { ExtensionRequest } from '../../shared/protocol.ts';
+import { errMsg } from '../../shared/error.ts';
 import { evaluate, nodeOf, withSession } from './cdp.ts';
 import type { CdpSession } from './cdp.ts';
+import { functionStarts } from './functions.ts';
 
 type Req = Extract<ExtensionRequest, { op: (typeof INSPECT_OPS)[number] }>;
 
@@ -41,7 +43,7 @@ async function inspect(s: CdpSession): Promise<string> {
   const { frameTree } = await s.send('Page.getFrameTree');
   const urls = frameUrls(frameTree);
   const { cookies } = await s.send('Network.getCookies', { urls: [...new Set(urls)].filter((u) => /^https?:/.test(u)) });
-  const nScripts = s.cov ? s.cov.scripts.length : await withDebugger(s, async (sc) => sc.length); // coverage holds the Debugger
+  const nScripts = s.cov ? s.cov.scripts.size : await withDebugger(s, async (sc) => sc.length); // coverage holds the Debugger
   return inspectReport(info, urls.length, nScripts, cookies);
 }
 
@@ -102,65 +104,115 @@ async function source(s: CdpSession, query: string, grep?: string, range?: strin
   });
 }
 
-// chrome.debugger does not expose the Profiler domain, so "what ran" is measured with breakpoints at
-// function starts: each pause is resumed at once, hit locations are counted, a hot one is removed after HIT_CAP.
-const MAX_BREAKPOINTS = 2000;
-const COV_SCRIPTS = 80;
+// chrome.debugger has no Profiler domain, so "what ran" is measured with a breakpoint at every function start whose
+// condition counts in the page and returns false (no pause, no round trip) until HIT_CAP; the cap hit pauses once and
+// the breakpoint is removed. An instrumentation breakpoint pauses before each new script, which is armed then.
+const MAX_SCRIPT_BYTES = 5_000_000;
+const MAX_BREAKPOINTS = 20_000;
+const MAX_CONTEXTS = 200;
+const MAX_NOTES = 20;
+const BP_BATCH = 100;
 
 async function coverage(s: CdpSession, action: 'start' | 'stop'): Promise<string> {
   if (action === 'start') {
-    if (s.cov) throw new Error('coverage is already running: run "da coverage stop" first');
-    const scripts: (Script & { endColumn?: number })[] = [];
-    const hits: NonNullable<CdpSession['cov']>['hits'] = new Map();
-    const bps = new Map<string, string>(); // breakpointId -> hit key
-    const stopListen = s.listen((m, p) => {
-      if (m === 'Debugger.scriptParsed') scripts.push({ id: p.scriptId, url: p.url, length: p.length, endLine: p.endLine, endColumn: p.endColumn });
-      if (m !== 'Debugger.paused') return;
-      for (const id of p.hitBreakpoints ?? []) {
-        const f = p.callFrames[0];
-        const key = bps.get(id) ?? `${f.location.scriptId}:${f.location.lineNumber}`;
-        const h = hits.get(key) ?? { name: f.functionName, scriptId: f.location.scriptId, line: f.location.lineNumber + 1, n: 0 };
-        hits.set(key, h);
-        if (++h.n >= HIT_CAP) void s.send('Debugger.removeBreakpoint', { breakpointId: id }).catch(() => {});
+    if (s.cov) throw new Error('coverage is already running: run "da coverage start" first');
+    const g = '__da' + [...crypto.getRandomValues(new Uint8Array(8))].map((b) => b.toString(16).padStart(2, '0')).join('');
+    type Parsed = { url: string; startLine: number; startColumn: number; length: number };
+    const scripts = new Map<string, Parsed>();
+    const contexts = new Set<number>(); // main-world execution contexts: each frame has its own global with its own counters
+    const meta = new Map<string, { name: string; url: string; line: number }>(); // counter key -> function
+    const armed = new Set<string>();
+    const notes: string[] = [];
+    let skipped = 0;
+    const note = (m: string): void => void (notes.length < MAX_NOTES ? notes.push(m) : skipped++);
+    const arm = async (id: string): Promise<void> => {
+      const sc = scripts.get(id);
+      if (!sc || armed.has(id) || !/^https?:/.test(sc.url)) return;
+      armed.add(id);
+      if (sc.length > MAX_SCRIPT_BYTES) return note(`not covered: ${sc.url} (script over ${MAX_SCRIPT_BYTES / 1_000_000} MB)`);
+      const room = MAX_BREAKPOINTS - meta.size;
+      if (room <= 0) return note(`not covered: ${sc.url} (breakpoint limit ${MAX_BREAKPOINTS} reached)`);
+      let source: string;
+      try {
+        source = (await s.send('Debugger.getScriptSource', { scriptId: id })).scriptSource;
+      } catch (e) {
+        return note(`not covered: ${sc.url} (source not readable: ${errMsg(e)})`);
       }
-      void s.send('Debugger.resume').catch(() => {}); // never leave the user's tab frozen (also covers `debugger;`)
+      const f = functionStarts(source, room);
+      if (f.error) return note(`not covered: ${sc.url} (${f.error})`);
+      if (f.truncated) note(`partly covered: ${sc.url} (breakpoint limit ${MAX_BREAKPOINTS} reached)`);
+      for (let i = 0; i < f.starts.length; i += BP_BATCH) {
+        await Promise.all(f.starts.slice(i, i + BP_BATCH).map(async (st) => {
+          // an inline script's lines are counted from its document; only its first line is shifted sideways
+          const lineNumber = sc.startLine + st.line;
+          const columnNumber = st.column + (st.line === 0 ? sc.startColumn : 0);
+          const key = `${id}:${lineNumber}:${columnNumber}`;
+          const condition = `((globalThis.${g} ||= {})[${JSON.stringify(key)}] = (globalThis.${g}[${JSON.stringify(key)}] | 0) + 1) >= ${HIT_CAP}`;
+          meta.set(key, { name: st.name, url: sc.url, line: lineNumber + 1 });
+          await s.send('Debugger.setBreakpoint', { location: { scriptId: id, lineNumber, columnNumber }, condition }).catch(() => meta.delete(key));
+        }));
+      }
+    };
+    const stopListen = s.listen((m, p) => {
+      if (m === 'Debugger.scriptParsed') {
+        scripts.set(p.scriptId, { url: p.url, startLine: p.startLine, startColumn: p.startColumn, length: p.length });
+        if (p.executionContextAuxData?.isDefault && contexts.size < MAX_CONTEXTS) contexts.add(p.executionContextId);
+      }
+      if (m !== 'Debugger.paused') return;
+      void (async () => {
+        try {
+          if (p.reason === 'instrumentation') await arm(p.data.scriptId);
+          for (const id of p.hitBreakpoints ?? []) await s.send('Debugger.removeBreakpoint', { breakpointId: id }).catch(() => {}); // cap reached
+        } catch {} finally {
+          await s.send('Debugger.resume').catch(() => {}); // never leave the user's tab frozen (also covers `debugger;`)
+        }
+      })();
     });
-    const urls = new Map<string, string>();
     try {
       await s.send('Debugger.enable');
       await s.send('Debugger.setSkipAllPauses', { skip: false });
-      let left = MAX_BREAKPOINTS;
-      for (const sc of scripts.filter((x) => /^https?:/.test(x.url)).slice(0, COV_SCRIPTS)) {
-        if (left <= 0) break;
-        urls.set(sc.id, sc.url);
-        const { locations } = await s.send('Debugger.getPossibleBreakpoints', {
-          start: { scriptId: sc.id, lineNumber: 0, columnNumber: 0 },
-          end: { scriptId: sc.id, lineNumber: sc.endLine, columnNumber: sc.endColumn ?? 0 },
-          restrictToFunctionStart: true,
-        });
-        for (const loc of locations.slice(0, left)) {
-          const r = await s.send('Debugger.setBreakpoint', { location: loc }).catch(() => null);
-          if (r) bps.set(r.breakpointId, `${loc.scriptId}:${loc.lineNumber}`);
-          left--;
-        }
-      }
+      await s.send('Debugger.setInstrumentationBreakpoint', { instrumentation: 'beforeScriptExecution' });
+      for (const id of [...scripts.keys()]) await arm(id);
     } catch (e) {
-      stopListen();
       await s.send('Debugger.disable').catch(() => {});
+      stopListen();
       throw e;
     }
-    s.cov = { stop: stopListen, scripts, hits, urls };
+    s.cov = { g, stop: stopListen, scripts, contexts, meta, notes, skipped: () => skipped };
     s.covering = true;
-    return `coverage started (${bps.size} function breakpoints)`;
+    return `coverage started (${meta.size} function breakpoints)`;
   }
   const c = s.cov;
   if (!c) throw new Error('coverage is not running: run "da coverage start" first');
   s.cov = undefined;
   s.covering = false;
-  c.stop();
-  await s.send('Debugger.disable').catch(() => {});
-  const out: CoverageHit[] = [...c.hits.values()].map((h) => ({ name: h.name, url: c.urls.get(h.scriptId) ?? `(script ${h.scriptId})`, line: h.line, n: h.n }));
-  return cap(formatCoverage(out));
+  const counts = new Map<string, number>();
+  let lost = 0;
+  try {
+    // the listener keeps resuming pauses until the Debugger is off (removing it first would freeze the page)
+    for (const contextId of c.contexts) {
+      try {
+        const r = await s.send('Runtime.evaluate', {
+          contextId, returnByValue: true,
+          expression: `(() => { const c = globalThis.${c.g}, o = {}; delete globalThis.${c.g}; if (c) { let i = 0; for (const k of Object.keys(c)) { if (++i > ${MAX_BREAKPOINTS}) break; if (typeof c[k] === 'number') o[k] = c[k]; } } return o; })()`,
+        });
+        if (r.exceptionDetails) throw new Error(r.exceptionDetails.text);
+        for (const [k, v] of Object.entries<unknown>(r.result.value ?? {})) {
+          if (c.meta.has(k) && Number.isInteger(v) && (v as number) >= 0) counts.set(k, Math.min(HIT_CAP, (counts.get(k) ?? 0) + (v as number)));
+        }
+      } catch {
+        lost++; // frame or page navigated away: its counters are gone
+      }
+    }
+  } finally {
+    await s.send('Debugger.disable').catch(() => {});
+    c.stop();
+  }
+  const notes = [...c.notes];
+  if (c.skipped()) notes.push(`… ${c.skipped()} more not covered`);
+  if (lost) notes.push(`counts of ${lost} frame(s) lost: the page or frame navigated or closed since start`);
+  const out: CoverageHit[] = [...counts].filter(([, n]) => n > 0).map(([k, n]) => ({ ...c.meta.get(k)!, n }));
+  return cap(formatCoverage(out, { notes }));
 }
 
 export async function handleInspect(req: Req, tab: chrome.tabs.Tab): Promise<unknown> {
