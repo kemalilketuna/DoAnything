@@ -50,7 +50,7 @@ export function Install({ url, scripts, canEdit, onInstalled }: Props) {
       if (code.length > MAX) throw new Error('The file is over 2 MB.');
       const p = parseHeader(code);
       if (!p.ok) throw new Error(`This is not a userscript DoAnything can run: ${p.error}.`);
-      // Files in ~/.doanything/lib are for scripts the user writes; one from a link must not read them.
+      // lib files come with a script written through da; a link brings one file only.
       if (p.meta.requires.some(isLocalRequire)) throw new Error('This script loads files from your lib folder (@require lib/...). Only scripts you write yourself can do that.');
       setGot({ code, meta: p.meta });
     })().catch((e) => setGot({ error: errMsg(e) }));

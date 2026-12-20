@@ -48,7 +48,7 @@ export const blindUnsafeWindow = (m: Pick<Meta, 'grants' | 'world'>) => m.world 
 const grantName = (g: string) => g.replace(/^GM[._]/, '');
 
 export const MAX_ASSETS = 50;
-// `@require lib/<path>`: a file of the user's own in ~/.doanything/lib, read fresh on every change (host/assets.ts).
+// `@require lib/<path>`: a file the script carries, stored with it in the extension.
 export const isLocalRequire = (u: string) => /^lib(\/[\w.-]+)+$/.test(u) && !u.split('/').some((p) => p === '.' || p === '..');
 
 export function parseHeader(code: string): ParseResult {
