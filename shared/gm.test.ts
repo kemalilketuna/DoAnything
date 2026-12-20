@@ -47,6 +47,7 @@ setTimeout(() => { h.abort(); h.abort(); }, 3);
 const p = GM.xmlHttpRequest({ url: '/slow2' }); p.catch(() => ev.push('rejected')); setTimeout(() => p.abort(), 3);`;
   const { regs } = buildState([{ id: 's', code: hdr('// @grant GM_xmlhttpRequest', '// @grant GM.xmlHttpRequest') + '\n' + body, enabled: true }], () => 'tok');
   const { ctx, sent } = await run(regs[0]!.js.map((j) => j.code) as never, (m) => (m.op === 'xhr' ? new Promise(() => {}) : null)); // a request that never answers
+  for (let i = 0; i < 2000 && ctx.ev.length < 3; i++) await new Promise((r) => setTimeout(r, 5)); // the script's 3 ms timers, late on a loaded machine
   assert.deepEqual([...ctx.ev].sort(), ['abort', 'end', 'rejected']);
   const aborts = sent.filter((m) => m.op === 'xhrAbort');
   assert.equal(aborts.length, 2); // one per request, the double abort() sent once
