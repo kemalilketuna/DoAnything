@@ -104,22 +104,22 @@ try {
   // ---- record what exists before touching anything ----
   const missing: string[] = [];
   for (let d = realNm; !fs.existsSync(d); d = path.dirname(d)) missing.unshift(d);
-  if (fs.existsSync(realManifest)) {
-    const existing = fs.readFileSync(realManifest);
-    // a previous run died before restoring: backing this up would make the leftover permanent
-    if (/\/tmp\/daff-/.test(String(existing))) throw new Error(`${realManifest} already points into a leftover /tmp/daff-* dir (an earlier e2e run did not restore it). Fix: run \`da install\` (or rerun the installer) to rewrite the real manifest, then retry.`);
-    backup = existing;
-  }
-  console.log(`native manifest dir ${realNm}: will create dirs [${missing.join(', ')}], ${backup ? 'existing manifest backed up' : 'no manifest existed'}`);
-
   // exclusive lock beside the manifest: two harness runs must not both back up / restore it
   for (const d of missing) { fs.mkdirSync(d); createdDirs.push(d); }
   const lockPath = `${realManifest}.e2e-lock`;
   try { fs.writeFileSync(lockPath, String(process.pid), { flag: 'wx' }); } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'EEXIST') throw new Error(`${lockPath} exists (held by pid ${fs.readFileSync(lockPath, 'utf8')}). Another e2e:firefox run is active; if none is, delete that file and make sure ${realManifest} is the installed one (da install).`);
+    if ((e as NodeJS.ErrnoException).code === 'EEXIST') throw new Error(`${lockPath} exists (held by pid ${fs.readFileSync(lockPath, 'utf8')}). Another e2e:firefox run is active; if none is, delete that file and make sure ${realManifest} is the installed one (rerun the installer: ~/.doanything/app/install.sh or node host/install.ts).`);
     throw e;
   }
   lockFile = lockPath;
+
+  if (fs.existsSync(realManifest)) {
+    const existing = fs.readFileSync(realManifest);
+    // a previous run died before restoring: backing this up would make the leftover permanent
+    if (/\/tmp\/daff-/.test(String(existing))) throw new Error(`${realManifest} already points into a leftover /tmp/daff-* dir (an earlier e2e run did not restore it). Fix: rerun the installer (\`~/.doanything/app/install.sh\`, or \`node host/install.ts\` from this repo) to rewrite the real manifest, then retry.`);
+    backup = existing;
+  }
+  console.log(`native manifest dir ${realNm}: will create dirs [${missing.join(', ')}], ${backup ? 'existing manifest backed up' : 'no manifest existed'}`);
 
   server = http.createServer((req, res) => {
     const u = (req.url ?? '/').split('?')[0];
