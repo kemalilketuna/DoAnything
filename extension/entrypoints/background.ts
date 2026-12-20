@@ -146,7 +146,8 @@ export default defineBackground(() => {
       stored.map(async (f) => {
         const lib = await store.files(f.id);
         libs.set(f.id, lib);
-        return withAssets(f, lib);
+        // Files are fetched only for scripts that are on: installing one turned off (to read it first) downloads nothing.
+        return f.enabled ? withAssets(f, lib) : f;
       }),
     );
     const tokens = new Map(await Promise.all(files.map(async (f) => [f.id, await tokenFor(f.id)] as const)));
