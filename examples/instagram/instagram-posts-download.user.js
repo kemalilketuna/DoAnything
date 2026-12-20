@@ -190,33 +190,39 @@ const saveZip = async (zip, folder, name, json) => {
   saveBlob(zip.blob(), `${folder}_${name}.zip`);
 };
 
-// 4. A floating card at the top right of profile pages, in Instagram's own colors (its CSS variables follow light and dark mode).
+// 4. A small floating card at the top right of profile and story pages, in Instagram's own colors (its CSS variables follow light and dark mode).
 const css = document.createElement('style');
 css.textContent = `
-#da-ig-dl { position: fixed; top: 16px; right: 16px; z-index: 99999; display: none; flex-wrap: wrap; gap: 8px; width: 340px; padding: 12px;
-  box-sizing: border-box; border-radius: 16px; font-family: inherit; color: rgb(var(--ig-primary-text, 0, 0, 0));
+#da-ig-dl { position: fixed; top: 16px; right: 16px; z-index: 99999; display: none; flex-direction: column; gap: 8px; width: 188px; padding: 10px;
+  box-sizing: border-box; border-radius: 14px; font-family: inherit; color: rgb(var(--ig-primary-text, 0, 0, 0));
   background: rgb(var(--ig-elevated-background, 255, 255, 255)); box-shadow: 0 4px 24px rgb(0 0 0 / .35);
   border: 1px solid rgb(var(--ig-elevated-separator, 219, 219, 219)); animation: da-ig-in .2s ease-out; }
 #da-ig-dl.on { display: flex; }
+#da-ig-dl.story { width: auto; padding: 6px; border-radius: 23px; }
 @keyframes da-ig-in { from { opacity: 0; transform: translateY(-8px); } }
-#da-ig-dl label { display: flex; align-items: center; gap: 6px; height: 36px; padding: 0 12px; border-radius: 10px; font-weight: 600; font-size: 14px;
+#da-ig-dl label { display: flex; align-items: center; justify-content: center; gap: 6px; height: 34px; border-radius: 10px; font-weight: 600; font-size: 13px;
   background: rgb(var(--ig-colors-button-secondary-background, 239, 243, 245)); }
-#da-ig-dl input { width: 48px; height: 26px; padding: 0 4px; box-sizing: border-box; border: 1px solid rgb(var(--ig-elevated-separator, 219, 219, 219));
+#da-ig-dl input { width: 46px; height: 24px; padding: 0 4px; box-sizing: border-box; border: 1px solid rgb(var(--ig-elevated-separator, 219, 219, 219));
   border-radius: 6px; background: rgb(var(--ig-primary-background, 255, 255, 255)); color: inherit; font: inherit; text-align: center; -moz-appearance: textfield; }
 #da-ig-dl input::-webkit-inner-spin-button { display: none; }
-#da-ig-dl button { flex: 1; white-space: nowrap; height: 36px; padding: 0 12px; border: 0; border-radius: 10px; cursor: pointer; font-family: inherit; font-weight: 600; font-size: 14px;
+#da-ig-dl button { display: flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; height: 34px; padding: 0 14px; border: 0; border-radius: 10px;
+  cursor: pointer; font-family: inherit; font-weight: 600; font-size: 13px;
   background: rgb(var(--ig-colors-button-primary-background, 74, 93, 249)); color: rgb(var(--ig-colors-button-primary-text, 255, 255, 255)); }
+#da-ig-dl button::before { content: ''; width: 16px; height: 16px; background: currentColor; -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 4v11m-5-5 5 5 5-5M5 20h14'/%3E%3C/svg%3E") center / contain no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 4v11m-5-5 5 5 5-5M5 20h14'/%3E%3C/svg%3E") center / contain no-repeat; }
+#da-ig-dl.story button { border-radius: 999px; }
 #da-ig-dl button:hover { background: rgb(var(--ig-colors-button-primary-background--hover, 65, 80, 247)); }
 #da-ig-dl button.stop { background: rgb(var(--ig-colors-button-secondary-background, 239, 243, 245)); color: inherit; }
+#da-ig-dl button.stop::before { display: none; }
 #da-ig-dl button.stop:hover { background: rgb(var(--ig-colors-button-secondary-background--hover, 219, 223, 228)); }
 #da-ig-dl :focus-visible { outline: 2px solid rgb(var(--ig-colors-button-primary-background, 74, 93, 249)); outline-offset: 2px; }
-#da-ig-dl output { flex-basis: 100%; font-size: 12px; line-height: 16px; color: rgb(var(--ig-secondary-text, 115, 115, 115)); }
+#da-ig-dl output { font-size: 12px; line-height: 16px; text-align: center; color: rgb(var(--ig-secondary-text, 115, 115, 115)); }
+#da-ig-dl.story output { padding: 0 8px 2px; }
 #da-ig-dl output:empty { display: none; }
 #da-ig-dl.story label { display: none; }`;
 document.documentElement.append(css);
 const box = document.createElement('div');
 box.id = 'da-ig-dl';
-box.innerHTML = '<label>Last <input type="number" min="1" max="2000" value="50" aria-label="Number of posts"> posts</label><button type="button">Download as zip</button><output aria-live="polite"></output>';
+box.innerHTML = '<label>Last <input type="number" min="1" max="2000" value="50" aria-label="Number of posts"> posts</label><button type="button">Download zip</button><output aria-live="polite"></output>';
 const [input, btn, status] = [box.querySelector('input'), box.querySelector('button'), box.querySelector('output')];
 input.addEventListener('keydown', (e) => e.key === 'Enter' && btn.click(), { signal });
 // Posts on a profile; on a story, the whole reel being watched (no number to pick).
@@ -226,7 +232,7 @@ const show = () => {
   if (btn.classList.contains('stop')) return;
   if (box.classList.contains('story') !== !!sp) status.textContent = ''; // the last result was for the other kind of page
   box.classList.toggle('story', !!sp);
-  btn.textContent = sp ? 'Download story' : 'Download as zip';
+  btn.textContent = sp ? 'Download story' : 'Download zip';
 };
 const mount = () => { document.body.append(box); show(); };
 document.body ? mount() : addEventListener('DOMContentLoaded', mount, { once: true, signal });
