@@ -17,7 +17,7 @@ const UI_MAX_PER_MIN = 10;
 
 export function initGmBridge(getScripts: () => Promise<Status['scripts']>, hostRequest: (msg: Without<HostRequest, 'id'>, ms?: number) => Promise<unknown>, hostUp: () => boolean) {
   const uiTimes = new Map<string, number[]>();
-  // ---- GM tokens: a script proves which script it is with HMAC(secret, id), baked into its own world's code ----
+  // ---- GM tokens: a script proves which script and which saved code it is with HMAC(secret, id + code), baked into its own world's code ----
   let secret: Promise<CryptoKey> | undefined;
   const key = () =>
     (secret ??= (async () => {
@@ -25,17 +25,18 @@ export function initGmBridge(getScripts: () => Promise<Status['scripts']>, hostR
       if (!raw) await chrome.storage.local.set({ gmSecret: (raw = crypto.randomUUID() + crypto.randomUUID()) });
       return crypto.subtle.importKey('raw', new TextEncoder().encode(raw), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
     })());
-  async function tokenFor(id: string): Promise<string> {
-    const sig = await crypto.subtle.sign('HMAC', await key(), new TextEncoder().encode(id));
+  // Bound to the code: any save changes it, so an old instance's token stops working. Derived from stored state, so a restarted worker accepts the current code's token.
+  async function tokenFor(id: string, code: string): Promise<string> {
+    const sig = await crypto.subtle.sign('HMAC', await key(), new TextEncoder().encode(`${id}\0${code}`));
     return [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, '0')).join('');
   }
 
 
   // ---- GM_* calls from granted scripts (each in its own world, proving itself with its token) ----
   async function grantedMeta(m: any): Promise<Meta> {
-    if (typeof m?.id !== 'string' || !isValidId(m.id) || typeof m.token !== 'string' || m.token !== (await tokenFor(m.id))) throw new Error('not allowed');
-    const scripts = await getScripts();
-    const s = scripts.find((x) => x.id === m.id && x.enabled && !x.error);
+    if (typeof m?.id !== 'string' || !isValidId(m.id) || typeof m.token !== 'string') throw new Error('not allowed');
+    const s = (await getScripts()).find((x) => x.id === m.id && x.enabled && !x.error);
+    if (s && m.token !== (await tokenFor(s.id, s.code))) throw new Error('not allowed');
     const p = s && parseHeader(s.code);
     if (!p?.ok) throw new Error('script is off or gone');
     return p.meta;
@@ -88,16 +89,31 @@ export function initGmBridge(getScripts: () => Promise<Status['scripts']>, hostR
   };
   // Open value ports per script id; a port is stored only after the same id+token check as a GM call.
   const valuePorts = new Map<string, Set<chrome.runtime.Port>>();
+  const portToken = new Map<chrome.runtime.Port, string>();
+  // After a save: ports whose token no longer matches the script's code are cut, so an old instance hears no new values.
+  async function revalidate(scripts: Status['scripts']) {
+    for (const [id, ports] of valuePorts)
+      for (const p of ports) {
+        const s = scripts.find((x) => x.id === id);
+        if (s && portToken.get(p) === (await tokenFor(id, s.code))) continue;
+        ports.delete(p);
+        portToken.delete(p);
+        p.disconnect();
+      }
+  }
   const onUserScriptConnect = async (port: chrome.runtime.Port) => {
     let gone = false;
     let id = '';
-    port.onDisconnect.addListener(() => ((gone = true), valuePorts.get(id)?.delete(port)));
+    port.onDisconnect.addListener(() => ((gone = true), valuePorts.get(id)?.delete(port), portToken.delete(port)));
     try {
       const m = JSON.parse(port.name);
       const meta = await grantedMeta(m);
       if (!VALUE_GRANTS.some((g) => meta.grants.includes(g))) throw new Error('no value grant');
       id = m.id;
-      if (!gone) valuePorts.set(id, (valuePorts.get(id) ?? new Set()).add(port));
+      if (!gone) {
+        valuePorts.set(id, (valuePorts.get(id) ?? new Set()).add(port));
+        portToken.set(port, m.token);
+      }
     } catch {
       port.disconnect();
     }
@@ -266,5 +282,5 @@ export function initGmBridge(getScripts: () => Promise<Status['scripts']>, hostR
     return listening;
   }
   listenUserScripts();
-  return { tokenFor, listenUserScripts, dropValues };
+  return { tokenFor, listenUserScripts, dropValues, revalidate };
 }

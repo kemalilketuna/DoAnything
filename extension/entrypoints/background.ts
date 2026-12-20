@@ -98,7 +98,7 @@ export default defineBackground(() => {
   const writes = makeSerial(); // every store write goes through here
   let live: Status['scripts'] | null = null; // what apply() last built; GM calls and the update check read it
   let ready: Promise<unknown> = Promise.resolve(); // the first apply of this worker
-  const { tokenFor, listenUserScripts, dropValues } = initGmBridge(async () => (await ready, live ?? []), hostRequest, () => link.isOpen);
+  const { tokenFor, listenUserScripts, dropValues, revalidate } = initGmBridge(async () => (await ready, live ?? []), hostRequest, () => link.isOpen);
   const withAssets = makeAssets(chromeKv, () => void apply().catch((e) => log('apply', e)));
 
   // Sync writes scripts like any other writer (the queue), and applies once when a run has changed any.
@@ -155,7 +155,7 @@ export default defineBackground(() => {
         return f.enabled ? withAssets(f, lib) : f;
       }),
     );
-    const tokens = new Map(await Promise.all(files.map(async (f) => [f.id, await tokenFor(f.id)] as const)));
+    const tokens = new Map(await Promise.all(files.map(async (f) => [f.id, await tokenFor(f.id, f.code)] as const)));
     const { regs, infos } = buildState(files, (id) => tokens.get(id)!);
     // The editor gets each script's lib files, also while they cannot be used yet (downloads pending, a script with an error).
     for (const i of infos) {
@@ -164,6 +164,7 @@ export default defineBackground(() => {
       if (names.length) i.files = names.flatMap((name) => (libs.get(i.id)?.[name] != null ? [{ name, code: libs.get(i.id)![name]! }] : []));
     }
     live = infos; // before any injection: a script's first GM call must find itself
+    await revalidate(infos); // a saved change cuts the old version's value ports
     const available = await userScriptsAvailable();
     if (!available) return void (await patchStatus({ userScriptsAvailable: false, scripts: infos }));
     const current = (await chrome.userScripts.getScripts()) as Reg[];
