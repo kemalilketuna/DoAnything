@@ -14,6 +14,7 @@ import { buildState, diffRegs } from '../../shared/registry.ts';
 import type { Reg, Status } from '../../shared/registry.ts';
 import { abortSnippet, gateCode, headerVersion, isLocalRequire, isNewer, isValidId, parseHeader, updateSource, writeHeader } from '../../shared/userscript.ts';
 import { errMsg } from '../../shared/error.ts';
+import { RAN_CHECK, unwrapEval, wrapEval } from '../../shared/evalcode.ts';
 import { checkNavUrl, NAV_TIMEOUT_ERROR, NAV_TIMEOUT_MS } from '../../shared/page.ts';
 import { makeStore } from '../../shared/store.ts';
 import { makeAssets } from '../lib/assets.ts';
@@ -290,11 +291,17 @@ export default defineBackground(() => {
     if (req.op === 'eval') {
       if (!chrome.userScripts?.execute)
         throw new Error(import.meta.env.FIREFOX ? 'user scripts are off: click "Grant permissions" in the DoAnything page (see da doctor)' : 'user scripts are off: turn on "Allow User Scripts" for DoAnything in chrome://extensions (see da doctor)');
-      const res = await chrome.userScripts.execute({ target: { tabId: tab.id! }, js: [{ code: req.code }], injectImmediately: true, ...(req.main ? { world: 'MAIN' as const } : {}) });
+      const res = await chrome.userScripts.execute({ target: { tabId: tab.id! }, js: [{ code: wrapEval(req.code) }], injectImmediately: true, ...(req.main ? { world: 'MAIN' as const } : {}) });
       const first = res[0];
       if (!first) throw new Error('no result (frame not available)');
       if (first.error) throw new Error(first.error);
-      return capResult(first.result);
+      const target = { tabId: tab.id! };
+      const world = req.main ? { world: 'MAIN' as const } : {};
+      // Always run the check: it removes the flag. Only a null result needs its answer.
+      // The code may have navigated the page away: then there is nothing to check, and the eval still ran.
+      const ran = (await chrome.userScripts.execute({ target, js: [{ code: RAN_CHECK }], injectImmediately: true, ...world }).catch(() => []))[0]?.result;
+      if (first.result == null && ran === false) throw new Error('SyntaxError: the code did not parse (da eval runs it as a classic script)');
+      return capResult(unwrapEval(first.result));
     }
     if (!import.meta.env.FIREFOX && (INSPECT_OPS as readonly string[]).includes(req.op)) return limitOpResult(await handleInspect(req as Parameters<typeof handleInspect>[0], tab));
     if (!import.meta.env.FIREFOX && (ACTION_OPS as readonly string[]).includes(req.op)) return limitOpResult(await handleActions(req as Parameters<typeof handleActions>[0], tab.id!));
