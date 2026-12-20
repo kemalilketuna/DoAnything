@@ -8,13 +8,17 @@ import type { Gecko, Located, Tab } from './session.ts';
 
 type Req = Extract<ExtensionRequest, { op: 'inspect' | 'shot' | 'listeners' | 'ax' | 'sources' | 'source' }>;
 
-// Top document only (cross-origin frames cannot be read from the page): its address, <iframe>/<frame> sources, script count
-// (<script> elements plus scripts the resource timing saw that no element names). shortcut: nested frames are not counted.
+// Script count of the top document: <script> elements plus scripts the resource timing saw that no element names.
 const PAGE = `(() => {
   const els = [...document.scripts], seen = new Set(els.map((s) => s.src));
   const dyn = performance.getEntriesByType('resource').filter((e) => e.initiatorType === 'script' && !seen.has(e.name) && seen.add(e.name)).length;
-  return { frames: [...document.querySelectorAll('iframe,frame')].map((f) => f.src), scripts: els.length + dyn };
+  return { scripts: els.length + dyn };
 })()`;
+
+// Document URLs of the tab's frame tree (itself first), from the browser, not from the page: a page cannot name a host here
+// to get that host's cookies listed.
+const frameUrlsOf = (bcid: number) => `(BrowsingContext.get(${finite(bcid)})?.getAllBrowsingContextsInSubtree() ?? [])
+  .map((b) => b.currentWindowGlobal?.documentURI?.spec).filter((u) => typeof u === 'string').slice(0, 1000)`;
 
 // Cookie names, domains and flags of the tab's container for the frame hosts. Chrome code, so it filters before anything
 // leaves the browser: values are never read into the result.
@@ -31,8 +35,8 @@ const cookiesOf = (bcid: number, hosts: string[]) => `(() => {
 
 async function inspect(g: Gecko, s: Tab): Promise<string> {
   const info: any = await g.evaluate(s, PAGE_INFO, 15_000);
-  const page = await g.evaluate(s, PAGE) as { frames: string[]; scripts: number };
-  const urls = [info.url, ...page.frames];
+  const page = await g.evaluate(s, PAGE) as { scripts: number };
+  const urls = await g.chrome(frameUrlsOf(s.bcid)) as string[];
   const hosts = [...new Set(urls.flatMap((u) => { try { const x = new URL(u); return /^https?:$/.test(x.protocol) ? [x.hostname] : []; } catch { return []; } }))];
   const cookies = hosts.length ? await g.chrome(cookiesOf(s.bcid, hosts)) as { name: string; domain: string; httpOnly: boolean }[] : [];
   return inspectReport(info, urls.length, page.scripts, cookies);

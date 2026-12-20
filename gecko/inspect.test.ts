@@ -28,17 +28,17 @@ function setup(chrome: Record<string, unknown> = {}, page: Record<string, unknow
 test('inspect: the Chrome report; cookies of the tab’s container for the frame hosts; names and flags only, never values', async () => {
   const asked: number[] = [];
   const { g, run } = setup({
-    BrowsingContext: { get: (id: number) => (asked.push(id), { originAttributes: { userContextId: 3 } }) },
+    BrowsingContext: { get: (id: number) => (asked.push(id), { originAttributes: { userContextId: 3 }, getAllBrowsingContextsInSubtree: () => ['http://a/', 'http://sub.b.com/f', 'about:blank'].map((spec) => ({ currentWindowGlobal: { documentURI: { spec } } })) }) },
     Services: { cookies: { cookies: [
       cookie('sid', '.b.com', 3, true), cookie('x', 'other.com', 3), cookie('mine', 'a', 3), cookie('wrongContainer', '.b.com', 0),
     ] } },
-  }, { location: { href: 'http://a/' } });
+  }, { location: { href: 'http://a/' }, document: { title: 'T', scripts: [{ src: '' }, { src: 'http://a/x.js' }], querySelectorAll: () => [{ src: 'http://evil.com/' }] } });
   const out = await run({ op: 'inspect' }) as string;
   assert.equal(out, [
     'url: http://a/', 'title: T', 'frames: 3', 'scripts: 3', 'localStorage: 2 k1, k2', 'sessionStorage: 0',
     'cookies: 2', '  sid  .b.com  httpOnly', '  mine  a', 'serviceWorkers: 0', 'resources: script 2, img 1',
   ].join('\n'));
-  assert.deepEqual(asked, [7]);
+  assert.deepEqual(asked, [7, 7]); // an iframe src the page claims (evil.com) is not a host
   assert.ok(!out.includes('SECRET'));
   await g.shutdown();
 });
