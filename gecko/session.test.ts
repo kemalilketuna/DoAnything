@@ -27,6 +27,13 @@ test('locate: the one tab holding the nonce; it is deleted there and nowhere els
   await s.g.shutdown();
 });
 
+test('locate: a huge page-controlled value is not read, only compared by length', async () => {
+  const s = setup([T('a', 'x'.repeat(50_000))]);
+  await assert.rejects(s.g.locate(5, ask(5, 'n')), /could not match tab 5/);
+  assert.equal(s.f.calls.some((c) => c[1] === 'substring'), false);
+  await s.g.shutdown();
+});
+
 test('locate: 0 and 2 matches fail with the reload hint', async () => {
   for (const tabs of [[T('a', 'x')], [T('a', 'n'), T('b', 'n')]]) {
     const s = setup(tabs);

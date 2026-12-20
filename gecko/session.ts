@@ -170,7 +170,7 @@ export function createGecko(open: () => Promise<Rdp>) {
     const cands = (Array.isArray(all) ? all : []).filter((t: any) => typeof t?.actor === 'string' && !t.isZombieTab && sameUrl(t.url, r.url));
     // pages scripts cannot reach (about:, extension pages) fail here and never match; a dead connection does surface
     const has = async (t: any) => {
-      try { return (await use(async (c) => evalString(c, await pageConsole(t.actor), LOCATE_EXPR, 3000))) === r.nonce; } catch (e) { if (CLOSED.test(errMsg(e))) throw e; return false; }
+      try { return (await use(async (c) => evalString(c, await pageConsole(t.actor), LOCATE_EXPR, 3000, 256))) === r.nonce; } catch (e) { if (CLOSED.test(errMsg(e))) throw e; return false; }
     };
     let hit = cands.find((t: any) => t.actor === cache.get(r.tabId));
     if (hit && !(await has(hit))) hit = undefined;

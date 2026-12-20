@@ -68,7 +68,7 @@ export async function evalIn(rdp: Rdp, con: string, expression: string, ms = EVA
 }
 
 // A string result of a plain (synchronous) expression; undefined for anything else.
-export async function evalString(rdp: Rdp, con: string, source: string, ms = EVAL_MS): Promise<string | undefined> {
+export async function evalString(rdp: Rdp, con: string, source: string, ms = EVAL_MS, max = MAX_RESULT): Promise<string | undefined> {
   const r = await evalRaw(rdp, con, source, ms);
-  return typeof r === 'string' || r?.type === 'longString' ? gripText(rdp, r) : undefined;
+  return typeof r === 'string' || r?.type === 'longString' ? gripText(rdp, r, max) : undefined;
 }
