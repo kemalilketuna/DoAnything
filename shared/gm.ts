@@ -252,7 +252,7 @@ export function isLocalHost(hostname: string): boolean {
 // listed host and its subdomains (fetched in the extension, with cookies). 'host': only because of `*`, any host except
 // local ones: the native host fetches it and checks the resolved address. null: not at all (local ones must be listed by name).
 // Intranet names (single-label, .lan, .home.arpa, ...) count as local here only; assets.ts feeds isLocalHost resolved IPs.
-const intranetName = (h: string) => /^[^.:]+$/.test(h) || /\.(lan|home\.arpa|corp|intranet|home|localdomain|box|private|test|example|invalid|localnet)$/.test(h);
+export const intranetName = (h: string) => /^[^.:]+$/.test(h) || /\.(lan|home\.arpa|corp|intranet|home|localdomain|box|private|test|example|invalid|localnet)$/.test(h);
 export function connectVia(connects: string[], host: string, pageHost: string): 'direct' | 'host' | null {
   // host and pageHost are URL `.host` (with port): own-site is exact; @connect names match the hostname on any port.
   host = host.toLowerCase();
