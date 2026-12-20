@@ -1,4 +1,5 @@
 import vm from 'node:vm';
+import { FIREFOX_EXTENSION_ID } from '../shared/constants.ts';
 import type { Rdp, RdpPacket } from './rdp.ts';
 
 // A DevTools server for tests: tab descriptors and console actors that run the evaluated text in a real JS context
@@ -58,11 +59,19 @@ export function fakeRdp(tabs: FakeTab[], chrome: Record<string, unknown> = {}, h
   return { rdp, calls, ctxOf: (t: FakeTab) => ctxOf(`con:${t.actor}`, t.page), closed: () => closed, types: () => calls.map((c) => c[1]) };
 }
 
-// The chrome globals `locate` reads: BrowsingContext -> tab -> SessionStore custom tab value. `values` maps bcid -> value.
-export function fakeSessionStore(values: Map<number, string | undefined>) {
-  const el = (id: number) => ({ id, ownerGlobal: { gBrowser: { getTabForBrowser: (e: { id: number }) => e } } });
+// The chrome globals `locate` reads: BrowsingContext -> tab -> SessionStore custom tab value, stored as the sessions API
+// does (key `extension:<id>:<key>`, value JSON). `values` maps bcid -> the nonce the extension stored; a bcid in it has a tab.
+export function fakeSessionStore(values: Map<number, string | undefined>, id = FIREFOX_EXTENSION_ID) {
+  const key = `extension:${id}:doanything.locate`;
+  const raw = new Map<string, string>(); // `${bcid}|${encoded key}` -> JSON, the store itself
+  const set = (b: number, v: string | undefined) => void (v === undefined ? raw.delete(`${b}|${key}`) : raw.set(`${b}|${key}`, JSON.stringify(v)));
+  for (const [b, v] of values) set(b, v);
+  const el = (n: number) => ({ id: n, ownerGlobal: { gBrowser: { getTabForBrowser: (e: { id: number }) => e } } });
   return {
-    BrowsingContext: { get: (id: number) => (values.has(id) ? { embedderElement: el(id) } : null) },
-    ChromeUtils: { importESModule: () => ({ SessionStore: { getCustomTabValue: (t: { id: number }) => values.get(t.id), deleteCustomTabValue: (t: { id: number }) => void values.set(t.id, undefined) } }) },
+    set: (b: number, v: string | undefined) => (values.set(b, v), set(b, v)),
+    get: (b: number): string | undefined => { const r = raw.get(`${b}|${key}`); return r === undefined ? undefined : JSON.parse(r); },
+    drop: (b: number) => void (values.delete(b), set(b, undefined)), // no browser tab for this context any more
+    BrowsingContext: { get: (n: number) => (values.has(n) ? { embedderElement: el(n) } : null) },
+    ChromeUtils: { importESModule: () => ({ SessionStore: { getCustomTabValue: (t: { id: number }, k: string) => raw.get(`${t.id}|${k}`) ?? '', deleteCustomTabValue: (t: { id: number }, k: string) => void raw.delete(`${t.id}|${k}`) } }) },
   };
 }

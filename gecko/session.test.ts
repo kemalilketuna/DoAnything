@@ -13,8 +13,8 @@ const T = (actor: string, url = 'http://a/'): FakeTab => ({ actor, url, browsing
 
 // `values`: actor -> the value the extension left in that tab's session state
 function setup(tabs: FakeTab[], values: Record<string, string | undefined> = {}) {
-  const store = new Map<number, string | undefined>(tabs.map((t) => [t.browsingContextID, values[t.actor]]));
-  const f = fakeRdp(tabs, fakeSessionStore(store) as any);
+  const store = fakeSessionStore(new Map(tabs.map((t) => [t.browsingContextID, values[t.actor]])));
+  const f = fakeRdp(tabs, store as any);
   let opened = 0;
   const g = createGecko(async () => (opened++, f.rdp));
   return { g, f, tabs, store, valueOf: (t: FakeTab) => store.get(t.browsingContextID), opened: () => opened, evals: () => f.calls.filter((c) => c[1] === 'evaluateJSAsync') };
@@ -35,6 +35,13 @@ test('locate: a huge value is cut to 256 chars in the browser and never matches'
   const s = setup([T('a')], { a: 'x'.repeat(50_000) });
   await assert.rejects(s.g.locate(5, ask(5, 'n')), /could not match tab 5/);
   assert.equal(s.f.calls.some((c) => c[1] === 'substring'), false);
+  await s.g.shutdown();
+});
+
+test('locate: when chrome cannot find the tab, the reason (chrome text only) is in the error', async () => {
+  const a = T('a'), s = setup([a], { a: 'n' });
+  s.store.drop(a.browsingContextID);
+  await assert.rejects(s.g.locate(5, ask(5, 'n')), /could not match tab 5.*no browser tab for context \d+/);
   await s.g.shutdown();
 });
 
@@ -59,7 +66,7 @@ test('locate: only tabs with the extension’s URL are asked; the hash is ignore
 test('locate: zombie tabs and tabs with no browser tab never match; the cache skips the scan; a gone tab rescans', async () => {
   const sys = T('sys'), a = T('a'), z = { ...T('z'), isZombieTab: true };
   const s = setup([a, z, sys], { a: 'n1', z: 'n1', sys: 'n1' });
-  s.store.delete(sys.browsingContextID); // chrome finds no tab for it
+  s.store.drop(sys.browsingContextID); // chrome finds no tab for it
   assert.equal((await s.g.locate(5, ask(5, 'n1'))).desc, 'a');
   s.store.set(a.browsingContextID, 'n2'); // the extension stored a new nonce in the same tab
   const before = s.evals().length;

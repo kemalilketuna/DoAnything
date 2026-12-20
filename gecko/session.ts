@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { FIREFOX_EXTENSION_ID } from '../shared/constants.ts';
 import { ONE_SHOT_MS, WATCH_MS } from '../shared/protocol.ts';
 import type { LocateResult } from '../shared/protocol.ts';
 import { APPS, type App } from './apps.ts';
@@ -13,13 +14,15 @@ import { createRdpConsole } from './console.ts';
 import { createRdpNetLog } from './netlog.ts';
 
 export const WATCHED = ['network-event', 'console-message', 'error-message'];
-const KEY = 'doanything.locate';
+// The sessions API stores the value under `extension:<id>:<key>` as JSON (ext-sessions.js getEncodedKey / setTabValue).
+const SKEY = `extension:${FIREFOX_EXTENSION_ID}:doanything.locate`;
 // The extension leaves the nonce in the tab's session state (sessions.setTabValue), which page script cannot reach, so a
 // page can neither block nor see it. Chrome code reads it by browsing context; bcid is a number (finite), the key a constant.
-const tabOf = (bcid: number) => `(() => { const el = BrowsingContext.get(${finite(bcid)})?.embedderElement; return el && el.ownerGlobal.gBrowser?.getTabForBrowser(el); })()`;
+// Failures throw with chrome-side text only (no page data), so locate can show why nothing matched.
+const tabOf = (bcid: number) => `(() => { const el = BrowsingContext.get(${finite(bcid)})?.embedderElement; const t = el?.ownerGlobal?.gBrowser?.getTabForBrowser(el); if (!t) throw new Error('no browser tab for context ${finite(bcid)}'); return t; })()`;
 const SS = "ChromeUtils.importESModule('resource:///modules/sessionstore/SessionStore.sys.mjs').SessionStore";
-export const readNonce = (bcid: number) => `(() => { const t = ${tabOf(bcid)}; const v = t && ${SS}.getCustomTabValue(t, '${KEY}'); return typeof v === 'string' ? v.slice(0, 256) : undefined; })()`;
-const clearNonce = (bcid: number) => `(() => { const t = ${tabOf(bcid)}; if (t) ${SS}.deleteCustomTabValue(t, '${KEY}'); })()`;
+export const readNonce = (bcid: number) => `(() => { const t = ${tabOf(bcid)}; const v = ${SS}.getCustomTabValue(t, '${SKEY}'); if (!v) return undefined; const n = JSON.parse(v); return typeof n === 'string' ? n.slice(0, 256) : undefined; })()`;
+const clearNonce = (bcid: number) => `(() => { ${SS}.deleteCustomTabValue(${tabOf(bcid)}, '${SKEY}'); })()`;
 // the URL check stays: a descriptor must show the URL the extension saw (hash may change between the reads)
 const sameUrl = (a: unknown, b: string) => typeof a === 'string' && a.split('#')[0] === b.split('#')[0];
 const CLOSED = /connection closed/i;
@@ -174,15 +177,16 @@ export function createGecko(open: () => Promise<Rdp>) {
     const { tabs: all } = await request('root', 'listTabs');
     const cands = (Array.isArray(all) ? all : []).filter((t: any) => typeof t?.actor === 'string' && !t.isZombieTab && sameUrl(t.url, r.url));
     // a tab with no value (or no browser tab) never matches; a dead connection does surface
+    const why = new Set<string>();
     const has = async (t: any) => {
-      try { return (await chrome(readNonce(t.browsingContextID), 3000)) === r.nonce; } catch (e) { if (CLOSED.test(errMsg(e))) throw e; return false; }
+      try { return (await chrome(readNonce(t.browsingContextID), 3000)) === r.nonce; } catch (e) { if (CLOSED.test(errMsg(e))) throw e; why.add(errMsg(e).slice(0, 200)); return false; }
     };
     let hit = cands.find((t: any) => t.actor === cache.get(r.tabId));
     if (hit && !(await has(hit))) hit = undefined;
     if (!hit) {
       cache.delete(r.tabId);
       const found = (await Promise.all(cands.map(async (t: any) => ((await has(t)) ? t : undefined)))).filter(Boolean);
-      if (found.length !== 1) throw new Error(`could not match tab ${r.tabId} to a browser tab; reload the tab and retry`);
+      if (found.length !== 1) throw new Error(`could not match tab ${r.tabId} to a browser tab; reload the tab and retry${why.size ? ` (${[...why].slice(0, 3).join('; ')})` : ''}`);
       hit = found[0];
     }
     cache.set(r.tabId, hit.actor);
