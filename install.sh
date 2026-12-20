@@ -30,6 +30,16 @@ verify() {
 
 # Piped from curl (not a real file next to a checkout): fetch the latest release's source into $APP and run its install.sh.
 # Replaced on every run, so the host and the unpacked extension keep one stable path; scripts live in the browser's extension.
+# Optional and stronger than a checksum: proves the release workflow built FILE (a SHA256SUMS in the same release cannot).
+# Sets ATT, warns visibly when gh cannot check it, aborts when gh says it was not built by this repo's workflow.
+attest() {
+  if ! command -v gh >/dev/null 2>&1; then ATT="provenance not checked: gh not available"
+  elif ! gh auth status >/dev/null 2>&1; then ATT="provenance not checked: gh not logged in"
+  elif gh attestation verify "$1" --repo "${REPO_URL#https://github.com/}" >/dev/null 2>&1; then ATT="provenance verified"; return
+  else die "$2 could not be verified as built by this repo's release workflow and may have been tampered with; do not install it, and report it at $REPO_URL/issues"; fi
+  echo "warning: only the checksum of $2 was checked, not who built it ($ATT); install gh and run gh auth login for full verification" >&2
+}
+
 # Piped, $0 is the shell ("sh", "bash"), so a file of that name in a hostile cwd must not count: require the script's own name.
 if [ "${0##*/}" != install.sh ] || [ ! -f "$0" ] || [ ! -f "$(dirname "$0")/extension/package.json" ]; then
   [ -n "$HASH" ] || die "sha256sum or shasum is required to verify the download"
@@ -43,16 +53,8 @@ if [ "${0##*/}" != install.sh ] || [ ! -f "$0" ] || [ ! -f "$(dirname "$0")/exte
     || die "release $TAG has no SHA256SUMS (published before checksums); refusing to install unverified code"
   curl -fsSL -o "$TMP/$SRC" "$REPO_URL/releases/download/$TAG/$SRC" || die "download of $TAG failed"
   verify "$TMP/$SRC" "$SRC" "$TMP/SHA256SUMS"
-  # Optional and stronger: proves the release workflow built it (a SHA256SUMS in the same release cannot).
-  PROV="checksum verified; provenance not checked: gh not available"
-  if ! command -v gh >/dev/null 2>&1; then :
-  elif ! gh auth status >/dev/null 2>&1; then
-    PROV="checksum verified; provenance not checked: gh not logged in"
-  else
-    gh attestation verify "$TMP/$SRC" --repo "${REPO_URL#https://github.com/}" >/dev/null 2>&1 \
-      || die "$SRC could not be verified as built by this repo's release workflow and may have been tampered with; do not install it, and report it at $REPO_URL/issues"
-    PROV="checksum and provenance verified"
-  fi
+  attest "$TMP/$SRC" "$SRC"
+  PROV="checksum verified; $ATT"
   mkdir "$TMP/src" && tar -xz -C "$TMP/src" --strip-components=1 -f "$TMP/$SRC" || die "unpacking $SRC failed"
   rm -rf "$APP" && mkdir -p "$(dirname "$APP")" && mv "$TMP/src" "$APP" && rm -rf "$TMP"
   echo "DoAnything $TAG in $APP ($PROV)"
@@ -97,6 +99,7 @@ if [ -z "$HOME_GIVEN" ] && { [ ! -e .git ] || git diff --quiet "v$VERSION" -- ex
   && curl -fsSL -o "$SUMS" "$REL/SHA256SUMS" 2>/dev/null \
   && curl -fsSL -o "$ZIP" "$REL/doanything-$VERSION-chrome.zip" 2>/dev/null; then
   verify "$ZIP" "doanything-$VERSION-chrome.zip" "$SUMS"
+  attest "$ZIP" "doanything-$VERSION-chrome.zip"
   rm -rf extension/.output/chrome-mv3
   unzip -q "$ZIP" -d extension/.output/chrome-mv3
   PREBUILT=1
@@ -132,6 +135,7 @@ if [ -n "$GECKO" ]; then
     # Checked like the rest: a Zen that allows unsigned add-ons would take a tampered XPI.
     curl -fsSL -o "$SUMS" "$REL/SHA256SUMS" 2>/dev/null || die "release v$VERSION has no SHA256SUMS; refusing to use its XPI unverified"
     verify "$SIGNED" "doanything-$VERSION.xpi" "$SUMS"
+    attest "$SIGNED" "doanything-$VERSION.xpi"
     rm -f "$SUMS"
   else
     rm -f "$SIGNED"

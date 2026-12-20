@@ -42,6 +42,27 @@ function Download-File([string]$Url, [string]$OutFile) {
   }
 }
 
+# Optional and stronger than a checksum: proves the release workflow built $File (a SHA256SUMS in the same release cannot).
+# Returns a status line; warns visibly when gh cannot check it, aborts when gh says it was not built by this repo's workflow.
+function Test-Attestation([string]$File, [string]$Name) {
+  $why = ''
+  if (-not (Get-Command gh -ErrorAction SilentlyContinue)) { $why = 'gh not available' }
+  else {
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    & gh auth status *> $null
+    $loggedIn = $LASTEXITCODE -eq 0
+    if ($loggedIn) { & gh attestation verify $File --repo ($RepoUrl -replace '^https://github\.com/', '') *> $null }
+    $attested = $LASTEXITCODE -eq 0
+    $ErrorActionPreference = $prevEap
+    if (-not $loggedIn) { $why = 'gh not logged in' }
+    elseif (-not $attested) { Die "$Name could not be verified as built by this repo's release workflow and may have been tampered with; do not install it, and report it at $RepoUrl/issues" }
+    else { return 'provenance verified' }
+  }
+  Write-Warning "only the checksum of $Name was checked, not who built it ($why); install gh and run gh auth login for full verification"
+  return "provenance not checked: $why"
+}
+
 # Aborts unless SHA256SUMS ($Sums) lists $Name with $File's hash (sha256sum format: "<hex>  <name>" or "<hex> *<name>").
 function Assert-Sum([string]$File, [string]$Name, [string]$Sums) {
   $want = $null
@@ -132,20 +153,7 @@ if (-not $ScriptDir -or -not (Test-Path -LiteralPath $ExtPkg)) {
     }
     if (-not (Download-File "$RepoUrl/releases/download/$Tag/$Src" $TmpSrc)) { Die "download of $Tag failed" }
     Assert-Sum $TmpSrc $Src $TmpSums
-    # Optional and stronger: proves the release workflow built it (a SHA256SUMS in the same release cannot).
-    $Prov = 'checksum verified; provenance not checked: gh not available'
-    if (Get-Command gh -ErrorAction SilentlyContinue) {
-      $prevEap = $ErrorActionPreference
-      $ErrorActionPreference = 'Continue'
-      & gh auth status *> $null
-      $loggedIn = $LASTEXITCODE -eq 0
-      if ($loggedIn) { & gh attestation verify $TmpSrc --repo ($RepoUrl -replace '^https://github\.com/', '') *> $null }
-      $attested = $LASTEXITCODE -eq 0
-      $ErrorActionPreference = $prevEap
-      if (-not $loggedIn) { $Prov = 'checksum verified; provenance not checked: gh not logged in' }
-      elseif (-not $attested) { Die "$Src could not be verified as built by this repo's release workflow and may have been tampered with; do not install it, and report it at $RepoUrl/issues" }
-      else { $Prov = 'checksum and provenance verified' }
-    }
+    $Prov = "checksum verified; $(Test-Attestation $TmpSrc $Src)"
     # tar.exe (bsdtar) ships with Windows 10 1803+.
     & tar.exe -xzf $TmpSrc -C $TmpOut --strip-components=1
     if ($LASTEXITCODE -ne 0) { Die "unpacking $Src failed" }
@@ -255,6 +263,7 @@ try {
 
   if ($MatchesRelease -and (Download-File "$Rel/SHA256SUMS" $Sums) -and (Download-File "$Rel/doanything-$Version-chrome.zip" $Zip)) {
     Assert-Sum $Zip "doanything-$Version-chrome.zip" $Sums
+    Test-Attestation $Zip "doanything-$Version-chrome.zip" | Out-Null
     if (Test-Path -LiteralPath $ChromeOut) { Remove-Item -LiteralPath $ChromeOut -Recurse -Force }
     Expand-Archive -LiteralPath $Zip -DestinationPath $ChromeOut -Force
     $Prebuilt = $true
@@ -324,6 +333,7 @@ try {
         $XpiSums = Join-Path $DistDir 'SHA256SUMS'
         if (-not (Download-File "$Rel/SHA256SUMS" $XpiSums)) { Die "release v$Version has no SHA256SUMS; refusing to use its XPI unverified" }
         Assert-Sum $Signed "doanything-$Version.xpi" $XpiSums
+        Test-Attestation $Signed "doanything-$Version.xpi" | Out-Null
         Remove-Item -LiteralPath $XpiSums -Force -ErrorAction SilentlyContinue
       }
     }
