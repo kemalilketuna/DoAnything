@@ -12,7 +12,7 @@ import { blobUrlFromB64, dispositionFromHeaders, fetchBlobUrl, launchableName } 
 // chrome.storage.local key of one script's GM values; only this module reads, writes or drops them.
 const GM_VALUES_PREFIX = 'gm:';
 
-export function initGmBridge(getScripts: () => Promise<Status['scripts']>, hostRequest: (msg: Without<HostRequest, 'id'>, ms?: number) => Promise<unknown>) {
+export function initGmBridge(getScripts: () => Promise<Status['scripts']>, hostRequest: (msg: Without<HostRequest, 'id'>, ms?: number) => Promise<unknown>, hostUp: () => boolean) {
   // ---- GM tokens: a script proves which script it is with HMAC(secret, id), baked into its own world's code ----
   let secret: Promise<CryptoKey> | undefined;
   const key = () =>
@@ -57,6 +57,7 @@ export function initGmBridge(getScripts: () => Promise<Status['scripts']>, hostR
   // The body comes back in pieces under the native message cap; the pieces' base64 strings just concatenate.
   async function viaHost(req: GmFetchReq, ac: AbortController) {
     const key = crypto.randomUUID();
+    if (!hostUp()) throw new Error('@connect * needs da (the native host) running; start it or name the hosts in @connect');
     const stop = new Promise<never>((_, no) => ac.signal.addEventListener('abort', () => (void hostRequest({ op: 'gmabort', key }).catch(() => {}), no(ac.signal.reason)), { once: true }));
     const ask = (msg: Without<Extract<HostRequest, { key: string }>, 'id' | 'key'>, ms?: number) => Promise.race([hostRequest({ key, ...msg }, ms), stop]);
     const r = (await ask({ op: 'gmfetch', req }, 130_000)) as GmFetchResult;
@@ -75,12 +76,9 @@ export function initGmBridge(getScripts: () => Promise<Status['scripts']>, hostR
     valueChain = job.catch(() => {}); // one failed write (storage full) must not fail every later one
     return job;
   };
-  // Drops the values of scripts not in `keep`, on the same queue as the writes, so it never runs in the middle of one.
-  const pruneValues = (keep: string[]) => {
-    const job = valueChain.then(async () => {
-      const gone = (await chrome.storage.local.getKeys()).filter((k) => k.startsWith(GM_VALUES_PREFIX) && !keep.includes(k.slice(GM_VALUES_PREFIX.length)));
-      if (gone.length) await chrome.storage.local.remove(gone);
-    });
+  // A deleted script's stored values go with it (a disabled one keeps them); on the same queue as the writes.
+  const dropValues = (id: string) => {
+    const job = valueChain.then(() => chrome.storage.local.remove(GM_VALUES_PREFIX + id));
     valueChain = job.catch(() => {});
     return job;
   };
@@ -263,5 +261,5 @@ export function initGmBridge(getScripts: () => Promise<Status['scripts']>, hostR
     return listening;
   }
   listenUserScripts();
-  return { tokenFor, listenUserScripts, pruneValues };
+  return { tokenFor, listenUserScripts, dropValues };
 }

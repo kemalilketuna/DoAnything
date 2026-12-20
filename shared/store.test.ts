@@ -98,6 +98,8 @@ test('writeFile: lib/ names only, size cap, script must exist', async () => {
   await s.write('a', code());
   await s.writeFile('a', 'lib/ui/a.js', 'one');
   await s.writeFile('a', 'lib/ui/a.js', 'two');
+  assert.deepEqual(await s.files('a'), { 'lib/ui/a.js': 'two' });
+  assert.deepEqual(await s.files('zz'), {});
   assert.equal(await s.readFile('a', 'lib/ui/a.js'), 'two');
   for (const n of ['lib/../x.js', 'scripts/x.js', 'lib', 'lib/', 'https://a.com/x.js']) await assert.rejects(s.writeFile('a', n, 'x'), /not a lib\/ path/);
   await assert.rejects(s.writeFile('a', 'lib/big.js', 'x'.repeat(MAX_FILE + 1)), /over/);

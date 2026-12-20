@@ -81,6 +81,10 @@ export function makeStore(kv: Kv) {
       if (t === undefined) throw new Error(`${id} has no file ${name}`);
       return t;
     },
+    // The script's own lib/ files, by name (empty when it has none).
+    async files(id: string): Promise<Record<string, string>> {
+      return { ...(await rec(id))?.files };
+    },
     async list(): Promise<ScriptFile[]> {
       const ids = (await kv.keys()).filter((k) => k.startsWith(PREFIX)).map((k) => k.slice(PREFIX.length)).filter(isValidId);
       const all = await Promise.all(ids.map(async (id) => [id, await rec(id)] as const));

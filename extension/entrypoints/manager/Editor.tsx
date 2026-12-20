@@ -90,7 +90,7 @@ export function Editor({ script, scripts, initialSite, connected, onDirty, onSav
     if (!canSaveTab) return;
     if (file) {
       setBusy(true);
-      setError(await send({ op: 'writeLib', name: file.name, code: libs[file.name]! }));
+      setError(await send({ op: 'writeFile', scriptId: id, name: file.name, code: libs[file.name]! }));
       setBusy(false);
       return;
     }

@@ -9,12 +9,16 @@ import { initGmBridge } from '../lib/gmbridge.ts';
 import { handleInspect } from '../lib/inspect.ts';
 import { ICON_THEME_KEY, showIcon } from '../lib/icon.ts';
 import { ACTION_OPS, capResult, CDP_OPS, EXTENSION_OPS, INSPECT_OPS, limitOpResult } from '../../shared/protocol.ts';
-import type { ExtensionRequest, LocateRequest, LocateResult, ScriptFile } from '../../shared/protocol.ts';
-import { buildState, createPushMerger, diffRegs } from '../../shared/registry.ts';
+import type { ExtensionRequest, LocateRequest, LocateResult } from '../../shared/protocol.ts';
+import { buildState, diffRegs } from '../../shared/registry.ts';
 import type { Reg, Status } from '../../shared/registry.ts';
-import { abortSnippet, gateCode, headerVersion, isNewer, isValidId, parseHeader, updateSource } from '../../shared/userscript.ts';
+import { abortSnippet, gateCode, headerVersion, isLocalRequire, isNewer, isValidId, parseHeader, updateSource } from '../../shared/userscript.ts';
 import { errMsg } from '../../shared/error.ts';
 import { checkNavUrl, NAV_TIMEOUT_ERROR, NAV_TIMEOUT_MS } from '../../shared/page.ts';
+import { makeStore } from '../../shared/store.ts';
+import { makeAssets } from '../lib/assets.ts';
+import { chromeKv } from '../lib/kv.ts';
+import { coalesce, makeSerial } from '../lib/serial.ts';
 import { readStatus, STATUS_KEY, writeUpdates } from '../lib/status.ts';
 import type { Updates } from '../lib/status.ts';
 import type { Action } from '../lib/messages.ts';
@@ -48,14 +52,12 @@ export default defineBackground(() => {
   }
 
   // ---- native connection ----
-  const merge = createPushMerger();
   const link = createHostLink({
     connect: () => chrome.runtime.connectNative(HOST_NAME),
     lastError: () => chrome.runtime.lastError?.message,
     onUp: () => void patchStatus({ connected: true, lastError: null }),
     onOpen: () => void userScriptsAvailable().then((userScriptsAvailable) => patchStatus({ userScriptsAvailable })),
     onDown: (reason) => {
-      merge.reset();
       void patchStatus({ connected: false, lastError: reason });
     },
     onMessage: onNative,
@@ -71,10 +73,9 @@ export default defineBackground(() => {
   }
 
   function onNative(m: any): boolean {
-    if (m?.op === 'scripts') {
-      const all = merge(m);
-      if (all) syncQueue = syncQueue.then(() => sync(all)).catch((e) => log('sync', e));
-    } else if (import.meta.env.FIREFOX && m?.op === 'locate') {
+    // The store is the truth: a (legacy) host push of scripts changes nothing.
+    if (m?.op === 'scripts') return true;
+    if (import.meta.env.FIREFOX && m?.op === 'locate') {
       answer(m.id, locate(m as LocateRequest));
     } else if ((EXTENSION_OPS as readonly string[]).includes(m?.op)) {
       answer(m.id, handle(m as ExtensionRequest));
@@ -82,10 +83,13 @@ export default defineBackground(() => {
     return true;
   }
 
-  // ---- scripts sync ----
-  let live: Status['scripts'] | null = null; // this worker's view; after a restart, the stored status
-  let syncQueue: Promise<unknown> = Promise.resolve();
-  const { tokenFor, listenUserScripts, pruneValues } = initGmBridge(async () => live ?? (await readStatus())?.scripts ?? [], hostRequest);
+  // ---- scripts: the store (chrome.storage.local) is the truth; apply() makes the registrations match it ----
+  const store = makeStore(chromeKv);
+  const writes = makeSerial(); // every store write goes through here
+  let live: Status['scripts'] | null = null; // what apply() last built; GM calls and the update check read it
+  let ready: Promise<unknown> = Promise.resolve(); // the first apply of this worker
+  const { tokenFor, listenUserScripts, dropValues } = initGmBridge(async () => (await ready, live ?? []), hostRequest, () => link.isOpen);
+  const withAssets = makeAssets(chromeKv, () => void apply().catch((e) => log('apply', e)));
 
   async function tabsFor(r: Reg): Promise<number[]> {
     try {
@@ -112,9 +116,25 @@ export default defineBackground(() => {
   }
   const abortJs = (r: Reg) => [{ code: abortSnippet(r.id) }];
 
-  async function sync(files: ScriptFile[]): Promise<void> {
+  const apply = coalesce(applyNow);
+  async function applyNow(): Promise<void> {
+    const stored = await store.list();
+    const libs = new Map<string, Record<string, string>>();
+    const files = await Promise.all(
+      stored.map(async (f) => {
+        const lib = await store.files(f.id);
+        libs.set(f.id, lib);
+        return withAssets(f, lib);
+      }),
+    );
     const tokens = new Map(await Promise.all(files.map(async (f) => [f.id, await tokenFor(f.id)] as const)));
     const { regs, infos } = buildState(files, (id) => tokens.get(id)!);
+    // The editor gets each script's lib files, also while they cannot be used yet (downloads pending, a script with an error).
+    for (const i of infos) {
+      const p = parseHeader(i.code);
+      const names = p.ok ? p.meta.requires.filter(isLocalRequire) : [];
+      if (names.length) i.files = names.flatMap((name) => (libs.get(i.id)?.[name] != null ? [{ name, code: libs.get(i.id)![name]! }] : []));
+    }
     live = infos; // before any injection: a script's first GM call must find itself
     const available = await userScriptsAvailable();
     if (!available) return void (await patchStatus({ userScriptsAvailable: false, scripts: infos }));
@@ -151,10 +171,6 @@ export default defineBackground(() => {
       }
     }
     for (const r of current) if (r.worldId && !regs.some((x) => x.worldId === r.worldId)) await chrome.userScripts.resetWorldConfiguration(r.worldId).catch(() => {});
-    // A deleted script's stored values go with it; a disabled one keeps them.
-    // Only for a complete, non-empty push (merge() returns the list only on the final non-partial message): an empty list
-    // is what a host that failed to load its scripts sends, and must not wipe every script's values.
-    if (files.length) await pruneValues(files.map((f) => f.id));
     const scripts = infos.map((i) => (failed.has(i.id) ? { ...i, error: failed.get(i.id) } : i));
     await patchStatus({ userScriptsAvailable: true, scripts });
   }
@@ -247,13 +263,8 @@ export default defineBackground(() => {
 
   function reconnect(): Promise<unknown> {
     link.resetBackoff();
-    if (link.isOpen) {
-      // Port already open: force a resync (e.g. after "Allow User Scripts" was turned on).
-      // The scripts arrive as pushes ahead of this answer; wait for them to be applied.
-      return hostRequest({ op: 'resend' }).then(() => syncQueue);
-    }
-    connect();
-    return Promise.resolve(null);
+    if (!link.isOpen) connect();
+    return apply(); // e.g. after "Allow User Scripts" was turned on
   }
   chrome.permissions.onAdded.addListener(() => {
     // shortcut: if the API only shows up after a restart, reload once; unverified, a grant needs the browser's prompt.
@@ -263,14 +274,20 @@ export default defineBackground(() => {
 
   // ---- UI bridge (own extension pages only) ----
   // Coerced again: only our own pages get here, but the message is still data from another context.
+  // A store write, then the registrations follow it. A failed apply is not the write's failure: the script's own status shows it.
+  const mutate = (fn: () => Promise<unknown>) =>
+    writes(fn).then(async () => {
+      await apply().catch((e) => log('apply', e));
+      return null;
+    });
   function uiAction(msg: Action): Promise<unknown> | null {
     switch (msg?.op) {
       case 'reconnect': return reconnect();
-      case 'write': return hostRequest({ op: 'write', scriptId: String(msg.scriptId), code: String(msg.code), startOff: msg.startOff === true });
-      case 'setEnabled': return hostRequest({ op: 'setEnabled', scriptId: String(msg.scriptId), enabled: !!msg.enabled });
-      case 'remove': return hostRequest({ op: 'remove', scriptId: String(msg.scriptId) });
-      case 'useVersion': return hostRequest({ op: 'useVersion', scriptId: String(msg.scriptId), version: Number(msg.version) });
-      case 'writeLib': return hostRequest({ op: 'writeLib', name: String(msg.name), code: String(msg.code) });
+      case 'write': return mutate(() => store.write(String(msg.scriptId), String(msg.code), msg.startOff === true));
+      case 'setEnabled': return mutate(() => store.setEnabled(String(msg.scriptId), !!msg.enabled));
+      case 'remove': return mutate(() => store.remove(String(msg.scriptId))).then(() => dropValues(String(msg.scriptId)));
+      case 'useVersion': return mutate(() => store.useVersion(String(msg.scriptId), Number(msg.version)));
+      case 'writeFile': return mutate(() => store.writeFile(String(msg.scriptId), String(msg.name), String(msg.code)));
       case 'menus': return inWorld(Number(msg.tabId), String(msg.scriptId), 'globalThis.__daMenu?.list() ?? []');
       case 'runMenu': return inWorld(Number(msg.tabId), String(msg.scriptId), `void globalThis.__daMenu?.run(${Number(msg.cmd)})`);
       default:
@@ -304,9 +321,8 @@ export default defineBackground(() => {
 
   // Once a day: note newer versions in storage ("updates"). Never applied here: a person reviews each one on the install page.
   async function checkUpdates(): Promise<void> {
-    const st = await readStatus();
     const updates: Updates = {};
-    for (const s of st?.scripts ?? []) {
+    for (const s of await store.list()) {
       const p = parseHeader(s.code);
       if (!p.ok) continue;
       const src = updateSource(p.meta);
@@ -329,6 +345,7 @@ export default defineBackground(() => {
     if (area === 'local' && c[ICON_THEME_KEY]) showIcon(c[ICON_THEME_KEY].newValue).catch((e) => log('icon', e));
   });
 
+  ready = apply().catch((e) => log('apply', e));
   if (!import.meta.env.FIREFOX) initCdp();
   chrome.runtime.onStartup.addListener(connect);
   chrome.runtime.onInstalled.addListener(connect);
