@@ -44,7 +44,12 @@ function fake(opts: { big?: number } = {}) {
 }
 const loc = { tabId: 7, desc: 'tab1', bcid: 1, url: 'http://h/', active: true, windowId: 1, nonce: 'n' } as any;
 const run = (g: ReturnType<typeof createGecko>, op: string, extra = {}) => handleWatch(g, { id: 1, op, tab: 7, ...extra } as any, loc);
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+// Wait for the condition, not a fixed time: the fake's events arrive on setImmediate, which a loaded machine can delay.
+async function until(cond: () => unknown) {
+  for (let i = 0; i < 2000 && !cond(); i++) await new Promise((r) => setTimeout(r, 5));
+  assert.ok(cond(), 'timed out waiting for the condition');
+}
+const logged = (g: ReturnType<typeof createGecko>) => until(() => g.tabs.get(7)?.net.entries().some((e) => e.status !== undefined));
 
 test('watch: watcher of the tab, targets then resources, the thread is never attached; reload via the descriptor', async () => {
   const f = fake();
@@ -55,7 +60,7 @@ test('watch: watcher of the tab, targets then resources, the thread is never att
   assert.equal(f.calls.some((c) => /thread/i.test(c[0] + c[1])), false);
   await run(g, 'watch'); // already watching: nothing more is sent
   assert.equal(f.types().filter((t) => t === 'getWatcher').length, 1);
-  await sleep(10);
+  await logged(g);
   assert.match(await run(g, 'net', { all: true }) as string, /^1 {2}POST {2}200 {2}Fetch {2}3 {2}-? ?.*http:\/\/h\/echo$/);
   assert.equal(await run(g, 'console'), 'log  hi  (http://h/:3)\nerror  Uncaught Error: x');
   await g.shutdown();
@@ -66,10 +71,10 @@ test('watch: events of other actors are ignored; unwatch is oneway and drops the
   const g = createGecko(async () => f.rdp);
   await run(g, 'watch');
   f.emit({ from: 'x.process10//windowGlobalTarget2', type: 'resources-available-array', array: [['console-message', [{ arguments: ['no'], level: 'log' }]]] });
-  await sleep(10);
+  await logged(g);
   assert.equal(((await run(g, 'console')) as string).includes('no'), false);
   assert.deepEqual(await run(g, 'unwatch'), { tabId: 7, watching: false });
-  await sleep(10);
+  await until(() => f.calls.some((c) => c[1] === 'unwatchResources'));
   assert.deepEqual(f.calls.filter((c) => c[1] === 'unwatchResources').map((c) => c[0]), ['w1']);
   assert.equal(f.subs.length, 0);
   await assert.rejects(run(g, 'net'), /tab 7 is not watched: run "da watch 7" first/);
@@ -81,7 +86,7 @@ test('watch: a flood of frame targets drops the new ones, never the top-level ta
   const f = fake();
   const g = createGecko(async () => f.rdp);
   await run(g, 'watch');
-  await sleep(10);
+  await logged(g);
   for (let i = 0; i < 250; i++) f.emit({ from: 'w1', type: 'target-available-form', target: { actor: `frame${i}`, consoleActor: 'c' } });
   const first = 'x.process9//windowGlobalTarget2';
   f.emit({ from: first, type: 'resources-available-array', array: [['console-message', [{ arguments: ['late'], level: 'log', filename: 'http://h/', lineNumber: 4 }]]] });
@@ -97,7 +102,7 @@ test('watch: the tab closing detaches', async () => {
   const g = createGecko(async () => f.rdp);
   await run(g, 'watch');
   f.emit({ from: 'tab1', type: 'descriptor-destroyed' });
-  await sleep(10);
+  await until(() => g.tabs.size === 0);
   assert.equal(g.tabs.size, 0);
   await g.shutdown();
 });
@@ -116,7 +121,7 @@ test('req: headers, request body and response body are fetched on demand; secret
   const f = fake();
   const g = createGecko(async () => f.rdp);
   await run(g, 'watch');
-  await sleep(10);
+  await logged(g);
   const out = await run(g, 'req', { n: 1 }) as string;
   assert.match(out, /^POST http:\/\/h\/echo\n/);
   assert.match(out, /request headers:\n {2}content-type: application\/json\n {2}authorization: .*redacted/);
@@ -133,7 +138,7 @@ test('req: a body over the limit says so instead of filling memory', async () =>
   const f = fake({ big: 20_000_000 });
   const g = createGecko(async () => f.rdp);
   await run(g, 'watch');
-  await sleep(10);
+  await logged(g);
   assert.match(await run(g, 'req', { n: 1 }) as string, /response body:\n\(body unavailable: result is too large \(20000000 chars, limit 16000000\)\)/);
   assert.equal(f.calls.some((c) => c[1] === 'substring'), false);
   await g.shutdown();
@@ -145,7 +150,7 @@ test('req: a released netEvent actor reads as no longer available', async () => 
   f.rdp.request = async (to, type, p, ms) => { if (to === 'ne1') throw new Error('noSuchActor: gone'); return orig(to, type, p, ms); };
   const g = createGecko(async () => f.rdp);
   await run(g, 'watch');
-  await sleep(10);
+  await logged(g);
   assert.match(await run(g, 'req', { n: 1 }) as string, /response body:\n\(body no longer available\)/);
   await g.shutdown();
 });
@@ -154,7 +159,7 @@ test('har: valid HAR with headers, request body and a response body read in boun
   const f = fake({ big: 3_000_000 });
   const g = createGecko(async () => f.rdp);
   await run(g, 'watch');
-  await sleep(10);
+  await logged(g);
   const har: any = await run(g, 'har', {});
   JSON.stringify(har);
   const e = har.log.entries[0];
@@ -181,7 +186,7 @@ test('redirects are linked by Location, also with concurrent requests in between
   };
   const g = createGecko(async () => f.rdp);
   await run(g, 'watch');
-  await sleep(10);
+  await logged(g);
   const out = await run(g, 'req', { n: 1 }) as string;
   assert.match(out, /response body:\n\(body no longer available\)/);
   assert.deepEqual(g.tabs.get(7)!.net.entries().map((e) => e.redirectTo), [3, undefined, undefined]);
