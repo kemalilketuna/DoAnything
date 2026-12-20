@@ -5,14 +5,18 @@ import type { GmFetchReq, GmFetchResult, HostRequest, Without } from '../../shar
 import type { Status } from '../../shared/registry.ts';
 import { isValidId, parseHeader, VALUE_GRANTS } from '../../shared/userscript.ts';
 import type { Meta } from '../../shared/userscript.ts';
+import { allowKeyed } from './ratelimit.ts';
 import { blobUrlFromB64, dispositionFromHeaders, fetchBlobUrl, launchableName } from './gmfetch.ts';
 
 // GM_* API for granted scripts: tokens, values, xhr, download, notifications. Must run synchronously at worker start.
 // `getScripts` is the current script list a call is checked against.
 // chrome.storage.local key of one script's GM values; only this module reads, writes or drops them.
 const GM_VALUES_PREFIX = 'gm:';
+// GM_openInTab and GM_notification calls allowed per script per minute.
+const UI_MAX_PER_MIN = 10;
 
 export function initGmBridge(getScripts: () => Promise<Status['scripts']>, hostRequest: (msg: Without<HostRequest, 'id'>, ms?: number) => Promise<unknown>, hostUp: () => boolean) {
+  const uiTimes = new Map<string, number[]>();
   // ---- GM tokens: a script proves which script it is with HMAC(secret, id), baked into its own world's code ----
   let secret: Promise<CryptoKey> | undefined;
   const key = () =>
@@ -151,6 +155,7 @@ export function initGmBridge(getScripts: () => Promise<Status['scripts']>, hostR
     const need = (...g: string[]) => {
       if (!g.some((x) => meta.grants.includes(x))) throw new Error(`add // @grant GM_${g[0]}`);
     };
+    if ((m.op === 'openInTab' || m.op === 'notification') && !allowKeyed(uiTimes, m.id, Date.now(), UI_MAX_PER_MIN)) throw new Error(`GM_${m.op}: more than ${UI_MAX_PER_MIN} per minute, refused`);
     switch (m.op) {
       case 'values':
         need(...VALUE_GRANTS); // gmRuntime asks for values whenever it has any of these, listeners included
