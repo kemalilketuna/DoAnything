@@ -31,6 +31,7 @@ const realNm = geckoManifestDir(os.homedir());
 const realManifest = path.join(realNm, `${HOST_NAME}.json`);
 const createdDirs: string[] = []; // outermost first
 let wroteManifest = false;
+let lockFile: string | undefined; // set only once we hold the lock, so cleanup never removes someone else's
 let backup: Buffer | undefined;
 let zenPid: number | undefined;
 let cleaned = false;
@@ -62,11 +63,12 @@ function cleanup() {
   try {
     if (backup) fs.writeFileSync(realManifest, backup);
     else if (wroteManifest) fs.rmSync(realManifest, { force: true });
+    if (lockFile) fs.rmSync(lockFile, { force: true });
     for (const d of [...createdDirs].reverse()) fs.rmdirSync(d); // only succeeds when empty
   } catch (e) { console.log(`manifest cleanup: ${e}`); }
   try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {}
 }
-for (const s of ['SIGINT', 'SIGTERM'] as const) process.on(s, () => (cleanup(), process.exit(130)));
+for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(s, () => (cleanup(), process.exit(130)));
 process.on('uncaughtException', (e) => (console.error(e), cleanup(), process.exit(1)));
 process.on('exit', cleanup);
 
@@ -102,8 +104,22 @@ try {
   // ---- record what exists before touching anything ----
   const missing: string[] = [];
   for (let d = realNm; !fs.existsSync(d); d = path.dirname(d)) missing.unshift(d);
-  if (fs.existsSync(realManifest)) backup = fs.readFileSync(realManifest);
+  if (fs.existsSync(realManifest)) {
+    const existing = fs.readFileSync(realManifest);
+    // a previous run died before restoring: backing this up would make the leftover permanent
+    if (/\/tmp\/daff-/.test(String(existing))) throw new Error(`${realManifest} already points into a leftover /tmp/daff-* dir (an earlier e2e run did not restore it). Fix: run \`da install\` (or rerun the installer) to rewrite the real manifest, then retry.`);
+    backup = existing;
+  }
   console.log(`native manifest dir ${realNm}: will create dirs [${missing.join(', ')}], ${backup ? 'existing manifest backed up' : 'no manifest existed'}`);
+
+  // exclusive lock beside the manifest: two harness runs must not both back up / restore it
+  for (const d of missing) { fs.mkdirSync(d); createdDirs.push(d); }
+  const lockPath = `${realManifest}.e2e-lock`;
+  try { fs.writeFileSync(lockPath, String(process.pid), { flag: 'wx' }); } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'EEXIST') throw new Error(`${lockPath} exists (held by pid ${fs.readFileSync(lockPath, 'utf8')}). Another e2e:firefox run is active; if none is, delete that file and make sure ${realManifest} is the installed one (da install).`);
+    throw e;
+  }
+  lockFile = lockPath;
 
   server = http.createServer((req, res) => {
     const u = (req.url ?? '/').split('?')[0];
@@ -147,7 +163,6 @@ try {
   const tempManifest = path.join(geckoManifestDir(home), `${HOST_NAME}.json`);
   const manifestText = fs.readFileSync(tempManifest);
   if (!JSON.parse(String(manifestText)).path.startsWith(tmp)) throw new Error('manifest path is not inside the temp home');
-  for (const d of missing) { fs.mkdirSync(d); createdDirs.push(d); }
   fs.writeFileSync(realManifest, manifestText);
   wroteManifest = true;
 
