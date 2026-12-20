@@ -43,7 +43,7 @@ function fakeServer(rows: Remote[] = []) {
 async function browser(fetchFn: typeof fetch, configured = true) {
   const kv = memKv();
   const st = makeStore(kv);
-  const sync = makeSync({ kv, store: { list: () => st.list(), write: (i, c, off) => st.write(i, c, off), setEnabled: (i, e) => st.setEnabled(i, e), remove: (i) => st.remove(i) }, fetchFn });
+  const sync = makeSync({ kv, store: { list: () => st.list(), write: (i, c, off, f) => st.write(i, c, off, f, true), files: (i) => st.files(i), setEnabled: (i, e) => st.setEnabled(i, e), remove: (i) => st.remove(i) }, fetchFn });
   if (configured) await sync.configure('https://s.example/', 'tok');
   return { kv, st, sync, gated: async () => (await sync.report()).gated, state: async () => (await kv.get(STATE_KEY)) as Record<string, { rev: number }> };
 }
@@ -125,7 +125,7 @@ test('run: not configured throws; HTTP failure is reported, scripts untouched', 
 test('run: a hung request times out into errors', async () => {
   const hung = ((_u: string, init: RequestInit) => new Promise((_, rej) => init.signal!.addEventListener('abort', () => rej(init.signal!.reason)))) as unknown as typeof fetch;
   const kv = memKv();
-  const sync = makeSync({ kv, store: { list: async () => [], write: async () => {}, setEnabled: async () => {}, remove: async () => {} }, fetchFn: hung, timeoutMs: 50 });
+  const sync = makeSync({ kv, store: { list: async () => [], write: async () => {}, files: async () => ({}), setEnabled: async () => {}, remove: async () => {} }, fetchFn: hung, timeoutMs: 50 });
   await sync.configure('https://s.example', 'tok');
   assert.equal((await sync.run()).errors.length, 1);
 });
@@ -385,4 +385,30 @@ test('two browsers: create, edit, disable, concurrent edit, delete', async () =>
   await A.st.remove('x');
   await A.sync.run(); await B2.sync.run();
   assert.deepEqual((await B2.st.list()).map((x) => x.id), ['x-conflict']);
+});
+
+const withLib = (n: string) => withHeader('// @require lib/x.js\n', n);
+
+test('a pulled script that requires lib/ files this browser lacks is stored, and keeps its files when it exists', async () => {
+  const s = fakeServer([{ ...R('x', 1), id: 'a', code: withLib('v1') }]);
+  const b = await browser(s.fetchFn);
+  assert.deepEqual(await b.sync.run(), { pushed: 0, pulled: 1, conflicts: 0, errors: [] });
+  assert.equal((await b.st.read('a')).code, withLib('v1'));
+  await b.st.writeFile('a', 'lib/x.js', 'X');
+  s.db.set('a', { ...R('x', 2), id: 'a', code: withLib('v2') });
+  assert.deepEqual((await b.sync.run()).errors, []);
+  assert.deepEqual([(await b.st.read('a')).code, await b.st.files('a')], [withLib('v2'), { 'lib/x.js': 'X' }]);
+});
+
+test('a conflict on a script with lib/ files keeps them in the -conflict copy', async () => {
+  const s = fakeServer([{ ...R('x', 1), id: 'a', code: withLib('v1') }]);
+  const b = await browser(s.fetchFn);
+  await b.sync.run();
+  await b.st.writeFile('a', 'lib/x.js', 'X');
+  await b.st.write('a', withLib('local'));
+  s.db.set('a', { ...R('x', 2), id: 'a', code: withLib('remote') });
+  const r = await b.sync.run();
+  assert.deepEqual([r.conflicts, r.errors], [1, []]);
+  assert.deepEqual([(await b.st.read('a-conflict')).code, await b.st.files('a-conflict')], [withLib('local'), { 'lib/x.js': 'X' }]);
+  assert.equal((await b.st.read('a')).code, withLib('remote'));
 });

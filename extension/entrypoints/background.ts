@@ -101,7 +101,8 @@ export default defineBackground(() => {
     kv: chromeKv,
     store: {
       list: () => store.list(),
-      write: (id, code, off) => writes(() => store.write(id, code, off)),
+      write: (id, code, off, files) => writes(() => store.write(id, code, off, files, true)),
+      files: (id) => store.files(id),
       setEnabled: (id, e) => writes(() => store.setEnabled(id, e)),
       remove: (id) => writes(() => store.remove(id)).then(() => dropValues(id)),
     },

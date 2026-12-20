@@ -64,12 +64,13 @@ export function makeStore(kv: Kv) {
 
   // Keeps the current enabled state; new scripts start enabled unless `startOff`.
   // `files` replaces the script's lib/ files; without it the stored ones stay.
-  async function write(id: string, code: string, startOff = false, files?: Record<string, string>): Promise<void> {
+  // `lenient`: a missing `@require lib/` file is allowed (sync stores what it pulled; the script then shows its own error).
+  async function write(id: string, code: string, startOff = false, files?: Record<string, string>, lenient = false): Promise<void> {
     const cur = await rec(id);
     checkCode(code);
     for (const [n, t] of Object.entries(files ?? {})) checkFile(n, t);
     const f = files ?? cur?.files;
-    checkFiles(code, f);
+    if (!lenient) checkFiles(code, f);
     // A versioned script's edits go to its active version, so switching away and back keeps them.
     const v = cur?.versions;
     const versions = v && { ...v, list: v.list.map((x) => (x.n === v.active ? { ...x, code } : x)) };

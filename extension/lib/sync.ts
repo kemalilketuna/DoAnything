@@ -14,7 +14,8 @@ export type Op = 'nothing' | 'push' | 'pull' | 'record' | 'conflict';
 // The script store as sync sees it: every write goes through the background's writes queue.
 export type SyncStore = {
   list(): Promise<{ id: string; code: string; enabled: boolean }[]>;
-  write(id: string, code: string, startOff: boolean): Promise<void>;
+  write(id: string, code: string, startOff: boolean, files?: Record<string, string>): Promise<void>; // never refuses a missing lib/ file
+  files(id: string): Promise<Record<string, string>>;
   setEnabled(id: string, enabled: boolean): Promise<void>;
   remove(id: string): Promise<void>;
 };
@@ -132,7 +133,7 @@ export function makeSync({ kv, store, fetchFn = (...a) => fetch(...a), timeoutMs
         else if (op === 'conflict') {
           const c = conflictId(id, taken);
           taken.add(c);
-          await store.write(c, l!.code, true); // save the local copy, off from the start, before the remote overwrites it
+          await store.write(c, l!.code, true, await store.files(id)); // save the local copy with its files, off from the start, before the remote overwrites it
           await takeRemote(id, r, l);
           out.conflicts++;
           await handle(c, { code: l!.code, enabled: false }, null, true); // pushes as a new script
