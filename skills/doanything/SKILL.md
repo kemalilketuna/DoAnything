@@ -50,7 +50,7 @@ DoAnything exists to put custom JS straight into the user's browser, so the runn
 1. `da watch <tab> --reload` (or without `--reload` to capture only what follows).
 2. Perform the action yourself with `da click` / `type` / `key`. Ask the user only when it truly needs them (login, captcha, payment).
 3. `da net <tab> --grep <re>` then `da req <tab> <n>` for the interesting call.
-4. Find the code: `da listeners`, `da coverage start|stop`, `da source <tab> <id> --grep <re>`. Coverage uses breakpoints and slows the page while running: start it right before the action, stop it right after.
+4. Find the code: `da listeners`, `da coverage start|stop`, `da source <tab> <id> --grep <re>`. Coverage (lazy scripts included) uses breakpoints and slows each function's first 20 calls: start it right before the action, stop it right after. Counts stop at 20 (`20+`); cross-site iframes are not covered (on Zen/Firefox also iframes added after start).
 5. Write the script the way the frontend does it (see "Do it the way the site's own frontend does"); verify it.
 6. ALWAYS `da unwatch <tab>` when done: while attached the user sees a yellow "debugging" infobar.
 
@@ -175,7 +175,7 @@ signal.addEventListener('abort', () => mo.disconnect());
 ## Troubleshooting
 
 - Several browsers connected: pass `--browser chrome|brave|edge|zen|firefox` (or set `DA_BROWSER`). Each browser has its own scripts; copy one across by piping `da cat --browser chrome <id>` into `da write --browser zen <id> -` (stdin sends the script only, so lib files do not follow: write from the file instead).
-- On Zen/Firefox `da coverage` is not available at all; every other devtools command works. `da sources` also lists worker scripts, but not `eval`/`new Function` code without a `//# sourceURL`, and a script id is its position in the list (it can shift if the page loads a new script between `sources` and `source`; a url part is stable).
+- `da sources` also lists worker scripts, but not `eval`/`new Function` code without a `//# sourceURL`, and a script id is its position in the list (it can shift if the page loads a new script between `sources` and `source`; a url part is stable).
 - Devtools commands on Zen/Firefox need remote control: `da start [zen|firefox]`. `da start --restart` quits and restarts the user's browser: ask the user first, never run it unprompted.
 
 - "DoAnything is not connected to a browser", or any connection error: run `da doctor` and follow its FIX lines (it checks every link and changes nothing).
