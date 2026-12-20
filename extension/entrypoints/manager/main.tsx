@@ -31,7 +31,7 @@ function App() {
   const dirty = useRef(false);
   const onDirty = useCallback((d: boolean) => void (dirty.current = d), []);
   const current = useRef(location.hash);
-  const justSaved = useRef<string | null>(null); // its file is written; the host's push has not arrived yet
+  const justSaved = useRef<string | null>(null); // it is stored; the list this page shows has not caught up yet
 
   useEffect(() => {
     const on = () => {
@@ -58,7 +58,7 @@ function App() {
   const toggle = async (s: ScriptInfo, enabled: boolean) => setActionError(await send({ op: 'setEnabled', scriptId: s.id, enabled }));
   const listView = route.view === 'scripts' || route.view === 'sites';
   const script = route.view === 'script' ? (scripts.find((s) => s.id === route.id) ?? null) : null;
-  if (script && justSaved.current === script.id) justSaved.current = null; // the push arrived: a later delete shows "gone"
+  if (script && justSaved.current === script.id) justSaved.current = null; // the list caught up: a later delete shows "gone"
 
   return (
     <div className="flex min-h-screen flex-col text-ink">
@@ -92,7 +92,7 @@ function App() {
       </header>
 
       <div className="mx-auto flex w-full max-w-[1280px] flex-1 flex-col gap-5 px-4 py-6 sm:px-6">
-        {(!status.connected || !status.userScriptsAvailable) && <Problems status={status} />}
+        {!status.userScriptsAvailable && <Problems status={status} />}
         {actionError && (
           <p role="alert" className="text-sm text-bad">
             {actionError}
@@ -103,19 +103,19 @@ function App() {
             key={route.params.get('url') ?? ''}
             url={route.params.get('url') ?? ''}
             scripts={scripts}
-            connected={status.connected}
+            canEdit={status.userScriptsAvailable}
             onInstalled={(id) => {
               justSaved.current = id;
               leave(href('s/' + encodeURIComponent(id)));
             }}
           />
         )}
-        {route.view === 'scripts' && <ScriptList scripts={scripts} connected={status.connected} toggle={toggle} q={route.params.get('q') ?? ''} />}
-        {route.view === 'sites' && <SiteList scripts={scripts} connected={status.connected} toggle={toggle} skip={async (s, p) => setActionError(await send({ op: 'write', scriptId: s.id, code: writeHeader(s.code, { excludes: [...readSites(s.code)!.excludes, p] }) }))} />}
+        {route.view === 'scripts' && <ScriptList scripts={scripts} canEdit={status.userScriptsAvailable} toggle={toggle} q={route.params.get('q') ?? ''} />}
+        {route.view === 'sites' && <SiteList scripts={scripts} canEdit={status.userScriptsAvailable} toggle={toggle} skip={async (s, p) => setActionError(await send({ op: 'write', scriptId: s.id, code: writeHeader(s.code, { excludes: [...readSites(s.code)!.excludes, p] }) }))} />}
         {(route.view === 'new' || route.view === 'script') &&
           (route.view === 'script' && !script ? (
             route.id === justSaved.current ? null : (
-            <Empty title="This script is gone" body="It was deleted or renamed on disk.">
+            <Empty title="This script is gone" body="It was deleted.">
               <a href={href('')} className="btn">
                 All scripts
               </a>
@@ -127,7 +127,7 @@ function App() {
               script={script}
               scripts={scripts}
               initialSite={route.params.get('site')}
-              connected={status.connected}
+              canEdit={status.userScriptsAvailable}
               onDirty={onDirty}
               onSaved={(id) => {
                 justSaved.current = id;
@@ -162,7 +162,7 @@ function Empty({ title, body, children }: { title: string; body: string; childre
 const th = 'px-4 py-2.5 text-left text-sm font-medium whitespace-nowrap text-muted';
 const scriptHref = (s: ScriptInfo) => href('s/' + encodeURIComponent(s.id));
 
-function ScriptList({ scripts, connected, toggle, q }: { scripts: ScriptInfo[]; connected: boolean; toggle: (s: ScriptInfo, v: boolean) => void; q: string }) {
+function ScriptList({ scripts, canEdit, toggle, q }: { scripts: ScriptInfo[]; canEdit: boolean; toggle: (s: ScriptInfo, v: boolean) => void; q: string }) {
   const [query, setQuery] = useState(q);
   const updates = useUpdates();
   const needle = query.trim().toLowerCase();
@@ -185,7 +185,7 @@ function ScriptList({ scripts, connected, toggle, q }: { scripts: ScriptInfo[]; 
         <input type="search" aria-label="Filter by name or site" placeholder="Filter by name or site" value={query} onChange={(e) => filter(e.target.value)} className="input w-full sm:w-72" />
       </div>
       {scripts.length === 0 ? (
-        <Empty title="No scripts yet" body={'Ask your agent "on this site, I want …", or write one yourself. Agents can also drop files straight into the scripts folder.'} />
+        <Empty title="No scripts yet" body={'Ask your agent "on this site, I want …", or write one yourself. Agents can also add scripts with da.'} />
       ) : shown.length === 0 ? (
         <Empty title={`Nothing matches "${query}"`} body={site ? 'No script runs on that site.' : 'Try a script name or a site such as news.example.com.'} />
       ) : (
@@ -203,7 +203,7 @@ function ScriptList({ scripts, connected, toggle, q }: { scripts: ScriptInfo[]; 
                 <tr key={s.id} className="row border-b border-rule bg-paper last:border-b-0">
                   <td className="px-4 py-3 align-top">
                     <span className="block pt-0.5">
-                      <Toggle checked={s.enabled} label={`Enable ${s.name}`} disabled={!connected} onChange={(v) => toggle(s, v)} />
+                      <Toggle checked={s.enabled} label={`Enable ${s.name}`} disabled={!canEdit} onChange={(v) => toggle(s, v)} />
                     </span>
                   </td>
                   <td className="min-w-0 px-4 py-3 align-top">
@@ -241,7 +241,7 @@ function ScriptList({ scripts, connected, toggle, q }: { scripts: ScriptInfo[]; 
 }
 
 // Every site a script names, with every script that runs there, so two scripts fighting over one page show up side by side.
-function SiteList({ scripts, connected, toggle, skip }: { scripts: ScriptInfo[]; connected: boolean; toggle: (s: ScriptInfo, v: boolean) => void; skip: (s: ScriptInfo, site: string) => void }) {
+function SiteList({ scripts, canEdit, toggle, skip }: { scripts: ScriptInfo[]; canEdit: boolean; toggle: (s: ScriptInfo, v: boolean) => void; skip: (s: ScriptInfo, site: string) => void }) {
   const bySite = new Map<string, string>();
   // shownSites: an @include-only script's matches are a stand-in *://*/*; its globs are where it runs (regexes name no site)
   for (const s of scripts) for (const m of shownSites(s).matches.filter(isValidPattern)) if (!bySite.has(siteLabel(m))) bySite.set(siteLabel(m), m);
@@ -284,12 +284,12 @@ function SiteList({ scripts, connected, toggle, skip }: { scripts: ScriptInfo[];
                       <ul>
                         {list.map((s) => (
                           <li key={s.id} className="flex items-center gap-3 py-1.5">
-                            <Toggle checked={s.enabled} label={`Enable ${s.name} everywhere`} disabled={!connected} onChange={(v) => toggle(s, v)} />
+                            <Toggle checked={s.enabled} label={`Enable ${s.name} everywhere`} disabled={!canEdit} onChange={(v) => toggle(s, v)} />
                             <a href={scriptHref(s)} className={`link min-w-0 flex-1 truncate ${s.enabled ? '' : 'text-muted'}`}>
                               {s.name}
                             </a>
                             {!isEverySite(p) && (shownSites(s).matches.length > 1 || shownSites(s).matches.some(isEverySite)) && (
-                              <Button quiet disabled={!connected} onClick={() => skip(s, p)} aria-label={`Skip ${label} for ${s.name}`}>
+                              <Button quiet disabled={!canEdit} onClick={() => skip(s, p)} aria-label={`Skip ${label} for ${s.name}`}>
                                 Skip here
                               </Button>
                             )}

@@ -29,21 +29,21 @@ type Props = {
   script: ScriptInfo | null;
   scripts: ScriptInfo[];
   initialSite: string | null;
-  connected: boolean;
+  canEdit: boolean;
   onDirty: (d: boolean) => void;
   onSaved: (id: string) => void;
   onDeleted: () => void;
 };
 
 // Remounted (key) per script, so draft state never leaks between scripts.
-export function Editor({ script, scripts, initialSite, connected, onDirty, onSaved, onDeleted }: Props) {
+export function Editor({ script, scripts, initialSite, canEdit, onDirty, onSaved, onDeleted }: Props) {
   const isNew = !script;
   const [start] = useState(() => {
     const site = initialSite ? toPattern(initialSite) : null;
     return script?.code ?? writeHeader(TEMPLATE, { name: '', matches: site ? [site] : [] });
   });
   const [code, setCode] = useState(start);
-  const [base, setBase] = useState(start); // disk text the draft started from
+  const [base, setBase] = useState(start); // stored text the draft started from
   const [typedId, setTypedId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -52,7 +52,7 @@ export function Editor({ script, scripts, initialSite, connected, onDirty, onSav
   const description = field(code, 'description');
   const id = script?.id ?? typedId ?? slugify(name);
   const dirty = isNew ? code !== start || typedId !== null : code !== script.code;
-  // Edits to the script's lib/ files, by name; one is dropped once the disk has its text (after a save, the push).
+  // Edits to the script's lib/ files, by name; one is dropped once the stored script has its text (after a save).
   const [libs, setLibs] = useState<Record<string, string>>({});
   const files = script?.files;
   const file = files?.find((f) => f.name === tab);
@@ -65,7 +65,7 @@ export function Editor({ script, scripts, initialSite, connected, onDirty, onSav
   }, [files]);
   const anyDirty = dirty || !!files?.some((f) => libDirty(f.name));
   useEffect(() => onDirty(anyDirty), [anyDirty, onDirty]);
-  useEffect(() => () => onDirty(false), [onDirty]); // gone (the script was deleted on disk): nothing is left to discard
+  useEffect(() => () => onDirty(false), [onDirty]); // gone (the script was deleted): nothing is left to discard
 
   const disk = script?.code;
   // Disk changed (agent edit, or our own save): adopt it unless the draft has other local edits.
@@ -81,11 +81,11 @@ export function Editor({ script, scripts, initialSite, connected, onDirty, onSav
   const header = parseHeader(code);
   const taken = isNew && scripts.some((s) => s.id === id);
   const idError = taken ? 'A script with this file name exists.' : isNew && id !== '' && !isValidId(id) ? 'Use a-z, 0-9 and "-"; start with a letter or digit.' : null;
-  const canSave = connected && !busy && header.ok && dirty && (isNew ? isValidId(id) && !taken : true);
+  const canSave = canEdit && !busy && header.ok && dirty && (isNew ? isValidId(id) && !taken : true);
   // What still stands between a new draft and Save, in the order a person fixes it.
   const missing = isNew && !name ? 'Name the script to save it.' : !header.ok && header.error === 'no @match given' ? 'Add a site to save it.' : null;
 
-  const canSaveTab = file ? connected && !busy && libDirty(file.name) : canSave;
+  const canSaveTab = file ? canEdit && !busy && libDirty(file.name) : canSave;
   const save = async () => {
     if (!canSaveTab) return;
     if (file) {
@@ -114,7 +114,7 @@ export function Editor({ script, scripts, initialSite, connected, onDirty, onSav
   }, []);
 
   const remove = async () => {
-    if (!script || !confirm(`Delete "${script.name}" (${script.id})? This removes the file.`)) return;
+    if (!script || !confirm(`Delete "${script.name}" (${script.id})? This cannot be undone.`)) return;
     const err = await send({ op: 'remove', scriptId: script.id });
     setError(err);
     if (!err) onDeleted();
@@ -146,13 +146,13 @@ export function Editor({ script, scripts, initialSite, connected, onDirty, onSav
           />
           {!isNew && (
             <label className="flex cursor-pointer items-center gap-2.5 text-sm text-ink-2">
-              <Toggle checked={script.enabled} label={`Enable ${script.name}`} disabled={!connected} onChange={toggle} />
+              <Toggle checked={script.enabled} label={`Enable ${script.name}`} disabled={!canEdit} onChange={toggle} />
               <span aria-hidden>{script.enabled ? 'On' : 'Off'}</span>
             </label>
           )}
           <div className="flex items-center gap-2">
             {!isNew && (
-              <Button danger disabled={!connected} onClick={remove}>
+              <Button danger disabled={!canEdit} onClick={remove}>
                 Delete
               </Button>
             )}
@@ -164,7 +164,7 @@ export function Editor({ script, scripts, initialSite, connected, onDirty, onSav
         {script?.versions && (
           <VersionPicker
             versions={script.versions}
-            disabled={!connected || busy}
+            disabled={!canEdit || busy}
             locked={dirty}
             onPick={async (version) => {
               setBusy(true);
@@ -185,7 +185,7 @@ export function Editor({ script, scripts, initialSite, connected, onDirty, onSav
           )}
           {stale && (
             <p className="flex items-center gap-3 text-ink-2">
-              Changed on disk.
+              Changed elsewhere.
               <Button
                 onClick={() => {
                   setCode(disk!);
@@ -251,7 +251,7 @@ export function Editor({ script, scripts, initialSite, connected, onDirty, onSav
           )}
           <span className="ml-auto flex items-center gap-3">
             {(file ? libDirty(file.name) : dirty && !isNew) && <span className="text-accent">Unsaved</span>}
-            {file && <span className="measured">~/.doanything/{file.name}</span>}
+            {file && <span className="measured">{file.name}</span>}
             <span>
               <kbd>Cmd</kbd>+<kbd>S</kbd> saves
             </span>

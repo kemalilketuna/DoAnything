@@ -32,9 +32,9 @@ function abilities(m: Meta): { text: string; risk?: boolean }[] {
   return out;
 }
 
-type Props = { url: string; scripts: ScriptInfo[]; connected: boolean; onInstalled: (id: string) => void };
+type Props = { url: string; scripts: ScriptInfo[]; canEdit: boolean; onInstalled: (id: string) => void };
 
-export function Install({ url, scripts, connected, onInstalled }: Props) {
+export function Install({ url, scripts, canEdit, onInstalled }: Props) {
   const [got, setGot] = useState<{ code: string; meta: Meta } | { error: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -142,15 +142,15 @@ export function Install({ url, scripts, connected, onInstalled }: Props) {
       {error && <ErrorBadge error={error} />}
       <div className="flex flex-wrap items-center gap-2">
         {old ? (
-          <Button primary disabled={!connected || busy} aria-busy={busy || undefined} onClick={() => install()}>
+          <Button primary disabled={!canEdit || busy} aria-busy={busy || undefined} onClick={() => install()}>
             Update
           </Button>
         ) : (
           <>
-            <Button primary disabled={!connected || busy} aria-busy={busy || undefined} onClick={() => install(true)}>
+            <Button primary disabled={!canEdit || busy} aria-busy={busy || undefined} onClick={() => install(true)}>
               Install turned off
             </Button>
-            <Button disabled={!connected || busy} onClick={() => install()}>
+            <Button disabled={!canEdit || busy} onClick={() => install()}>
               Install and turn on
             </Button>
           </>

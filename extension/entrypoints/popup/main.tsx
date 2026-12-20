@@ -77,7 +77,7 @@ function App() {
           <ThemeToggle />
         </span>
       </header>
-      {(!status.connected || !status.userScriptsAvailable) && (
+      {!status.userScriptsAvailable && (
         <div className="flex flex-col gap-2 p-3">
           <Problems status={status} />
         </div>
@@ -116,7 +116,7 @@ function App() {
               <li key={s.id} className="border-b border-rule last:border-b-0">
                 <div className="row flex items-start gap-3 px-4 py-3">
                   <span className="pt-0.5">
-                    <Toggle checked={s.enabled} label={`Enable ${s.name}`} disabled={!status.connected || busy === s.id} onChange={(v) => toggle(s, v)} />
+                    <Toggle checked={s.enabled} label={`Enable ${s.name}`} disabled={!status.userScriptsAvailable || busy === s.id} onChange={(v) => toggle(s, v)} />
                   </span>
                   <button type="button" aria-expanded={expanded} aria-controls={`act-${s.id}`} onClick={() => setOpen(expanded ? null : s.id)} className="link flex min-w-0 flex-1 items-start gap-2">
                     <span className="min-w-0 flex-1 space-y-0.5">
@@ -139,8 +139,8 @@ function App() {
                     {menus.length > 0 && <hr className="mx-4 my-1 border-rule" />}
                     {!onlyHere && site && (
                       <>
-                        {!included && <Action icon={ICON.target} label="Only on this site" hint="Drops its other sites" busy={busy === s.id} disabled={!status.connected || busy === s.id} onClick={() => scope(s, true)} />}
-                        <Action icon={ICON.ban} label="Not on this site" hint="Skips this site, keeps the rest" busy={busy === s.id} disabled={!status.connected || busy === s.id} onClick={() => scope(s, false)} />
+                        {!included && <Action icon={ICON.target} label="Only on this site" hint="Drops its other sites" busy={busy === s.id} disabled={!status.userScriptsAvailable || busy === s.id} onClick={() => scope(s, true)} />}
+                        <Action icon={ICON.ban} label="Not on this site" hint="Skips this site, keeps the rest" busy={busy === s.id} disabled={!status.userScriptsAvailable || busy === s.id} onClick={() => scope(s, false)} />
                       </>
                     )}
                     <Action icon={ICON.code} label="Edit code" hint="Opens the script page" onClick={() => openManager('#/s/' + encodeURIComponent(s.id))} />
@@ -159,7 +159,7 @@ function App() {
       )}
       <footer className="flex gap-2 p-4">
         {hostname && (
-          <Button primary={here.length === 0} disabled={!status.connected} className="flex-1" onClick={() => openManager('#/new?site=' + encodeURIComponent(hostname!))}>
+          <Button primary={here.length === 0} disabled={!status.userScriptsAvailable} className="flex-1" onClick={() => openManager('#/new?site=' + encodeURIComponent(hostname!))}>
             <Icon d={ICON.plus} />
             New script for this site
           </Button>

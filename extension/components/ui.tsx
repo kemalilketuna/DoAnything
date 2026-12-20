@@ -77,12 +77,12 @@ export const ICON = {
   check: 'M3 8.5 6.5 12 13 4.5',
 };
 
-// Host connection as text with one icon; trouble is the bad colour, health stays quiet.
+// The da host connection as text with one icon. Scripts run without it, so it is information, never an error.
 export function Connection({ connected }: { connected: boolean }) {
   return (
-    <span className={`flex shrink-0 items-center gap-1.5 text-sm ${connected ? 'text-muted' : 'text-bad'}`}>
-      <Icon d={connected ? ICON.plug : ICON.alert} />
-      {connected ? 'Host connected' : 'Host not connected'}
+    <span className="flex shrink-0 items-center gap-1.5 text-sm text-muted" title={connected ? undefined : 'Scripts run without it; da (agents) needs it. Run da doctor.'}>
+      <Icon d={ICON.plug} />
+      {connected ? 'da connected' : 'da not connected'}
     </span>
   );
 }
@@ -173,19 +173,11 @@ function Alert({ title, children, actions }: { title: string; children: ReactNod
   );
 }
 
-// Connection + "Allow User Scripts" problems with the exact fix. Renders nothing when healthy.
+// The "Allow User Scripts" problem with the exact fix. Renders nothing when healthy.
 export function Problems({ status }: { status: Status }) {
   return (
     <>
-      {!status.connected && (
-        <Alert title="Host not connected" actions={<Button onClick={() => send({ op: 'reconnect' })}>Retry</Button>}>
-          {status.lastError && <p className="measured break-words text-sm text-muted">{status.lastError}</p>}
-          <p>
-            Run <code className={code}>./install.sh</code> in the DoAnything repo, then <code className={code}>da doctor</code>.
-          </p>
-        </Alert>
-      )}
-      {status.connected && !status.userScriptsAvailable && (
+      {!status.userScriptsAvailable && (
         <Alert
           title="User scripts are turned off"
           actions={
