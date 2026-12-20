@@ -1,6 +1,6 @@
 import { formatAx } from '../../shared/ax.ts';
 import type { AXNode } from '../../shared/ax.ts';
-import { formatCoverage } from '../../shared/coverage.ts';
+import { formatCoverage, HIT_CAP, type CoverageHit } from '../../shared/coverage.ts';
 import { cap, frameUrls, inspectReport, listenerLine, pickScript, PAGE_INFO, readSource, sourceLine } from '../../shared/page.ts';
 import type { Script } from '../../shared/page.ts';
 import { INSPECT_OPS, unknownOp } from '../../shared/protocol.ts';
@@ -104,7 +104,6 @@ async function source(s: CdpSession, query: string, grep?: string, range?: strin
 
 // chrome.debugger does not expose the Profiler domain, so "what ran" is measured with breakpoints at
 // function starts: each pause is resumed at once, hit locations are counted, a hot one is removed after HIT_CAP.
-const HIT_CAP = 20;
 const MAX_BREAKPOINTS = 2000;
 const COV_SCRIPTS = 80;
 
@@ -160,14 +159,8 @@ async function coverage(s: CdpSession, action: 'start' | 'stop'): Promise<string
   s.covering = false;
   c.stop();
   await s.send('Debugger.disable').catch(() => {});
-  const byScript = new Map<string, { functionName: string; ranges: { startOffset: number; endOffset: number; count: number }[] }[]>();
-  for (const h of c.hits.values()) {
-    const l = byScript.get(h.scriptId) ?? [];
-    byScript.set(h.scriptId, l);
-    l.push({ functionName: h.name, ranges: [{ startOffset: h.line, endOffset: h.line, count: h.n }] }); // the offset slot carries the line
-  }
-  const result = [...byScript].map(([scriptId, functions]) => ({ scriptId, url: c.urls.get(scriptId) ?? '', functions }));
-  return cap(formatCoverage(result, {}, { offsetToLine: (_id, off) => off })) || '(no functions ran)';
+  const out: CoverageHit[] = [...c.hits.values()].map((h) => ({ name: h.name, url: c.urls.get(h.scriptId) ?? `(script ${h.scriptId})`, line: h.line, n: h.n }));
+  return cap(formatCoverage(out));
 }
 
 export async function handleInspect(req: Req, tab: chrome.tabs.Tab): Promise<unknown> {
