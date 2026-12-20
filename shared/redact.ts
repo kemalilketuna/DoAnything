@@ -2,11 +2,16 @@ export type Headers = Record<string, string>;
 
 const EXACT = new Set(['authorization', 'proxy-authorization', 'cookie', 'set-cookie', 'x-api-key', 'x-auth-token', 'x-csrf-token', 'api-key', 'apikey', 'x-goog-api-key', 'ocp-apim-subscription-key', 'x-functions-key', 'x-rapidapi-key', 'sec-websocket-protocol']);
 // no 'credential'/'key': they hit access-control-allow-credentials, keep-alive-style public headers
-const SUBSTR = ['token', 'secret', 'session', 'auth', 'password', 'signature', 'jwt', 'api-key', 'api_key', 'apikey'];
+const SUBSTR = ['token', 'secret', 'session', 'auth', 'password', 'passcode', 'signature', 'jwt', 'csrf', 'xsrf', 'api-key', 'api_key', 'apikey'];
+
+// Lowercased, `_`/`-` stripped: accessKey, access_key and Access-Key are one name.
+const norm = (s: string) => s.toLowerCase().replace(/[_-]/g, '');
+// `...key` only after a known secret word: a bare `key$` would hit monkey, turkey, hotkey, donkey.
+const KEY_SUFFIX = /(access|license|licence|api|secret|private|signing|encryption|master|service|client|app)key$/;
 
 export function isSensitiveHeader(name: string): boolean {
   const n = name.toLowerCase();
-  return EXACT.has(n) || SUBSTR.some((s) => n.includes(s));
+  return EXACT.has(n) || SUBSTR.some((s) => n.includes(s)) || KEY_SUFFIX.test(norm(n));
 }
 
 const URL_HEADERS = new Set(['location', 'referer', 'content-location', 'refresh']);
@@ -21,10 +26,10 @@ export function redactHeaders(headers: Headers | undefined, raw = false): Header
 }
 
 const PARAM_EXACT = new Set(['code', 'key', 'sig', 'sid', 'otp', 'pwd', 'passwd', 'assertion', 'pass', 'pin', 'ticket', 'access', 'totp', 'refresh', 'x-goog-api-key']);
-const PARAM_SUBSTR = ['token', 'secret', 'session', 'auth', 'password', 'signature', 'credential', 'jwt', 'api-key', 'api_key', 'apikey'];
+const PARAM_SUBSTR = ['token', 'secret', 'session', 'auth', 'password', 'passcode', 'signature', 'credential', 'jwt', 'csrf', 'xsrf', 'api-key', 'api_key', 'apikey'];
 export const isSensitiveParam = (name: string) => {
   const n = name.toLowerCase();
-  return PARAM_EXACT.has(n) || /[_-]key$/.test(n) || PARAM_SUBSTR.some((s) => n.includes(s));
+  return PARAM_EXACT.has(n) || /[_-]key$/.test(n) || KEY_SUFFIX.test(norm(n)) || PARAM_SUBSTR.some((s) => n.includes(s));
 };
 
 // Masks values of sensitive query/fragment params and URL userinfo, keeps the rest of the URL as is. Text-based so relative/odd URLs never throw.
@@ -35,6 +40,6 @@ export function redactUrl(url: string, raw = false): string {
     let n = name, d = val;
     try { n = decodeURIComponent(name); } catch {}
     try { d = decodeURIComponent(val); } catch {}
-    return isSensitiveParam(n) || (/[?&#;@]/.test(d) && redactUrl(d) !== d) ? `${sep}${name}=<redacted ${val.length} chars>` : m;
+    return isSensitiveParam(n) || (sep === '#' && n.toLowerCase() === 'state') || (/[?&#;@]/.test(d) && redactUrl(d) !== d) ? `${sep}${name}=<redacted ${val.length} chars>` : m;
   });
 }

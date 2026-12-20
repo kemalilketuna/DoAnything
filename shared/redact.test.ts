@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { redactHeaders, redactUrl } from './redact.ts';
+import { isSensitiveHeader, isSensitiveParam, redactHeaders, redactUrl } from './redact.ts';
 
 test('redacts exact names case-insensitively and by substring', () => {
   const r = redactHeaders({
@@ -54,4 +54,12 @@ test('redactUrl: *_key/*-key, totp, refresh; keyword/monkey/keys/hotkey stay; la
   assert.equal(redactUrl('https://u:p@ss@h/'), 'https://<redacted>@h/');
   assert.equal(redactUrl('//user:pw@host/p'), '//<redacted>@host/p');
   assert.equal(redactUrl('https://h/a@b'), 'https://h/a@b');
+});
+
+test('redact: accessKey/licenseKey/passcode/csrf and #state= are secret, ordinary keys are not', () => {
+  for (const n of ['accessKey', 'licenseKey', 'passcode', 'csrfToken', 'xsrf', 'apiKey']) assert.ok(isSensitiveParam(n), n);
+  for (const n of ['X-Csrf', 'X-XSRF-Token', 'Passcode', 'Access-Key']) assert.ok(isSensitiveHeader(n), n);
+  for (const n of ['monkey', 'turkey', 'hotkey', 'keyboard', 'state', 'sortKey']) assert.ok(!isSensitiveParam(n), n);
+  assert.match(redactUrl('https://a/cb#state=abc&x=1'), /#state=<redacted 3 chars>&x=1/);
+  assert.equal(redactUrl('https://a/?state=open'), 'https://a/?state=open');
 });
