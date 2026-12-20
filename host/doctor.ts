@@ -13,13 +13,13 @@ export interface Deps {
   home: string;
   platform: NodeJS.Platform;
   geckoApps: Found[];
-  ports: Record<string, number>; // configured BiDi port per app
+  ports: Record<string, number>; // configured DevTools server port per app (Windows only)
   exists: (p: string) => boolean;
   read: (p: string) => string | undefined;
   profile: (root: string) => string | undefined;
   sock: (b: Browser) => Promise<boolean>;
   status: (b: Browser) => Promise<Status | undefined>; // the extension's status op
-  remote: (port: number) => Promise<boolean>;
+  remote: (target: string | number) => Promise<boolean>; // the DevTools server answers: a socket path, or on Windows a port
   node: string; // process.versions.node
   daOnPath: boolean;
   repoVersion: string; // extension/package.json
@@ -163,7 +163,7 @@ export async function doctor(d: Deps): Promise<Report> {
     const prof = d.profile(a.profileRoot);
     row(a.app, !!prof && !!d.read(p.join(prof, 'user.js'))?.includes('// doanything:start'), 'user.js block', installCmd);
     if (a.app === 'zen') row(a.app, !!prof && !!d.read(p.join(prof, 'user.js'))?.includes('"xpinstall.signatures.required", false'), 'unsigned add-ons allowed', `${installCmd} --allow-unsigned`);
-    row(a.app, await d.remote(d.ports[a.app] ?? a.port), 'remote control', `da start ${a.app} --restart`);
+    row(a.app, await d.remote(isWin ? (d.ports[a.app] ?? a.port) : p.join(dataDirIn(d.home, d.platform), `gecko-${a.app}.sock`)), 'remote control', `da start ${a.app} --restart`);
     await live(a.app, browserOf(a.app), `da start ${a.app}`);
   }
   lines.push(`i sync: ${d.syncConfigured ? 'configured' : 'not configured (da sync setup <url>)'}`);

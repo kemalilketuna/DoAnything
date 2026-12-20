@@ -1,7 +1,7 @@
 import { formatAx } from '../../shared/ax.ts';
 import type { AXNode } from '../../shared/ax.ts';
 import { formatCoverage } from '../../shared/coverage.ts';
-import { cap, frameUrls, inspectReport, pickScript, PAGE_INFO, readSource, sourceLine } from '../../shared/page.ts';
+import { cap, frameUrls, inspectReport, listenerLine, pickScript, PAGE_INFO, readSource, sourceLine } from '../../shared/page.ts';
 import type { Script } from '../../shared/page.ts';
 import { INSPECT_OPS, unknownOp } from '../../shared/protocol.ts';
 import type { ExtensionRequest } from '../../shared/protocol.ts';
@@ -68,10 +68,10 @@ async function listeners(s: CdpSession, selector: string, ancestors?: boolean): 
           let preview = '';
           if (l.handler?.objectId) {
             const r = await s.send('Runtime.callFunctionOn', { objectId: l.handler.objectId, functionDeclaration: 'function(){return String(this).slice(0,300)}', returnByValue: true }).catch(() => null);
-            preview = String(r?.result.value ?? '').replace(/\s+/g, ' ');
+            preview = String(r?.result.value ?? '');
           }
-          const flags = [l.useCapture && 'capture', l.passive && 'passive', l.once && 'once'].filter(Boolean).join(',');
-          lines.push(`${name}  ${l.type}${flags ? ` [${flags}]` : ''}  ${urls.get(l.scriptId) ?? `(script ${l.scriptId})`}:${l.lineNumber + 1}:${l.columnNumber + 1}  ${preview}`);
+          const flags = [l.useCapture && 'capture', l.passive && 'passive', l.once && 'once'].filter(Boolean) as string[];
+          lines.push(listenerLine(name, l.type, flags, `${urls.get(l.scriptId) ?? `(script ${l.scriptId})`}:${l.lineNumber + 1}:${l.columnNumber + 1}`, preview));
         }
       }
       return lines.join('\n') || '(no listeners)';

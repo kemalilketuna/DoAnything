@@ -124,6 +124,8 @@ Ongoing, alongside the phases: what makes the repo easy to work on, for people a
 
 | When | Item |
 |---|---|
-| If needed | Firefox DevTools protocol (RDP) for the Gecko gaps (`listeners`, `ax`, `coverage`, full `sources`, initiator, WS frames). Decide with a 1-day spike per op. |
+| Soon | Coverage: plan again for Chrome and Firefox together (Firefox: JS tracer or SpiderMonkey Debugger API). Zen/Firefox `da coverage` fails with a clear error until then. |
+| Soon | Windows: the Gecko DevTools server is a TCP port any local user can reach; look for a per-user transport (see DECISIONS). |
+| If needed | Firefox: initiator stacks in `req` and WebSocket frames (the rest of the Firefox gaps are closed by the DevTools protocol, RDP). |
 | Only on request | The skipped Tampermonkey items (`@connect` prompt, redirects, streaming/long downloads). |
 | Only on request | Windows. |

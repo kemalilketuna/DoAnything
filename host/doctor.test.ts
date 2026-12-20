@@ -301,3 +301,12 @@ test('posix (macOS): Brave shares Chrome\'s manifest; the host launcher must tel
   const old = await doctor(mac({}, files));
   assert.match(old.lines.join('\n'), /✗ brave: native manifest FIX: (?:\/|[A-Za-z]:\\)\S+[/\\]install\.sh/);
 });
+
+test('remote control probes the DevTools socket in the data dir, or the configured port on Windows', async () => {
+  const seen: unknown[] = [];
+  await doctor(base({ remote: async (t) => (seen.push(t), true) }));
+  assert.deepEqual(seen, ['/h/.doanything/gecko-zen.sock']);
+  const win: unknown[] = [];
+  await doctor(base({ platform: 'win32', ports: { zen: 9400 }, remote: async (t) => (win.push(t), true) }));
+  assert.deepEqual(win, [9400]);
+});

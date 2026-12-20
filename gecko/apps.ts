@@ -9,7 +9,7 @@ export interface AppInfo {
   mac: { app: string; bin: string; root: string }; // root is relative to HOME
   linux: { bin: string; root: string }; // root is relative to HOME
   win: { bins: { base: WinBase; rel: string }[]; pathBin?: string; root: string }; // root is relative to APPDATA
-  port: number; // default BiDi port, one per app so they can run side by side
+  port: number; // Windows only: default DevTools server port (no Unix socket there), one per app so they can run side by side
 }
 
 const FF_MAC_ROOT = 'Library/Application Support/Firefox';

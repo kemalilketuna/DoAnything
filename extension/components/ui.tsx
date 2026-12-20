@@ -190,7 +190,7 @@ export function Problems({ status }: { status: Status }) {
           title="User scripts are turned off"
           actions={
             import.meta.env.FIREFOX ? (
-              <Button onClick={() => void chrome.permissions.request({ permissions: ['userScripts'] }).then(() => send({ op: 'reconnect' }))}>Grant permissions</Button>
+              <Button id="grant-permissions" onClick={() => void chrome.permissions.request({ permissions: ['userScripts'] }).then(() => send({ op: 'reconnect' }))}>Grant permissions</Button>
             ) : (
               <>
                 <Button onClick={() => chrome.tabs.create({ url: 'chrome://extensions/?id=' + chrome.runtime.id })}>Open extension settings</Button>

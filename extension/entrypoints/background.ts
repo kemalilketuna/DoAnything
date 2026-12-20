@@ -174,7 +174,7 @@ export default defineBackground(() => {
     return m[0]!;
   }
 
-  // Gecko: the host's BiDi driver finds a tab by the nonce this leaves in the page's main world.
+  // Gecko: the host's DevTools driver finds a tab by the nonce this leaves in the page's main world.
   async function locate(req: LocateRequest): Promise<LocateResult> {
     const t = await resolveTab(req.tab);
     const nonce = crypto.randomUUID();

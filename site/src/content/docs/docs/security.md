@@ -10,6 +10,7 @@ When compatibility and security conflict, security wins. An operation DoAnything
 - Only this extension's ID (pinned by a manifest key) can reach the native host.
 - The data directory is `0700` and the `da` socket `0600`: only your user can use them. On Windows `da` talks to the host over a named pipe only your user can write to, and the data directory must be inside your user profile, whose ACL keeps it private (a `--home` or `DOANYTHING_HOME` elsewhere is refused).
 - Before `da` sends a request, the host proves it holds a secret key from the data directory (`host.key`), so a socket or pipe served by anything else gets nothing.
+- On Zen and Firefox the host drives the browser through its DevTools server, a Unix socket in that same `0700` folder (`gecko-<app>.sock`). Anyone who can connect to it runs code inside your browser, so `da` refuses a socket or folder that is not yours and a socket held by another program. Web pages cannot reach it. On Windows it is a `127.0.0.1` port that any local user can connect to: start it only on a PC you trust. Pages still see `navigator.webdriver === false`.
 - There is no page-to-extension channel: no `externally_connectable`, no web-accessible resources, no page-facing content script.
 - Every buffer has a limit. Response bodies are fetched from the browser on demand, not copied.
 - Credential headers and secret URL parameters are redacted in `da net`, `req` and `har` unless you pass `--raw`. `da inspect` never shows storage or cookie values.

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { checkListener, parseLsof } from './listener.ts';
+import { checkListener, checkSocket, parseLsof, type SockInfo } from './listener.ts';
 
 const out = 'p42\ncMacOS\nu501\nn127.0.0.1:9333\nn[::1]:9333\n';
 
@@ -33,4 +33,27 @@ test('checkListener: name match is exact or the lsof 9-char truncation', () => {
   assert.match(at('z', '/x/zen')!, /held by "z"/);
   assert.match(at('zen-evil', '/x/zen')!, /held by/);
   assert.match(at('firefox', '/x/firefox-bin')!, /held by/);
+});
+
+const SOCK = '/h/.doanything/gecko-zen.sock';
+const mine: SockInfo = { isSocket: true, uid: 501, dirUid: 501, dirMode: 0o40700 };
+const holder = (c: string, u = 501) => `p9\nc${c}\nu${u}\nn${SOCK}\n`;
+
+test('checkSocket: our socket in our private folder, held by the browser', () => {
+  const bin = '/x/zen';
+  assert.equal(checkSocket(SOCK, mine, holder('zen'), 'Zen', bin, [], 501), undefined);
+  assert.equal(checkSocket(SOCK, mine, holder('MacOS'), 'Zen', bin, [9], 501), undefined); // a pid we spawned
+  assert.equal(checkSocket(SOCK, mine, '', 'Zen', bin, [], 501), undefined); // lsof could not say: the folder check stands
+  assert.match(checkSocket(SOCK, mine, holder('evil'), 'Zen', bin, [], 501)!, /socket \/h\/.doanything\/gecko-zen.sock is held by "evil" \(pid 9\), not Zen/);
+  assert.match(checkSocket(SOCK, mine, holder('zen', 0), 'Zen', bin, [], 501)!, /held by uid 0/);
+});
+
+test('checkSocket: missing, not a socket, someone else’s, folder open to others', () => {
+  const bin = '/x/zen';
+  assert.match(checkSocket(SOCK, undefined, '', 'Zen', bin, [], 501)!, /no DevTools socket at/);
+  assert.match(checkSocket(SOCK, { ...mine, isSocket: false }, '', 'Zen', bin, [], 501)!, /is not a socket/);
+  assert.match(checkSocket(SOCK, { ...mine, uid: 0 }, '', 'Zen', bin, [], 501)!, /belongs to another user/);
+  assert.match(checkSocket(SOCK, { ...mine, dirUid: 0 }, '', 'Zen', bin, [], 501)!, /belongs to another user/);
+  assert.match(checkSocket(SOCK, { ...mine, dirMode: 0o40755 }, '', 'Zen', bin, [], 501)!, /accessible to other users \(mode 755\); run: chmod 700 \/h\/.doanything/);
+  assert.equal(checkSocket(SOCK, { ...mine, uid: 7, dirUid: 7, dirMode: 0o40777 & ~0o77 }, '', 'Zen', bin, [], null), undefined); // no uid (Windows has no socket anyway)
 });

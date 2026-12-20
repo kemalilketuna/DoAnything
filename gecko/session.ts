@@ -1,45 +1,43 @@
 import { ONE_SHOT_MS, WATCH_MS } from '../shared/protocol.ts';
 import type { LocateResult } from '../shared/protocol.ts';
-import { createBidiConsole } from './console.ts';
-import { createBidiNetLog } from './netlog.ts';
 import { APPS, type App } from './apps.ts';
-import { portFor, readConfig } from './config.ts';
-import { checkListener, lsofListeners } from './listener.ts';
-import { openSession, type Bidi, type BidiEvent } from './bidi.ts';
+import { readConfig, targetFor } from './config.ts';
+import { chromeConsole, evalIn, evalRaw, evalString, finite, EVAL_MS } from './eval.ts';
+import { checkListener, checkSocket, sockHolders, lsofListeners, statSock } from './listener.ts';
+import { connectRdp, RdpRefused, type Rdp, type RdpPacket } from './rdp.ts';
 import { errMsg } from '../shared/error.ts';
+import { createConsoleLog } from '../shared/consolelog.ts';
+import type { NetLog } from '../shared/netlog.ts';
+import { createRdpConsole } from './console.ts';
+import { createRdpNetLog } from './netlog.ts';
 
-const COLLECTOR_BYTES = 20_000_000;
-const EVENTS = ['network.beforeRequestSent', 'network.responseStarted', 'network.responseCompleted', 'network.fetchError', 'log.entryAdded'];
+export const WATCHED = ['network-event', 'console-message', 'error-message'];
 export const LOCATE_EXPR = "globalThis[Symbol.for('doanything.locate')]";
 const CLEAR_EXPR = "delete globalThis[Symbol.for('doanything.locate')]";
 // the nonce is page-visible, so a match must also show the URL the extension saw (hash may change between the reads)
 const sameUrl = (a: unknown, b: string) => typeof a === 'string' && a.split('#')[0] === b.split('#')[0];
+const CLOSED = /connection closed/i;
 
-export type Located = LocateResult & { context: string };
+// desc is the tab descriptor actor (stable for the connection); bcid its browsing context, which chrome code looks up.
+export type Located = LocateResult & { desc: string; bcid: number };
+// While `watching`, `watcher` streams the tab's network and console resources into `net` and `con`; `off` stops that.
 export type Tab = {
-  tabId: number;
-  context: string;
-  watching: boolean;
-  net: ReturnType<typeof createBidiNetLog>;
-  con: ReturnType<typeof createBidiConsole>;
-  timer?: ReturnType<typeof setTimeout>;
-  subscription?: string;
-  collector?: string;
+  tabId: number; desc: string; bcid: number; timer?: ReturnType<typeof setTimeout>;
+  procs: Map<number, string>; // pid -> chrome console of that content process; dropped with the tab
+  watching: boolean; targets: Map<string, string | undefined>; // frame/worker target actor -> its thread actor, kept by `watch`
+  net: NetLog; con: ReturnType<typeof createConsoleLog>; watcher?: string; off?: () => void;
 };
-type Opened = { bidi: Bidi; end(): Promise<void> };
 
 // shortcut: env override applies to every timer; test-only.
 const idleMs = (long: boolean) => {
-  const o = Number(process.env.DOANYTHING_BIDI_IDLE_MS);
+  const o = Number(process.env.DOANYTHING_GECKO_IDLE_MS);
   return o > 0 ? o : long ? WATCH_MS : ONE_SHOT_MS;
 };
 
-export function createGecko(open: () => Promise<Opened>) {
-  let sess: Promise<Opened> | undefined;
+export function createGecko(open: () => Promise<Rdp>) {
+  let sess: Promise<Rdp> | undefined;
   const tabs = new Map<number, Tab>(); // bounded by open tabs; removed on every detach
-  const cache = new Map<number, string>(); // tabId -> context
-  const parent = new Map<string, string>(); // child context -> parent; entries live until contextDestroyed, so bounded by open frames
-  const top = (c: unknown) => { let x = c; for (let i = 0; i < 32 && parent.has(x as string); i++) x = parent.get(x as string); return x; };
+  const cache = new Map<number, string>(); // tabId -> descriptor actor
   let endTimer: ReturnType<typeof setTimeout> | undefined;
 
   const reset = () => {
@@ -47,7 +45,6 @@ export function createGecko(open: () => Promise<Opened>) {
     for (const s of tabs.values()) clearTimeout(s.timer);
     tabs.clear();
     cache.clear();
-    parent.clear();
   };
   function scheduleEnd() {
     clearTimeout(endTimer);
@@ -59,67 +56,76 @@ export function createGecko(open: () => Promise<Opened>) {
     clearTimeout(endTimer);
     const p = sess;
     reset();
-    if (p) await p.then((s) => s.end()).catch(() => {});
+    if (p) await p.then((r) => r.close()).catch(() => {});
   }
 
-  function dispatch(e: BidiEvent) {
-    const ctx = e.params?.context ?? e.params?.source?.context; // log.entryAdded carries it in source
-    if (e.method === 'browsingContext.contextCreated') {
-      if (typeof ctx === 'string' && typeof e.params?.parent === 'string') parent.set(ctx, e.params.parent);
-      return;
-    }
-    if (e.method === 'browsingContext.contextDestroyed') {
-      parent.delete(ctx);
-      for (const [id, c] of cache) if (c === ctx) cache.delete(id);
-      for (const s of [...tabs.values()]) if (s.context === ctx) void detach(s.tabId);
-      return;
-    }
-    for (const s of tabs.values()) {
-      if (!s.watching || s.context !== top(ctx)) continue;
-      s.net.handle(e.method, e.params);
-      s.con.handle(e.method, e.params);
-    }
-  }
-
-  async function bidi(): Promise<Bidi> {
+  async function conn(): Promise<Rdp> {
     if (!sess) {
-      // one global subscription so closed tabs drop their cache and state
-      const p = open().then(async (s) => {
-        s.bidi.on(dispatch);
-        await s.bidi.send('session.subscribe', { events: ['browsingContext.contextCreated', 'browsingContext.contextDestroyed'] }).catch(() => {});
-        return s;
-      });
+      const p = open();
       sess = p;
       p.catch(() => void (sess === p && (sess = undefined)));
     }
-    return (await sess).bidi;
+    return sess;
   }
-  async function send<T = any>(method: string, params?: object): Promise<T> {
-    const b = await bidi();
+  // Every use of the connection: a dead one is dropped so the next op reconnects; the idle timer restarts.
+  async function use<T>(fn: (r: Rdp) => Promise<T>): Promise<T> {
+    const r = await conn();
     try {
-      return await b.send(method, params);
+      return await fn(r);
     } catch (e) {
-      if (/connection closed/i.test(errMsg(e))) reset();
+      if (CLOSED.test(errMsg(e))) reset();
       throw e;
     } finally {
       scheduleEnd();
     }
   }
+  const request = (to: string, type: string, params?: object, ms?: number) => use((r) => r.request(to, type, params, ms));
+  const on = async (type: string, fn: (p: RdpPacket) => void) => (await conn()).on(type, fn);
+
+  // The tab's page console. After a navigation that switches process the old target is dead, so it is asked for every time.
+  const pageConsole = async (desc: string): Promise<string> => (await request(desc, 'getTarget')).frame.consoleActor;
+  const evaluate = (s: { desc: string }, expression: string, ms = EVAL_MS) => use(async (r) => evalIn(r, await pageConsole(s.desc), expression, ms));
+  // Chrome-privileged code in the parent process (cookies, screenshots, add-on install). Never returns page-controlled code's result.
+  const chrome = (expression: string, ms = EVAL_MS) => use(async (r) => evalIn(r, await chromeConsole(r), expression, ms));
+
+  // Chrome-privileged code in a content process (the only place trusted input can be sent from while the window is
+  // inactive): the one hosting the tab's top frame, or the one hosting `frame` (a browsing context id of the tab's tree).
+  // `body` runs with `w` = that frame's window. The target is asked every time (navigation can switch process); process
+  // consoles are kept per pid with the tab.
+  const content = (s: Tab, body: string, frame?: number, ms = EVAL_MS) => use(async (r) => {
+    const t = (await r.request(s.desc, 'getTarget')).frame;
+    let bc = finite(t.browsingContextID), pid = t.processID;
+    if (frame !== undefined) {
+      bc = finite(frame);
+      pid = await evalIn(r, await chromeConsole(r), `BrowsingContext.get(${bc})?.currentWindowGlobal?.osPid`, ms);
+      if (typeof pid !== 'number') throw new Error('the frame is gone; retry');
+    }
+    let con = s.procs.get(pid);
+    if (!con) {
+      const p = ((await r.request('root', 'listProcesses')).processes ?? []).find((x: any) => x.id === pid);
+      if (!p) throw new Error(`the content process ${pid} is gone; retry`);
+      if (s.procs.size >= 8) s.procs.clear();
+      con = (await r.request(p.actor, 'getTarget')).process.consoleActor as string;
+      s.procs.set(pid, con);
+    }
+    try {
+      return await evalIn(r, con, `(() => { let w; for (const x of Services.ww.getWindowEnumerator()) if (x.browsingContext?.id === ${bc}) w = x; if (!w) throw new Error('the frame window was not found in its process'); ${body} })()`, ms);
+    } catch (e) {
+      s.procs.delete(pid);
+      throw new Error(errMsg(e).replace(/^Error: /, ''));
+    }
+  });
 
   async function detach(tabId: number): Promise<void> {
     const s = tabs.get(tabId);
     if (!s) return;
     tabs.delete(tabId);
     clearTimeout(s.timer);
+    s.off?.();
     s.watching = false;
+    if (s.watcher && sess) void sess.then((r) => { r.oneway(s.watcher!, 'unwatchResources', { resourceTypes: WATCHED }); r.oneway(s.watcher!, 'unwatchTargets', { targetType: 'frame' }); }).catch(() => {});
     s.net.clear();
     s.con.clear();
-    const { subscription, collector } = s;
-    s.subscription = s.collector = undefined;
-    if (sess) {
-      if (subscription) await send('session.unsubscribe', { subscriptions: [subscription] }).catch(() => {});
-      if (collector) await send('network.removeDataCollector', { collector }).catch(() => {});
-    }
     scheduleEnd();
   }
 
@@ -130,15 +136,15 @@ export function createGecko(open: () => Promise<Opened>) {
     s.timer.unref?.();
   }
 
-  // One tab's state; the context changes only when the tab was re-located.
+  // One tab's state; the descriptor changes only when the tab was re-located.
   function tab(l: Located): Tab {
     let s = tabs.get(l.tabId);
-    if (s && s.context !== l.context) {
+    if (s && s.desc !== l.desc) {
       void detach(l.tabId);
       s = undefined;
     }
     if (!s) {
-      s = { tabId: l.tabId, context: l.context, watching: false, net: createBidiNetLog(), con: createBidiConsole() };
+      s = { tabId: l.tabId, desc: l.desc, bcid: l.bcid, procs: new Map(), watching: false, targets: new Map(), net: createRdpNetLog(), con: createRdpConsole() };
       tabs.set(l.tabId, s);
       clearTimeout(endTimer);
     }
@@ -156,78 +162,45 @@ export function createGecko(open: () => Promise<Opened>) {
     }
   }
 
-  async function startWatch(s: Tab): Promise<void> {
-    if (s.watching) return;
-    s.watching = true; // before subscribing so early events are kept
-    try {
-      s.subscription = (await send('session.subscribe', { events: EVENTS, contexts: [s.context] })).subscription;
-      const { contexts } = await send('browsingContext.getTree', { root: s.context }); // frames that already exist
-      (function walk(c: any) { for (const k of Array.isArray(c?.children) ? c.children : []) { if (typeof k?.context === 'string' && typeof c.context === 'string') parent.set(k.context, c.context); walk(k); } })(contexts?.[0]);
-      s.collector = (await send('network.addDataCollector', { dataTypes: ['response', 'request'], maxEncodedDataSize: COLLECTOR_BYTES, contexts: [s.context] })).collector;
-    } catch (e) {
-      await detach(s.tabId);
-      throw e;
-    }
-    touch(s);
-  }
-
-  // The context holding the nonce, or undefined when none or several do.
-  async function scan(nonce: string, url: string): Promise<string | undefined> {
-    const { contexts } = await send('browsingContext.getTree', { maxDepth: 0 });
-    const hits = await Promise.all((Array.isArray(contexts) ? contexts : []).map(async (c: any) => {
-      try {
-        const r = await send('script.evaluate', { expression: LOCATE_EXPR, target: { context: c.context }, awaitPromise: false });
-        return r?.type === 'success' && r.result?.value === nonce && sameUrl(c.url, url) ? String(c.context) : undefined;
-      } catch { return undefined; } // pages scripts cannot reach (about:, extension pages) never match
-    }));
-    const found = hits.filter((c): c is string => !!c);
-    return found.length === 1 ? found[0] : undefined;
-  }
-  const clearNonce = (context: string) => send('script.evaluate', { expression: CLEAR_EXPR, target: { context }, awaitPromise: false }).catch(() => {});
-
-  // Asks the extension (sets a nonce in the page), then finds the context holding it.
+  // Asks the extension (sets a nonce in the page), then finds the tab holding it: descriptors with the same URL first,
+  // the nonce only in those (it is page-visible, so a page could echo it, hence the URL).
   async function locate(tab: number | string, askExtension: (tab: number | string) => Promise<LocateResult>): Promise<Located> {
     const r = await askExtension(tab);
-    const fail = () => new Error(`could not match tab ${r.tabId} to a browsing context; reload the tab and retry`);
-    let context: string | undefined;
-    const cached = cache.get(r.tabId);
-    if (cached) {
-      try {
-        const v = await send('script.evaluate', { expression: LOCATE_EXPR, target: { context: cached }, awaitPromise: false });
-        if (v?.type === 'success' && v.result?.value === r.nonce) {
-          const t = await send('browsingContext.getTree', { root: cached, maxDepth: 0 });
-          if (sameUrl(t?.contexts?.[0]?.url, r.url)) context = cached;
-        }
-      } catch (e) {
-        if (!/no such frame/i.test(errMsg(e))) throw e;
-      }
-      if (!context) cache.delete(r.tabId);
+    const { tabs: all } = await request('root', 'listTabs');
+    const cands = (Array.isArray(all) ? all : []).filter((t: any) => typeof t?.actor === 'string' && !t.isZombieTab && sameUrl(t.url, r.url));
+    // pages scripts cannot reach (about:, extension pages) fail here and never match; a dead connection does surface
+    const has = async (t: any) => {
+      try { return (await use(async (c) => evalString(c, await pageConsole(t.actor), LOCATE_EXPR, 3000))) === r.nonce; } catch (e) { if (CLOSED.test(errMsg(e))) throw e; return false; }
+    };
+    let hit = cands.find((t: any) => t.actor === cache.get(r.tabId));
+    if (hit && !(await has(hit))) hit = undefined;
+    if (!hit) {
+      cache.delete(r.tabId);
+      const found = (await Promise.all(cands.map(async (t: any) => ((await has(t)) ? t : undefined)))).filter(Boolean);
+      if (found.length !== 1) throw new Error(`could not match tab ${r.tabId} to a browser tab; reload the tab and retry`);
+      hit = found[0];
     }
-    if (!context) {
-      context = await scan(r.nonce, r.url);
-      if (!context) throw fail();
-      cache.set(r.tabId, context);
-    }
-    await clearNonce(context);
-    return { ...r, context };
+    cache.set(r.tabId, hit.actor);
+    await use(async (c) => evalRaw(c, await pageConsole(hit.actor), CLEAR_EXPR, 3000)).catch(() => {});
+    return { ...r, desc: hit.actor, bcid: hit.browsingContextID };
   }
 
-  return { locate, withTab, startWatch, detach, send, shutdown: end, tabs, cache };
+  return { locate, withTab, detach, request, on, use, evaluate, content, chrome, shutdown: end, tabs, cache };
 }
 export type Gecko = ReturnType<typeof createGecko>;
 
-// A script result's value; a page exception becomes the error, with its message.
-export function unwrap(r: any): any {
-  if (r?.type === 'exception') throw new Error(r.exceptionDetails?.exception?.value ?? r.exceptionDetails?.text ?? 'script error');
-  return r?.result?.value;
-}
-export const evaluate = (g: Gecko, context: string, expression: string) =>
-  g.send('script.evaluate', { expression, target: { context }, awaitPromise: true, resultOwnership: 'none' }).then(unwrap);
-
+// What `da start` verified at launch, checked again at every connect: the listener is the browser, ours, and private.
 export const geckoFor = (app: App): Gecko => createGecko(async () => {
-  const cfg = readConfig(), port = portFor(app, cfg), bin = cfg[app]?.bin;
-  // Only the port recorded by `da start` is checked against its recorded binary; a hand-set port has none to compare.
-  const e = bin && checkListener(lsofListeners(port), port, APPS[app].name, bin, []);
+  const name = APPS[app].name, cfg = readConfig(), target = targetFor(app, cfg), bin = cfg[app]?.bin;
+  // Only a browser recorded by `da start` has a binary to compare; without one only the folder and the socket owner are checked.
+  const e = typeof target === 'number'
+    ? bin && checkListener(lsofListeners(target), target, name, bin, [])
+    : checkSocket(target, statSock(target), bin ? sockHolders(target) : '', name, bin ?? '', []);
   if (e) throw new Error(e);
-  return openSession(`ws://127.0.0.1:${port}/session`, APPS[app].name);
+  try {
+    return await connectRdp(target);
+  } catch (err) {
+    if (err instanceof RdpRefused) throw new Error(`${name} is not running with remote control: run "da start ${app} --restart"`);
+    throw err;
+  }
 });

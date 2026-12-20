@@ -33,9 +33,19 @@ export function defaultProfile(root: string): string | undefined {
 export type Prefs = Record<string, boolean | string | number>;
 
 export const userPrefs = ({ allowUnsigned }: { allowUnsigned: boolean }): Prefs => ({
-  'remote.prefs.recommended': false,
+  // --start-debugger-server refuses to start without the first two; the third skips a prompt on every connection.
+  'devtools.debugger.remote-enabled': true,
+  'devtools.chrome.enabled': true,
+  'devtools.debugger.prompt-connection': false,
   ...(allowUnsigned ? { 'xpinstall.signatures.required': false } : {}),
 });
+
+// True when our block already opts into unsigned add-ons (the installer's --allow-unsigned).
+export function hasUnsignedOptIn(profileDir: string): boolean {
+  const f = path.join(profileDir, 'user.js');
+  const m = fs.existsSync(f) && fs.readFileSync(f, 'utf8').match(BLOCK);
+  return !!m && /user_pref\("xpinstall\.signatures\.required", false\)/.test(m[0]);
+}
 
 const START = '// doanything:start';
 const END = '// doanything:end';

@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
 import path from 'node:path';
 import { POWERSHELL_EXE } from '../shared/winexe.ts';
 
@@ -21,21 +22,55 @@ const nameMatches = (cmd: string, base: string) => cmd === base.slice(0, cmd.len
 
 const loopback = (a: string) => /^(127\.0\.0\.1|\[::1\]|localhost):\d+$/.test(a);
 
-// Returns an error message, or undefined when the port belongs to the expected browser on loopback only.
-// ok: pids we spawned or found running for the browser binary; lsof truncates the command name, so it is a prefix match.
+// Error message, or undefined when every holder of `where` is ours and is the browser: a pid we spawned or found running,
+// or a process named like its binary (lsof truncates the command name, so it is a prefix match).
 // Windows has no uid: winListeners marks your own processes u0 and everyone else's u1, so "you" is 0 there.
-export function checkListener(out: string, port: number, name: string, bin: string, pids: number[], me: number | null = process.getuid?.() ?? (process.platform === 'win32' ? 0 : null)): string | undefined {
+function holders(out: string, where: string, name: string, bin: string, pids: number[], me: number | null, fix: string): string | undefined {
   const ls = parseLsof(out);
-  const fix = 'free the port or pick another (da start --port <n>)';
-  if (!ls.length) return `cannot tell which process listens on port ${port}; ${fix}`;
-  // A name proves nothing, so every listener must also belong to us (skipped where there is no uid).
+  if (!ls.length) return `cannot tell which process holds ${where}; ${fix}`;
+  // A name proves nothing, so every holder must also belong to us (skipped where there is no uid).
   const alien = me === null ? undefined : ls.find((l) => l.uid !== me);
-  if (alien) return `port ${port} is held by uid ${alien.uid ?? 'unknown'} (pid ${alien.pid}), not you (uid ${me}); ${fix}`;
+  if (alien) return `${where} is held by uid ${alien.uid ?? 'unknown'} (pid ${alien.pid}), not you (uid ${me}); ${fix}`;
   const base = path.basename(bin);
   const other = ls.find((l) => !pids.includes(l.pid) && !nameMatches(l.command, base));
-  if (other) return `port ${port} is held by "${other.command}" (pid ${other.pid}), not ${name}; ${fix}`;
-  const wide = ls.flatMap((l) => l.addrs).find((a) => !loopback(a));
+  if (other) return `${where} is held by "${other.command}" (pid ${other.pid}), not ${name}; ${fix}`;
+}
+
+const myUid = () => process.getuid?.() ?? (process.platform === 'win32' ? 0 : null);
+
+// A TCP port (Windows): the holder must also listen on loopback only.
+export function checkListener(out: string, port: number, name: string, bin: string, pids: number[], me: number | null = myUid()): string | undefined {
+  const e = holders(out, `port ${port}`, name, bin, pids, me, 'free the port or pick another (da start --port <n>)');
+  if (e) return e;
+  const wide = parseLsof(out).flatMap((l) => l.addrs).find((a) => !loopback(a));
   if (wide) return `${name} listens on ${wide}, not loopback only; quit it and run "da start --restart"`;
+}
+
+export interface SockInfo { isSocket: boolean; uid: number; dirUid: number; dirMode: number }
+
+// A Unix socket (everywhere but Windows). Firefox creates the file 0666, so what keeps others out is the folder: it must be
+// ours and 0700. `out` is lsof of the socket file; '' means lsof could not say, and the folder check alone then stands.
+export function checkSocket(sock: string, info: SockInfo | undefined, out: string, name: string, bin: string, pids: number[], me: number | null = myUid()): string | undefined {
+  const dir = path.dirname(sock);
+  if (!info) return `no DevTools socket at ${sock}; run "da start"`;
+  if (!info.isSocket) return `${sock} is not a socket; remove it and run "da start"`;
+  if (me !== null && (info.uid !== me || info.dirUid !== me)) return `${sock} or its folder belongs to another user (uid ${info.uid}/${info.dirUid}, you are ${me})`;
+  if (info.dirMode & 0o077) return `${dir} is accessible to other users (mode ${(info.dirMode & 0o777).toString(8)}); run: chmod 700 ${dir}`;
+  return out ? holders(out, `socket ${sock}`, name, bin, pids, me, 'quit it and run "da start --restart"') : undefined;
+}
+
+export function statSock(sock: string): SockInfo | undefined {
+  try {
+    const s = fs.lstatSync(sock), d = fs.statSync(path.dirname(sock));
+    return { isSocket: s.isSocket(), uid: s.uid, dirUid: d.uid, dirMode: d.mode };
+  } catch { return undefined; }
+}
+
+// lsof of the processes holding the socket file; '' when lsof is missing or finds none.
+export function sockHolders(sock: string): string {
+  try {
+    return execFileSync('lsof', ['-nP', '-Fpcun', '--', sock], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  } catch { return ''; }
 }
 
 // The same -F output from Get-NetTCPConnection; a process whose owner cannot be read (another user's) counts as not yours.

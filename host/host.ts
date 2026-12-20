@@ -24,7 +24,7 @@ const APP = endpoint.hostApp();
 const BROWSER = endpoint.browserOf(APP);
 const SOCK = endpoint.sockPath(BROWSER);
 
-// Gecko only: devtools ops run over BiDi in this process; Chromium hosts never load the driver.
+// Gecko only: devtools ops run over the browser's DevTools server in this process; Chromium hosts never load the driver.
 const isChromium = BROWSER === 'chrome' || BROWSER === 'edge' || BROWSER === 'brave';
 type Driver = ReturnType<typeof import('../gecko/driver.ts').createDriver>; // type only: the import stays lazy
 const relay = createRelay<net.Socket>({ send, reply, timeoutMs, isChromium, driver: () => driver });
@@ -214,7 +214,7 @@ function shutdown(): void {
   server.close();
   // A newer host (another profile, a reconnect) may have taken the path since; its socket is not ours to remove.
   if (!isPipe && sockIno !== undefined && fs.statSync(SOCK, { throwIfNoEntry: false })?.ino === sockIno) fs.rmSync(SOCK, { force: true });
-  // BiDi session must end before exit; capped so a stuck browser cannot hold the host.
+  // The DevTools connection must end before exit; capped so a stuck browser cannot hold the host.
   void Promise.race([driver.then((d) => d?.shutdown()).catch(() => {}), new Promise((r) => setTimeout(r, 2000))]).then(() => process.exit(0));
 }
 

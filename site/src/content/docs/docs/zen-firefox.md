@@ -3,7 +3,7 @@ title: Zen and Firefox
 description: Install the signed extension in Zen or Firefox and start it with remote control for the devtools commands.
 ---
 
-Userscripts work the same as in Chrome. The devtools commands (`watch`, `net`, `shot`, `inspect`, the actions) go through WebDriver BiDi, so the browser has to be started with remote control by `da start`.
+Userscripts work the same as in Chrome. The devtools commands (`watch`, `net`, `shot`, `inspect`, the actions) go through the browser's own DevTools server, so the browser has to be started with remote control by `da start`. Pages cannot tell: `navigator.webdriver` stays `false`.
 
 ## Zen
 
@@ -23,12 +23,11 @@ The installer downloads the signed XPI and prints the command to open it (`open 
 
 ## What differs from Chrome
 
-- `listeners`, `ax` and `coverage` fail with a clear error: Firefox has no API for them.
-- `sources` and `source` are partial: script elements and loaded script files, no eval or worker scripts.
-- `net` has no initiator column, and WebSocket frames are not captured.
-- While remote control is on, Firefox shows a robot icon and `navigator.webdriver` is `true` in pages; some sites treat that as a bot.
-- One automation client at a time: close other WebDriver or Marionette tools first.
-- `da start` and every command check that the process on the remote-control port is your browser, belongs to you and listens on loopback only (`lsof` on macOS and Linux, `Get-NetTCPConnection` on Windows). If not, they refuse ("port N is held by …"); without `lsof` they stop with a message.
+- `sources` and `source` also list worker scripts, but not `eval`/`new Function` code without a `//# sourceURL`; a script id is its position in the list, so it can shift if the page loads a new script in between (a url part is stable). `listeners` (jQuery and other framework listeners are shown with a `[jQuery]` tag; `window` and `#document` listeners are listed under their own names; no `passive`/`once` flags), `ax` (turns the accessibility engine on only while it runs; a cross-origin iframe shows as its `Iframe` node), `click`, `key`, `eval`, `inspect`, `shot`, `nav`, `wait`, `type`, `watch`, `unwatch`, `net`, `req`, `har` and `console` work as on Chrome.
+- `coverage` fails with a clear error: Firefox has no API for it.
+- While remote control is on, Firefox shows a robot icon and a striped address bar. That is its own warning that the browser can be driven; pages cannot see it, and `navigator.webdriver` stays `false`.
+- On macOS and Linux the DevTools server is a Unix socket in your DoAnything data folder (`gecko-zen.sock`). Anyone who can open it controls the browser with full privileges, so `da start` and every command check that the folder is private to you (mode 700) and the socket is yours and held by your browser (`lsof`; without it only the folder is checked), and refuse otherwise. On Windows there is no such socket: the server listens on `127.0.0.1` with the port from `--port` (default 9333 for Zen), and any local user or program can connect to it, so only start it on a PC you trust. The port owner is checked with `Get-NetTCPConnection`.
+- If `da start` says the DevTools server did not open: a first run of a new Zen profile can make Zen relaunch itself without the flag. Quit it and run `da start` again.
 - `da start --restart` asks you to quit the browser yourself and waits. It never quits it for you.
 
 When several browsers are connected, pass `--browser chrome|brave|edge|zen|firefox` (or set `DA_BROWSER`).
