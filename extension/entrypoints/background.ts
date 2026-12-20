@@ -317,7 +317,7 @@ export default defineBackground(() => {
       await importSync(hostRequest, chromeKv, store);
       for (const p of problems) log('import', p);
       await writes(async () => {
-        await chromeKv.set('importProblems', problems); // shortcut: kept for whoever looks in storage, no UI shows it yet
+        await chromeKv.set('importProblems', problems); // the manager lists them until dismissed
         await chromeKv.set('imported', true);
       });
       await apply();

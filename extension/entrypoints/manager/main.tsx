@@ -12,6 +12,28 @@ import { Install } from './Install';
 
 const DOCS = `${SITE_URL}/docs/`;
 
+// Scripts the one-time import from disk could not take over; the background keeps the list until the user dismisses it.
+function ImportNote() {
+  const [problems, setProblems] = useState<string[]>([]);
+  useEffect(() => {
+    void chrome.storage.local.get('importProblems').then((r) => setProblems(Array.isArray(r.importProblems) ? r.importProblems : []));
+  }, []);
+  if (!problems.length) return null;
+  return (
+    <div role="status" className="rounded-card border border-rule bg-paper-2 p-4 text-sm">
+      <p className="font-medium">Some scripts on disk were not imported:</p>
+      <ul className="mt-1 list-disc pl-5 text-muted">
+        {problems.map((p) => (
+          <li key={p}>{p}</li>
+        ))}
+      </ul>
+      <Button quiet className="mt-2" onClick={() => void chrome.storage.local.remove('importProblems').then(() => setProblems([]))}>
+        Dismiss
+      </Button>
+    </div>
+  );
+}
+
 // Routes live in the hash: #/ (scripts, ?q=), #/sites, #/s/<id>, #/new?site=<host>, #/install?url=<userscript URL>.
 function parse(hash: string) {
   const [path = '', q = ''] = hash.replace(/^#\/?/, '').split('?');
@@ -93,6 +115,7 @@ function App() {
 
       <div className="mx-auto flex w-full max-w-[1280px] flex-1 flex-col gap-5 px-4 py-6 sm:px-6">
         {!status.userScriptsAvailable && <Problems status={status} />}
+        <ImportNote />
         {actionError && (
           <p role="alert" className="text-sm text-bad">
             {actionError}
