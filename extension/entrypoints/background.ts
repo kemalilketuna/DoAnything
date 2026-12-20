@@ -23,6 +23,7 @@ import { chromeKv } from '../lib/kv.ts';
 import { coalesce, makeSerial } from '../lib/serial.ts';
 import { makeSync } from '../lib/sync.ts';
 import { readStatus, STATUS_KEY, writeUpdates } from '../lib/status.ts';
+import { allowEvent } from '../lib/ratelimit.ts';
 import type { Updates } from '../lib/status.ts';
 import type { Action } from '../lib/messages.ts';
 
@@ -383,10 +384,12 @@ export default defineBackground(() => {
   // One offer per load: onUpdated fires several times while a tab loads. Forgotten when the load ends,
   // so clicking install again or reloading the .user.js page offers it again.
   const offered = new Set<number>();
+  const offerTimes: number[] = []; // a page can navigate to many .user.js URLs: cap install tabs overall
   chrome.tabs.onUpdated.addListener((tabId, c, tab) => {
     if (c.status === 'complete') return void offered.delete(tabId);
     const url = c.url ?? (c.status === 'loading' ? tab.url : undefined);
     if (!url || !/^https:\/\/[^?#]+\.user\.js([?#]|$)/i.test(url) || offered.has(tabId)) return;
+    if (!allowEvent(offerTimes, Date.now())) return void log('install', new Error('too many install tabs, ignoring ' + url.slice(0, 200)));
     offered.add(tabId);
     void chrome.tabs.create({ url: chrome.runtime.getURL('/manager.html#/install?url=' + encodeURIComponent(url)), index: tab.index + 1, openerTabId: tabId, active: false });
   });
