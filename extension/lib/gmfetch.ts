@@ -1,4 +1,5 @@
 import { errMsg } from '../../shared/error.ts';
+import { GM_MAX_BODY } from '../../shared/protocol.ts';
 
 // GM_download files are fetched in a document (Chrome: the offscreen page, Gecko: the event page) with no redirect
 // followed, as GM_xmlhttpRequest does, and handed to downloads as a blob URL: downloads would follow a redirect to
@@ -39,7 +40,20 @@ export async function fetchBlobUrl(href: string): Promise<{ url: string; name: s
     throw new Error(e?.name === 'TimeoutError' ? `took over ${FETCH_MS / 60_000} minutes` : `request failed (redirects are not followed): ${errMsg(e)}`);
   });
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
-  const url = URL.createObjectURL((await r.blob()).slice(0, undefined, DOWNLOAD_MIME));
+  // The same cap as GM_xmlhttpRequest and the host's fetch: a bigger file is refused before it sits in memory.
+  if (Number(r.headers.get('content-length')) > GM_MAX_BODY) throw new Error(`file is over ${GM_MAX_BODY} bytes`);
+  const parts: Uint8Array<ArrayBuffer>[] = [];
+  let n = 0;
+  for (const rd = r.body?.getReader(); rd; ) {
+    const { done, value } = await rd.read();
+    if (done) break;
+    if ((n += value.length) > GM_MAX_BODY) {
+      void rd.cancel().catch(() => {});
+      throw new Error(`file is over ${GM_MAX_BODY} bytes`);
+    }
+    parts.push(value);
+  }
+  const url = URL.createObjectURL(new Blob(parts, { type: DOWNLOAD_MIME }));
   setTimeout(() => URL.revokeObjectURL(url), ORPHAN_MS);
   return { url, name: dispositionName(r.headers.get('content-disposition')) };
 }
