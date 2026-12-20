@@ -288,14 +288,16 @@ try {
     if (g.length > 1200) throw new Error(`window not bounded: ${g.length} chars`);
   });
 
-  await check('8. webdriver is false; listeners and ax work; coverage fails clearly', async () => {
+  await check('8. webdriver is false; listeners and ax work; coverage lists the clicked handler', async () => {
     eq(JSON.parse(await da('eval', T, '--main', 'navigator.webdriver')), false, 'navigator.webdriver in the page');
     const l = await da('listeners', T, '#btn');
     if (!/click/.test(l) || !l.includes('/app.js')) throw new Error(`listeners:\n${l}`);
     const ax = await da('ax', T);
     if (!/button/i.test(ax) || !ax.includes('Press me')) throw new Error(`ax:\n${ax}`);
-    const e = await daFail('coverage', 'start', T);
-    if (!/not available in Firefox\/Zen/.test(e)) throw new Error(`coverage: ${e}`);
+    await da('coverage', 'start', T);
+    await da('click', T, '#btn');
+    const c = await da('coverage', 'stop', T);
+    if (!/namedHandler .*\/app\.js:\d+ /.test(c)) throw new Error(`coverage:\n${c}`);
   });
 
   await check('9. type returns value; key Enter submits; hidden element has no box', async () => {
