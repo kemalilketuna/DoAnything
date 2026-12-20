@@ -59,6 +59,7 @@ export type ExtensionRequest =
   | { id: number; op: 'disable'; script: string }
   | { id: number; op: 'review'; script: string; verdict: string; note: string }
   | { id: number; op: 'version'; script: string; new?: { code: string; note?: string; by?: string }; use?: number } // neither: list
+  | { id: number; op: 'sync'; action?: 'now' | 'status' | 'setup'; url?: string; token?: string } // default now; a SyncReply
   | { id: number; op: 'status' };
 export type LsEntry = { id: string; enabled: boolean; name: string; description: string };
 
@@ -74,7 +75,7 @@ export const ACTION_OPS = ['click', 'type', 'key', 'nav', 'wait'] as const;
 export const DEVTOOLS_OPS = [...CDP_OPS, ...INSPECT_OPS, ...ACTION_OPS] as const;
 
 export const EXTENSION_OPS = [
-  'tabs', 'eval', 'open', 'close', ...DEVTOOLS_OPS, 'ls', 'cat', 'write', 'rm', 'enable', 'disable', 'review', 'version', 'status',
+  'tabs', 'eval', 'open', 'close', ...DEVTOOLS_OPS, 'ls', 'cat', 'write', 'rm', 'enable', 'disable', 'review', 'version', 'sync', 'status',
 ] as const satisfies readonly ExtensionRequest['op'][];
 // The other direction: every request op is in the list, or the host would refuse it as unknown.
 true satisfies [Exclude<ExtensionRequest['op'], (typeof EXTENSION_OPS)[number]>] extends [never] ? true : false;
@@ -96,7 +97,8 @@ export type HostRequest =
   | { id: number; op: 'gmfetch'; key: string; req: GmFetchReq }
   | { id: number; op: 'gmchunk'; key: string; n: number }
   | { id: number; op: 'gmabort'; key: string }
-  | { id: number; op: 'import'; scriptId?: string };
+  | { id: number; op: 'import'; scriptId?: string }
+  | { id: number; op: 'syncimport' };
 
 // The one-time import of ~/.doanything: `import` without scriptId answers the ids (string[]); with one, that script
 // (one request per script keeps every reply under the 1 MB native message cap). `skipped` says why it cannot be had.
@@ -107,6 +109,8 @@ export type ImportScript = {
   warnings?: string[]; // parts left out (a lib file that could not be read, versions that were unreadable)
 };
 export type ImportReply = ImportScript | { id: string; skipped: string };
+// `syncimport`: the host's ~/.doanything/sync.json and sync-state.json (null when there is no sync.json), once, so sync carries on in the extension.
+export type SyncImport = { url: string; token: string; state: Record<string, { rev: number; hash: string | null; gated?: string[] }> };
 
 // A request as its sender writes it: the transport adds the id. Distributes over the union, so each op keeps its fields.
 export type Without<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;

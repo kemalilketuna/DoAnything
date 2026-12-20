@@ -4,10 +4,9 @@ import { createFrameDecoder, createLineDecoder, encodeFrame } from '../shared/fr
 import { EXTENSION_OPS, unknownOp } from '../shared/protocol.ts';
 import type { HostRequest } from '../shared/protocol.ts';
 import { gmAbort, gmChunk, gmFetch } from './gmfetch.ts';
-import { importIds, importScript } from './import.ts';
+import { importIds, importScript, importSyncConfig } from './import.ts';
 import * as store from './store.ts';
 import * as endpoint from './endpoint.ts';
-import { lockedSync, syncConfigured } from './sync.ts';
 import { createRelay } from './relay.ts';
 import { errMsg } from '../shared/error.ts';
 
@@ -34,41 +33,6 @@ const driver: Promise<Driver | undefined> =
     : import('../gecko/driver.ts').then((m) => m.createDriver({ app: APP as Exclude<typeof APP, 'chrome' | 'edge' | 'brave'>, askExtension: relay.ask }));
 driver.catch((e) => log('driver failed', e));
 
-// ---- sync (only when sync.json exists) ----
-// Scripts as of the last sync start: the watcher only syncs when they differ, so files the sync itself
-// wrote cause at most one extra no-op sync, never a loop.
-let syncedKey = '';
-let syncing = false;
-async function trySync(): Promise<void> {
-  if (syncing || !syncConfigured()) return;
-  syncing = true;
-  try {
-    syncedKey = JSON.stringify(store.list());
-    const r = await lockedSync();
-    if (r && (r.pushed || r.pulled || r.conflicts || r.errors.length)) log('sync', JSON.stringify(r));
-  } catch (e) {
-    log('sync failed', errMsg(e));
-  } finally {
-    syncing = false;
-  }
-}
-const syncTimer = setInterval(trySync, 60_000);
-syncTimer.unref();
-
-// Scripts are still written by `da` straight to disk (until it goes through the extension): sync after such a change.
-let debounce: NodeJS.Timeout | undefined;
-const watcher = fs.watch(store.scriptsDir(), () => {
-  clearTimeout(debounce);
-  debounce = setTimeout(() => {
-    try {
-      if (JSON.stringify(store.list()) !== syncedKey) void trySync();
-    } catch (e) {
-      log('sync check failed', e);
-    }
-  }, 100);
-});
-watcher.on('error', (e) => log('watch error', e));
-
 // ---- requests from the extension ----
 // Coerced again: the extension is trusted, but the frame is still data from another process.
 function handleHostRequest(m: HostRequest): void {
@@ -78,6 +42,7 @@ function handleHostRequest(m: HostRequest): void {
     let result: unknown = null;
     switch (m.op) {
       case 'import': result = m.scriptId === undefined ? importIds() : importScript(String(m.scriptId)); break;
+      case 'syncimport': result = importSyncConfig(); break;
       case 'gmchunk': result = gmChunk(String(m.key), Number(m.n)); break;
       case 'gmabort': gmAbort(String(m.key)); break;
       default: unknownOp(m);
@@ -160,7 +125,6 @@ server.once('listening', () => {
     sockIno = fs.statSync(SOCK).ino;
   }
   send({ op: 'ready' });
-  void trySync();
 });
 server.listen(SOCK);
 
@@ -170,9 +134,6 @@ function shutdown(): void {
   if (closing) return;
   closing = true;
   clearTimeout(listenRetry);
-  clearTimeout(debounce);
-  clearInterval(syncTimer);
-  watcher.close();
   relay.close();
   for (const s of sockets) s.destroy();
   server.close();

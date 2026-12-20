@@ -23,7 +23,7 @@ export interface Deps {
   node: string; // process.versions.node
   daOnPath: boolean;
   repoVersion: string; // extension/package.json
-  syncConfigured: boolean;
+  syncConfigured?: boolean; // undefined: not asked or no single connected browser
   regRead?: (key: string) => string | undefined;
   env?: NodeJS.ProcessEnv;
   homeOpt?: boolean;
@@ -166,6 +166,6 @@ export async function doctor(d: Deps): Promise<Report> {
     row(a.app, await d.remote(isWin ? (d.ports[a.app] ?? a.port) : p.join(dataDirIn(d.home, d.platform), `gecko-${a.app}.sock`)), 'remote control', `da start ${a.app} --restart`);
     await live(a.app, browserOf(a.app), `da start ${a.app}`);
   }
-  lines.push(`i sync: ${d.syncConfigured ? 'configured' : 'not configured (da sync setup <url>)'}`);
+  lines.push(`i sync: ${d.syncConfigured === undefined ? 'unknown (no single connected browser to ask; pass --browser)' : d.syncConfigured ? 'configured' : 'not configured (da sync setup <url>)'}`);
   return { lines, ok };
 }

@@ -17,9 +17,10 @@ import { errMsg } from '../../shared/error.ts';
 import { checkNavUrl, NAV_TIMEOUT_ERROR, NAV_TIMEOUT_MS } from '../../shared/page.ts';
 import { makeStore } from '../../shared/store.ts';
 import { makeAssets } from '../lib/assets.ts';
-import { importFromHost } from '../lib/import.ts';
+import { importFromHost, importSync } from '../lib/import.ts';
 import { chromeKv } from '../lib/kv.ts';
 import { coalesce, makeSerial } from '../lib/serial.ts';
+import { makeSync } from '../lib/sync.ts';
 import { readStatus, STATUS_KEY, writeUpdates } from '../lib/status.ts';
 import type { Updates } from '../lib/status.ts';
 import type { Action } from '../lib/messages.ts';
@@ -94,6 +95,22 @@ export default defineBackground(() => {
   let ready: Promise<unknown> = Promise.resolve(); // the first apply of this worker
   const { tokenFor, listenUserScripts, dropValues } = initGmBridge(async () => (await ready, live ?? []), hostRequest, () => link.isOpen);
   const withAssets = makeAssets(chromeKv, () => void apply().catch((e) => log('apply', e)));
+
+  // Sync writes scripts like any other writer (the queue), and applies once when a run has changed any.
+  const sync = makeSync({
+    kv: chromeKv,
+    store: {
+      list: () => store.list(),
+      write: (id, code, off) => writes(() => store.write(id, code, off)),
+      setEnabled: (id, e) => writes(() => store.setEnabled(id, e)),
+      remove: (id) => writes(() => store.remove(id)).then(() => dropValues(id)),
+    },
+  });
+  // Never throws; errors are in the status. A sync that changed scripts needs the registrations to follow.
+  const syncNow = () => sync.run().finally(() => apply().catch((e) => log('apply', e)));
+  const trySync = () => sync.configured().then(async (c) => void (c && (await syncNow().catch(() => {})))).catch((e) => log('sync', e));
+  let syncTimer: ReturnType<typeof setTimeout> | undefined;
+  const syncSoon = () => (clearTimeout(syncTimer), (syncTimer = setTimeout(() => void trySync(), 3000))); // after a store write
 
   async function tabsFor(r: Reg): Promise<number[]> {
     try {
@@ -251,6 +268,15 @@ export default defineBackground(() => {
       await store.read(req.script);
       return store.versions(req.script);
     }
+    if (req.op === 'sync') {
+      if (req.action === 'setup') await sync.configure(String(req.url), String(req.token));
+      else if (req.action === 'status') return sync.report();
+      // Within the host's request timeout: a run that takes longer carries on and `da sync status` shows its result.
+      const run = syncNow();
+      run.catch(() => {}); // after the race is lost, a failure is only in the status
+      const summary = await Promise.race([run, new Promise<null>((r) => setTimeout(() => r(null), 8000))]);
+      return { ...(await sync.report()), summary };
+    }
     if (req.op === 'status')
       return { browser: import.meta.env.FIREFOX ? 'firefox' : 'chrome', version: chrome.runtime.getManifest().version, userScriptsAvailable: await userScriptsAvailable() };
     const tab = await resolveTab(req.tab);
@@ -287,6 +313,7 @@ export default defineBackground(() => {
     return (importing ??= (async () => {
       if (await chromeKv.get('imported')) return;
       const problems = await importFromHost(hostRequest, store, writes);
+      await importSync(hostRequest, chromeKv, store);
       for (const p of problems) log('import', p);
       await writes(async () => {
         await chromeKv.set('importProblems', problems); // shortcut: kept for whoever looks in storage, no UI shows it yet
@@ -313,6 +340,7 @@ export default defineBackground(() => {
   const mutate = (fn: () => Promise<unknown>) =>
     writes(fn).then(async () => {
       await apply().catch((e) => log('apply', e));
+      syncSoon();
       return null;
     });
   function uiAction(msg: Action): Promise<unknown> | null {
@@ -373,6 +401,11 @@ export default defineBackground(() => {
   }
   chrome.alarms.onAlarm.addListener((a) => a.name === 'updates' && void checkUpdates());
   void chrome.alarms.get('updates').then((a) => void (a ?? chrome.alarms.create('updates', { delayInMinutes: 1, periodInMinutes: 24 * 60 })));
+
+  // Sync every minute (and at start); also 3 s after a script write, and on `da sync`.
+  chrome.alarms.onAlarm.addListener((a) => a.name === 'sync' && void trySync());
+  void chrome.alarms.get('sync').then((a) => void (a ?? chrome.alarms.create('sync', { delayInMinutes: 0.5, periodInMinutes: 1 })));
+  void trySync();
 
   // setIcon does not outlive the browser session: set it again from the saved theme on every start.
   void chrome.storage.local.get(ICON_THEME_KEY).then((r) => showIcon(r[ICON_THEME_KEY])).catch((e) => log('icon', e));

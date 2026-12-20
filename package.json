@@ -14,7 +14,6 @@
     "firefox:sign": "node scripts/firefox-sign.ts",
     "e2e": "node scripts/e2e.ts",
     "e2e:firefox": "node scripts/e2e-firefox.ts",
-    "e2e:sync": "node scripts/sync-e2e.ts",
     "site:dev": "pnpm --filter @doanything/site dev",
     "site:build": "pnpm --filter @doanything/site build",
     "site:deploy": "pnpm --filter @doanything/site run deploy"

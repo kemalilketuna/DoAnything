@@ -7,6 +7,7 @@ import path from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createFrameDecoder, encodeFrame, MAX_FRAME } from '../shared/framing.ts';
 import * as store from './store.ts';
+import { putScript, putVersions } from './fixtures.ts';
 import * as endpoint from './endpoint.ts';
 
 const code = (n = 'x') => `// ==UserScript==\n// @name ${n}\n// @match https://a.com/*\n// ==/UserScript==\n`;
@@ -35,9 +36,12 @@ async function next(pred: (m: Msg) => boolean = () => true, ms = SLOW_MS): Promi
 }
 const toHost = (m: unknown) => host.stdin!.write(encodeFrame(m));
 
+let stdin: string | undefined; // what the next da gets on stdin (then closed)
 function da(...args: string[]): Promise<{ code: number | null; out: string; err: string }> {
   return new Promise((resolve) => {
     const p = spawn(process.execPath, [path.join(here, 'da.ts'), ...args], { env: process.env, timeout: SLOW_MS });
+    if (stdin !== undefined) p.stdin.end(stdin);
+    stdin = undefined;
     let out = '', err = '';
     p.stdout.on('data', (d) => (out += d));
     p.stderr.on('data', (d) => (err += d));
@@ -49,7 +53,7 @@ before(async () => {
   home = fs.mkdtempSync(path.join(os.tmpdir(), 'da-'));
   process.env.DOANYTHING_HOME = home;
   process.env.DOANYTHING_TIMEOUT_MS = '600';
-  store.write('one', code());
+  putScript('one', code());
   host = spawn(process.execPath, [path.join(here, 'host.ts')], { env: process.env, stdio: ['pipe', 'pipe', 'inherit'] });
   exited = new Promise((r) => host.on('exit', r));
   const dec = createFrameDecoder((m) => (inbox.push(m as Msg), waiters.splice(0).forEach((w) => w())));
@@ -62,17 +66,17 @@ after(() => {
 
 test('the host says ready, pushes nothing, and ignores a script change', { timeout: TEST_MS }, async () => {
   assert.deepEqual(await next(), { op: 'ready' });
-  store.write('two', code('y'));
+  putScript('two', code('y'));
   await wait(400);
   assert.equal(inbox.length, 0);
-  store.remove('two');
+  fs.rmSync(path.join(store.scriptsDir(), 'two.user.js'));
 });
 
 test('import: ids, then one script with versions and lib files; the disk stays as it was', { timeout: TEST_MS }, async () => {
-  store.write('lib-one', code('l').replace('// ==/UserScript==', '// @require lib/a.js\n// @require lib/gone.js\n// ==/UserScript=='));
+  putScript('lib-one', code('l').replace('// ==/UserScript==', '// @require lib/a.js\n// @require lib/gone.js\n// ==/UserScript=='));
   fs.writeFileSync(path.join(store.libDir(), 'a.js'), 'A');
-  store.write('ver', code());
-  store.newVersion('ver', code('v2'), 'note', 'me');
+  putScript('ver', code('v2'));
+  putVersions('ver', { active: 2, list: [{ n: 1, at: '2026-01-01T00:00:00Z', code: code() }, { n: 2, at: '2026-01-02T00:00:00Z', note: 'note', by: 'me', code: code('v2') }] });
   const before = fs.readdirSync(store.scriptsDir(), { recursive: true }).sort();
   toHost({ id: 1, op: 'import' });
   assert.deepEqual((await next((m) => m.id === 1)).result, ['lib-one', 'one', 'ver']);
@@ -96,7 +100,7 @@ test('the ops that wrote the disk are gone', { timeout: TEST_MS }, async () => {
     assert.equal(r.ok, false);
     assert.match(r.error, /unknown op/);
   }
-  assert.equal(store.read('one').code, code());
+  assert.equal(fs.readFileSync(path.join(store.scriptsDir(), 'one.user.js'), 'utf8'), code());
 });
 
 test('da tabs and eval round trip', { timeout: TEST_MS }, async () => {
@@ -293,6 +297,29 @@ test('da script commands are relayed to the extension with their lib files', { t
   } finally {
     fs.rmSync(d, { recursive: true, force: true });
   }
+});
+
+test('da sync is relayed to the extension: setup hands over the token, status and now print its reply', { timeout: TEST_MS }, async () => {
+  const reply = (summary: unknown) => ({ configured: true, status: { time: 0, summary: { pushed: 1, pulled: 2, conflicts: 0, errors: [] } }, summary, gated: [{ id: 'g', reasons: ['new script'] }], conflicts: ['c-conflict'] });
+  const ask = async (args: string[], result: unknown) => {
+    const r = da(...args);
+    const q = await next((m) => m.op === 'sync');
+    toHost({ id: q.id, ok: true, result });
+    return { q, r: await r };
+  };
+  const now = await ask(['sync'], reply({ pushed: 1, pulled: 2, conflicts: 0, errors: [] }));
+  assert.equal(now.q.action, undefined);
+  assert.match(now.r.out, /pushed 1, pulled 2, conflicts 0, errors 0\n.*turned off[^]*g: new script/);
+  const st = await ask(['sync', 'status'], reply(undefined));
+  assert.equal(st.q.action, 'status');
+  assert.match(st.r.out, /last sync: 1970-01-01T00:00:00.000Z  pushed 1[^]*g: new script[^]*c-conflict/);
+  assert.match((await ask(['sync'], reply(null))).r.out, /still syncing/);
+  stdin = 'secret-token\n';
+  const setup = await ask(['sync', 'setup', 'https://s.example/'], reply({ pushed: 0, pulled: 0, conflicts: 0, errors: [] }));
+  assert.deepEqual([setup.q.action, setup.q.url, setup.q.token], ['setup', 'https://s.example', 'secret-token']);
+  assert.doesNotMatch(setup.r.out + setup.r.err, /secret-token/);
+  const bad = await da('sync', 'setup', 'http://example.com');
+  assert.match(bad.err, /https/);
 });
 
 test('stdin close removes socket and exits', { timeout: TEST_MS }, async () => {

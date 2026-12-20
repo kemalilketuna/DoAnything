@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { makeStore } from '../../shared/store.ts';
 import type { Kv } from '../../shared/store.ts';
 import type { ImportReply } from '../../shared/protocol.ts';
-import { importFromHost } from './import.ts';
+import { importFromHost, importSync } from './import.ts';
+import { CONFIG_KEY, STATE_KEY } from './sync.ts';
 
 const code = (n: string) => `// ==UserScript==\n// @name ${n}\n// @match https://a.com/*\n// ==/UserScript==\n`;
 const mem = (): Kv => {
@@ -38,4 +39,27 @@ test('import: a rerun skips what already came in, and a failing host throws', as
   await run(s, disk);
   assert.deepEqual((await s.list()).map((x) => x.id), ['a']);
   await assert.rejects(importFromHost(async () => { throw new Error('host disconnected'); }, s, (fn) => fn()), /host disconnected/);
+});
+
+test('importSync: config and the revisions of scripts that came in; a revision of a missing script is dropped, a tombstone kept', async () => {
+  const kv = mem();
+  const s = makeStore(kv);
+  await s.write('a', code('a'));
+  const reply = { url: 'https://s.example/x/', token: 'tok', state: { a: { rev: 3, hash: 'h' }, gone: { rev: 2, hash: 'h2' }, dead: { rev: 4, hash: null }, junk: 'x' } };
+  await importSync(async () => reply, kv, s);
+  assert.deepEqual(await kv.get(CONFIG_KEY), { url: 'https://s.example/x', token: 'tok' });
+  assert.deepEqual(await kv.get(STATE_KEY), { a: { rev: 3, hash: 'h' }, dead: { rev: 4, hash: null } });
+});
+
+test('importSync: nothing to import, or a config already there, changes nothing; a bad url throws', async () => {
+  const kv = mem();
+  const s = makeStore(kv);
+  await importSync(async () => null, kv, s);
+  assert.equal(await kv.get(CONFIG_KEY), undefined);
+  await kv.set(CONFIG_KEY, { url: 'https://mine.example', token: 'mine' });
+  await importSync(async () => { throw new Error('must not ask'); }, kv, s);
+  assert.equal(((await kv.get(CONFIG_KEY)) as any).token, 'mine');
+  const kv2 = mem();
+  await assert.rejects(importSync(async () => ({ url: 'http://example.com', token: 't', state: {} }), kv2, makeStore(kv2)), /https/);
+  assert.equal(await kv2.get(CONFIG_KEY), undefined);
 });

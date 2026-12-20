@@ -70,6 +70,8 @@ test('setup checks: node, da, version, ids, unsigned pref, sync info', async () 
   assert.match(t, /chrome: extension version .*FIX: (?:\/|[A-Za-z]:\\)\S+[/\\]install\.sh, then reload/);
   assert.match(t, /i sync: not configured/);
   assert.equal((await doctor(base({ syncConfigured: false }))).ok, true);
+  assert.match((await doctor(base({ syncConfigured: undefined }))).lines.join('\n'), /i sync: unknown/);
+  assert.match((await doctor(base({ syncConfigured: true }))).lines.join('\n'), /i sync: configured/);
   assert.match((await doctor(base({ status: async () => ({ ...ok, userScriptsAvailable: false }) }))).lines.join('\n'), /chrome: userScripts granted FIX: turn on "Allow User Scripts"/);
 });
 

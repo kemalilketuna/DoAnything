@@ -5,10 +5,9 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { diffCaptures, formatDiff } from '../shared/netdiff.ts';
-import * as store from './store.ts';
 import * as endpoint from './endpoint.ts';
 import { blindUnsafeWindow, parseHeader, UNSAFE_WINDOW_NOTE, VERDICTS } from '../shared/userscript.ts';
-import { checkUrl, conflictIds, gatedList, syncConfigured, lockedSync, readStatus, writeConfig, type Summary } from './sync.ts';
+import { checkUrl, type Summary, type SyncReply } from '../shared/sync.ts';
 import { clean } from '../shared/clean.ts';
 import { errMsg, isBug } from '../shared/error.ts';
 import { createLineDecoder } from '../shared/framing.ts';
@@ -54,7 +53,7 @@ const HELP = `da - DoAnything CLI
   da version <id> use <n>      run version n again (da write edits the version that runs)
   da review <id> safe|caution|risky <note>  record your security verdict on a script from a link (shown to the user)
   da sync                      sync scripts with your server once: pushed/pulled/conflicts
-  da sync setup <url>          configure the server (token read from stdin or prompted, never argv), then sync
+  da sync setup <url>          configure the server in the browser (token read from stdin or prompted, never argv), then sync
   da sync status               last sync time/result/error and open <id>-conflict scripts
   da doctor [--home <dir>]     check every link (read-only): ✓/✗ per browser, with the fix command
   --browser chrome|edge|brave|zen|firefox  (anywhere, or env DA_BROWSER) pick the browser when several are connected`;
@@ -204,35 +203,35 @@ function readToken(): Promise<string> {
   });
 }
 
-function printGated(): void {
-  const g = gatedList();
-  if (g.length) say(`pulled but turned off (new or wider than your copy), review then \`da enable <id>\`:\n${g.map((x) => `  ${x.id}: ${x.reasons.join('; ')}`).join('\n')}`);
+function printGated(r: SyncReply): void {
+  if (r.gated.length) say(`pulled but turned off (new or wider than your copy), review then \`da enable <id>\`:\n${r.gated.map((x) => `  ${x.id}: ${x.reasons.join('; ')}`).join('\n')}`);
 }
 
-async function runSync(): Promise<void> {
-  const s = (await lockedSync()) ?? fail('another sync is already running');
+// The extension of the chosen browser does the sync; this prints what it reports.
+function printRun(r: SyncReply): void {
+  const s = r.summary;
+  if (!s) return say('still syncing; `da sync status` shows the result');
   console.log(summaryLine(s));
-  printGated();
+  printGated(r);
   for (const e of s.errors) console.error(clean(`  ${e}`));
   if (s.errors.length) process.exitCode = 1;
 }
 
 async function sync(a: string[]): Promise<void> {
-  if (a[1] === undefined) return runSync();
+  if (a[1] === undefined) return printRun((await call({ op: 'sync' })) as SyncReply);
   if (a[1] === 'status') {
-    const st = readStatus();
-    say(st ? `last sync: ${new Date(st.time).toISOString()}${st.summary ? `  ${summaryLine(st.summary)}` : ''}${st.error ? `\nerror: ${st.error}` : ''}` : 'never synced');
-    printGated();
-    const c = conflictIds(store.list().map((s) => s.id));
-    if (c.length) console.log(`conflicts (disabled copies of your local edits, keep one):\n${c.map((i) => `  ${i}`).join('\n')}`);
+    const r = (await call({ op: 'sync', action: 'status' })) as SyncReply;
+    const st = r.status;
+    say(st ? `last sync: ${new Date(st.time).toISOString()}${st.summary ? `  ${summaryLine(st.summary)}` : ''}${st.error ? `\nerror: ${st.error}` : ''}` : r.configured ? 'never synced' : 'never synced (not configured: da sync setup <url>)');
+    printGated(r);
+    if (r.conflicts.length) console.log(`conflicts (disabled copies of your local edits, keep one):\n${r.conflicts.map((i) => `  ${i}`).join('\n')}`);
     return;
   }
   if (a[1] === 'setup') {
     const url = checkUrl(arg(a, 2, 'sync setup <url>'));
     const token = await readToken();
     if (!token) fail('empty token');
-    writeConfig({ url, token });
-    return runSync();
+    return printRun((await call({ op: 'sync', action: 'setup', url, token })) as SyncReply);
   }
   fail('usage: da sync [setup <url> | status]');
 }
@@ -274,7 +273,7 @@ async function runDoctor(a: string[]): Promise<void> {
     node: process.versions.node,
     daOnPath: !!onPath('da'),
     repoVersion: JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '..', 'extension', 'package.json'), 'utf8')).version,
-    syncConfigured: syncConfigured(),
+    syncConfigured: await (call({ op: 'sync', action: 'status' }).then((r) => (r as SyncReply).configured, () => undefined)), // undefined: no single connected browser to ask
     regRead,
     env: process.env,
     homeOpt: hi > 0,

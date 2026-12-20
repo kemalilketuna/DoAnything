@@ -6,8 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { homeDir } from "../shared/home.ts";
-import { writeConfig } from "../host/sync.ts";
+import { homeDir, writePrivate } from "../shared/home.ts";
 
 const serverDir = import.meta.dirname;
 const rootDir = path.dirname(serverDir);
@@ -43,9 +42,9 @@ try {
 	if (r.status !== 0) throw new Error(`cf deploy failed (exit ${r.status})`);
 	const url = (r.stdout + r.stderr).match(/https:\/\/[\w.-]+\.workers\.dev/)?.[0] ?? existing.url;
 	if (!url) throw new Error("deployed, but could not find the workers.dev URL in the cf output; run `da sync setup <url>` yourself");
-	if (!reuse || url !== existing.url) writeConfig({ url, token });
+	if (!reuse || url !== existing.url) writePrivate(path.join(homeDir(), "sync.json"), JSON.stringify({ url, token }, null, 2));
 	console.log(`\nSync server: ${url}\n${reuse ? "Kept the existing token in" : "New token written to"} ${path.join(homeDir(), "sync.json")} (0600).`);
-	console.log("Other computers: `da sync setup <url>` with the token from that file on stdin.");
+	console.log("Give it to a browser: `da sync setup <url>` with the token from that file on stdin (once per browser; a browser importing its old scripts from the host for the first time also takes this file).");
 } finally {
 	fs.rmSync(tmp, { recursive: true, force: true });
 }

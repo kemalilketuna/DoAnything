@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { assertPrivateHome, homeDir, writePrivate } from '../shared/home.ts';
-import { isLocalRequire, isValidId, parseHeader } from '../shared/userscript.ts';
+import { assertPrivateHome, homeDir } from '../shared/home.ts';
+import { isLocalRequire, isValidId } from '../shared/userscript.ts';
 import type { ScriptFile, Versions } from '../shared/protocol.ts';
 
 const EXT = '.user.js';
@@ -33,14 +33,8 @@ export function ensureDirs(): void {
   assertPrivateHome();
 }
 
-function checkId(id: string): void {
-  if (!isValidId(id)) throw new Error(`invalid script id: ${id}`);
-}
-const file = (id: string) => path.join(scriptsDir(), id + EXT);
-
-// ---- versions: opt-in, made only on request (`da version <id> new`). ----
-// The script file stays the one that runs; .versions/<id>.json keeps every version's code, `active` names the one in the file.
-// shortcut: versions are local, sync carries only the active code; sync them too if people version on two machines.
+// ---- what the one-time import reads from the old disk store (nothing here writes it any more) ----
+// .versions/<id>.json kept every version's code, `active` named the one in the script file.
 export type VersionStore = { active: number; list: { n: number; note?: string; by?: string; at: string; code: string }[] };
 const versionsFile = (id: string) => path.join(scriptsDir(), '.versions', id + '.json');
 export function readVersionStore(id: string): VersionStore | null {
@@ -48,32 +42,10 @@ export function readVersionStore(id: string): VersionStore | null {
     return JSON.parse(fs.readFileSync(versionsFile(id), 'utf8'));
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null;
-    throw new Error(`unreadable versions of ${id}: ${(e as Error).message}`); // never overwrite it
+    throw new Error(`unreadable versions of ${id}: ${(e as Error).message}`); // a broken file is reported, not skipped
   }
 }
-function writeVersionStore(id: string, v: VersionStore): void {
-  fs.mkdirSync(path.dirname(versionsFile(id)), { recursive: true, mode: 0o700 });
-  writePrivate(versionsFile(id), JSON.stringify(v));
-}
 const meta = (v: VersionStore): Versions => ({ active: v.active, list: v.list.map(({ code: _, ...m }) => m) });
-
-export function versions(id: string): Versions | null {
-  checkId(id);
-  const v = readVersionStore(id);
-  return v && meta(v);
-}
-
-// The current code becomes version 1 the first time; `code` becomes the next version and runs. `by`: who made it (the agent's name).
-export function newVersion(id: string, code: string, note?: string, by?: string): number {
-  checkCode(code); // before the version record says n is active
-  const cur = read(id).code;
-  const v = readVersionStore(id) ?? { active: 1, list: [{ n: 1, at: new Date().toISOString(), code: cur }] };
-  const n = Math.max(...v.list.map((x) => x.n)) + 1;
-  v.list.push({ n, ...(note ? { note } : {}), ...(by ? { by } : {}), at: new Date().toISOString(), code });
-  writeVersionStore(id, { ...v, active: n }); // first: write() then saves the code into version n
-  write(id, code);
-  return n;
-}
 
 export function list(): ScriptFile[] {
   ensureDirs();
@@ -92,49 +64,4 @@ export function list(): ScriptFile[] {
     } catch {} // removed between readdir and read
   }
   return out.sort((a, b) => a.id.localeCompare(b.id));
-}
-
-export function read(id: string): ScriptFile {
-  checkId(id);
-  const s = list().find((x) => x.id === id);
-  if (!s) throw new Error(`no such script: ${id}`);
-  return s;
-}
-
-function checkCode(code: string): void {
-  if (Buffer.byteLength(code) > MAX_FILE) throw new Error(`script over ${MAX_FILE} bytes`);
-  const h = parseHeader(code);
-  if (!h.ok) throw new Error(`invalid script header: ${h.error}`);
-}
-
-// Keeps the current enabled state; new scripts start enabled unless `startOff` (written straight to the .disabled file, so it never runs).
-export function write(id: string, code: string, startOff = false): void {
-  checkId(id);
-  checkCode(code);
-  ensureDirs();
-  // A versioned script's edits go to its active version, so switching away and back keeps them.
-  const v = readVersionStore(id);
-  const active = v?.list.find((x) => x.n === v.active);
-  if (v && active && active.code !== code) writeVersionStore(id, { ...v, list: v.list.map((x) => (x === active ? { ...x, code } : x)) });
-  const disabled = fs.existsSync(file(id) + OFF) || (startOff && !fs.existsSync(file(id)));
-  const target = file(id) + (disabled ? OFF : '');
-  writePrivate(target, code, path.join(scriptsDir(), `.${id}.${process.pid}.tmp`)); // dot-prefixed: never listed
-}
-
-export function setEnabled(id: string, enabled: boolean): void {
-  checkId(id);
-  const [from, to] = enabled ? [file(id) + OFF, file(id)] : [file(id), file(id) + OFF];
-  if (fs.existsSync(to)) {
-    if (fs.existsSync(from)) fs.rmSync(from);
-    return;
-  }
-  if (!fs.existsSync(from)) throw new Error(`no such script: ${id}`);
-  fs.renameSync(from, to);
-}
-
-export function remove(id: string): void {
-  checkId(id);
-  fs.rmSync(file(id), { force: true });
-  fs.rmSync(file(id) + OFF, { force: true });
-  fs.rmSync(versionsFile(id), { force: true });
 }
