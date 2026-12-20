@@ -57,3 +57,12 @@ export function fakeRdp(tabs: FakeTab[], chrome: Record<string, unknown> = {}, h
   };
   return { rdp, calls, ctxOf: (t: FakeTab) => ctxOf(`con:${t.actor}`, t.page), closed: () => closed, types: () => calls.map((c) => c[1]) };
 }
+
+// The chrome globals `locate` reads: BrowsingContext -> tab -> SessionStore custom tab value. `values` maps bcid -> value.
+export function fakeSessionStore(values: Map<number, string | undefined>) {
+  const el = (id: number) => ({ id, ownerGlobal: { gBrowser: { getTabForBrowser: (e: { id: number }) => e } } });
+  return {
+    BrowsingContext: { get: (id: number) => (values.has(id) ? { embedderElement: el(id) } : null) },
+    ChromeUtils: { importESModule: () => ({ SessionStore: { getCustomTabValue: (t: { id: number }) => values.get(t.id), deleteCustomTabValue: (t: { id: number }) => void values.set(t.id, undefined) } }) },
+  };
+}

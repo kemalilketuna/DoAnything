@@ -215,17 +215,14 @@ export default defineBackground(() => {
     return m[0]!;
   }
 
-  // Gecko: the host's DevTools driver finds a tab by the nonce this leaves in the page's main world.
+  // Gecko: the host's DevTools driver finds a tab by the nonce this leaves in the tab's session state.
   async function locate(req: LocateRequest): Promise<LocateResult> {
     const t = await resolveTab(req.tab);
     const nonce = crypto.randomUUID();
     // A tab restored lazily by session restore (or discarded) has no page yet, so nothing can run in it.
     if (t.discarded) throw new Error(`tab ${t.id} is not loaded yet (restored or discarded); open or reload it first`);
-    try {
-      await chrome.scripting.executeScript({ target: { tabId: t.id!, frameIds: [0] }, world: 'MAIN', func: (n: string) => void ((globalThis as any)[Symbol.for('doanything.locate')] = n), args: [nonce] });
-    } catch {
-      throw new Error('cannot inspect this page (about: pages and the add-on store are not scriptable)');
-    }
+    // Session state, not the page: page script can neither block nor see it. The host reads it over the DevTools server.
+    await (chrome as any).sessions.setTabValue(t.id!, 'doanything.locate', nonce);
     return { tabId: t.id!, url: t.url ?? '', active: !!t.active, windowId: t.windowId, nonce };
   }
 

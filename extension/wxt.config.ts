@@ -9,7 +9,7 @@ export default defineConfig({
     browser === 'firefox'
       ? {
           name: 'DoAnything',
-          permissions: ['nativeMessaging', 'tabs', 'storage', 'unlimitedStorage', 'notifications', 'downloads', 'alarms', 'scripting'],
+          permissions: ['nativeMessaging', 'tabs', 'storage', 'unlimitedStorage', 'notifications', 'downloads', 'alarms', 'scripting', 'sessions'],
           optional_permissions: ['userScripts'], // Gecko: optional-only, asked from the setup page
           host_permissions: ['<all_urls>'],
           browser_specific_settings: { gecko: { id: FIREFOX_EXTENSION_ID, strict_min_version: '153.0', data_collection_permissions: { required: ['none'] } } },

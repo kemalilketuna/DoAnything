@@ -3,7 +3,7 @@ import { ONE_SHOT_MS, WATCH_MS } from '../shared/protocol.ts';
 import type { LocateResult } from '../shared/protocol.ts';
 import { APPS, type App } from './apps.ts';
 import { readConfig, targetFor } from './config.ts';
-import { chromeConsole, evalIn, evalRaw, evalString, finite, EVAL_MS } from './eval.ts';
+import { chromeConsole, evalIn, finite, EVAL_MS } from './eval.ts';
 import { checkListener, checkSocket, sockHolders, lsofListeners, statSock } from './listener.ts';
 import { connectRdp, RdpRefused, type Rdp, type RdpPacket } from './rdp.ts';
 import { errMsg } from '../shared/error.ts';
@@ -13,9 +13,14 @@ import { createRdpConsole } from './console.ts';
 import { createRdpNetLog } from './netlog.ts';
 
 export const WATCHED = ['network-event', 'console-message', 'error-message'];
-export const LOCATE_EXPR = "globalThis[Symbol.for('doanything.locate')]";
-const CLEAR_EXPR = "delete globalThis[Symbol.for('doanything.locate')]";
-// the nonce is page-visible, so a match must also show the URL the extension saw (hash may change between the reads)
+const KEY = 'doanything.locate';
+// The extension leaves the nonce in the tab's session state (sessions.setTabValue), which page script cannot reach, so a
+// page can neither block nor see it. Chrome code reads it by browsing context; bcid is a number (finite), the key a constant.
+const tabOf = (bcid: number) => `(() => { const el = BrowsingContext.get(${finite(bcid)})?.embedderElement; return el && el.ownerGlobal.gBrowser?.getTabForBrowser(el); })()`;
+const SS = "ChromeUtils.importESModule('resource:///modules/sessionstore/SessionStore.sys.mjs').SessionStore";
+export const readNonce = (bcid: number) => `(() => { const t = ${tabOf(bcid)}; const v = t && ${SS}.getCustomTabValue(t, '${KEY}'); return typeof v === 'string' ? v.slice(0, 256) : undefined; })()`;
+const clearNonce = (bcid: number) => `(() => { const t = ${tabOf(bcid)}; if (t) ${SS}.deleteCustomTabValue(t, '${KEY}'); })()`;
+// the URL check stays: a descriptor must show the URL the extension saw (hash may change between the reads)
 const sameUrl = (a: unknown, b: string) => typeof a === 'string' && a.split('#')[0] === b.split('#')[0];
 const CLOSED = /connection closed/i;
 
@@ -163,15 +168,14 @@ export function createGecko(open: () => Promise<Rdp>) {
     }
   }
 
-  // Asks the extension (sets a nonce in the page), then finds the tab holding it: descriptors with the same URL first,
-  // the nonce only in those (it is page-visible, so a page could echo it, hence the URL).
+  // Asks the extension (stores a nonce in the tab's session state), then finds the tab holding it: descriptors with the same URL only.
   async function locate(tab: number | string, askExtension: (tab: number | string) => Promise<LocateResult>): Promise<Located> {
     const r = await askExtension(tab);
     const { tabs: all } = await request('root', 'listTabs');
     const cands = (Array.isArray(all) ? all : []).filter((t: any) => typeof t?.actor === 'string' && !t.isZombieTab && sameUrl(t.url, r.url));
-    // pages scripts cannot reach (about:, extension pages) fail here and never match; a dead connection does surface
+    // a tab with no value (or no browser tab) never matches; a dead connection does surface
     const has = async (t: any) => {
-      try { return (await use(async (c) => evalString(c, await pageConsole(t.actor), LOCATE_EXPR, 3000, 256))) === r.nonce; } catch (e) { if (CLOSED.test(errMsg(e))) throw e; return false; }
+      try { return (await chrome(readNonce(t.browsingContextID), 3000)) === r.nonce; } catch (e) { if (CLOSED.test(errMsg(e))) throw e; return false; }
     };
     let hit = cands.find((t: any) => t.actor === cache.get(r.tabId));
     if (hit && !(await has(hit))) hit = undefined;
@@ -182,7 +186,7 @@ export function createGecko(open: () => Promise<Rdp>) {
       hit = found[0];
     }
     cache.set(r.tabId, hit.actor);
-    await use(async (c) => evalRaw(c, await pageConsole(hit.actor), CLEAR_EXPR, 3000)).catch(() => {});
+    await chrome(clearNonce(hit.browsingContextID), 3000).catch(() => {});
     return { ...r, desc: hit.actor, bcid: hit.browsingContextID };
   }
 

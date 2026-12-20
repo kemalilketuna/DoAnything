@@ -1,15 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createDriver } from './driver.ts';
-import { fakeRdp } from './fakerdp.ts';
+import { fakeRdp, fakeSessionStore } from './fakerdp.ts';
 import { createGecko } from './session.ts';
 
-const LOC = Symbol.for('doanything.locate');
 const R = { tabId: 3, url: 'http://a/', active: true, windowId: 1, nonce: 'n1' };
 
 function setup(askErr?: string) {
   const asked: any[] = [];
-  const f = fakeRdp([{ actor: 't1', url: 'http://a/', browsingContextID: 4, page: { [LOC]: 'n1', setTimeout, location: { href: 'http://b/' }, document: { title: 't' } } }]);
+  const f = fakeRdp([{ actor: 't1', url: 'http://a/', browsingContextID: 4, page: { setTimeout, location: { href: 'http://b/' }, document: { title: 't' } } }], fakeSessionStore(new Map([[4, 'n1']])) as any);
   const gecko = createGecko(async () => f.rdp);
   const d = createDriver({ app: 'zen', gecko, askExtension: async (r) => (asked.push(r), askErr ? Promise.reject(new Error(askErr)) : R) });
   return { d, f, asked };
