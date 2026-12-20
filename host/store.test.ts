@@ -64,7 +64,7 @@ test('write with startOff: a new script lands disabled, an existing one keeps it
   assert.equal(store.read('e').enabled, true);
 });
 
-test('versions: opt-in, edits go to the active one, switching restores it, rm drops them', () => {
+test('versions: opt-in, edits go to the active one, rm drops them', () => {
   store.write('a', code('v1'));
   assert.equal(store.versions('a'), null);
   assert.equal(store.list()[0]!.versions, undefined);
@@ -74,13 +74,7 @@ test('versions: opt-in, edits go to the active one, switching restores it, rm dr
   assert.equal(store.read('a').code, code('v2'));
   assert.deepEqual(store.versions('a')!.list.map((v) => [v.n, v.note, v.by]), [[1, undefined, undefined], [2, 'hides shorts', 'Claude']]);
   store.write('a', code('v2 edited'));
-  store.useVersion('a', 1);
-  assert.equal(store.read('a').code, code('v1'));
-  assert.equal(store.list()[0]!.versions!.active, 1);
-  store.useVersion('a', 2);
   assert.equal(store.read('a').code, code('v2 edited'));
-  assert.throws(() => store.useVersion('a', 9), /no version 9/);
-  assert.throws(() => store.useVersion('b', 1), /no version 1/);
   fs.writeFileSync(path.join(store.scriptsDir(), '.versions', 'a.json'), '{');
   assert.equal(store.list()[0]!.versions, undefined);
   assert.throws(() => store.write('a', code('x')), /unreadable versions/);
@@ -102,11 +96,6 @@ test('libFile resolves existing lib/ files only, never through a link out of the
   fs.writeFileSync(path.join(out, 'b.js'), 'keep');
   fs.symlinkSync(out, path.join(lib, 'away'), process.platform === 'win32' ? 'junction' : undefined);
   assert.throws(() => store.libFile('lib/away/b.js'), /outside the lib folder/);
-});
-
-test('useVersion validates the id before touching the filesystem', () => {
-  assert.throws(() => store.useVersion('../x', 1), /invalid script id/);
-  assert.equal(fs.existsSync(home + '/h'), false);
 });
 
 test('code over MAX_FILE is refused by write and newVersion', () => {

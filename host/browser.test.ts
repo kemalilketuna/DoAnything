@@ -215,7 +215,7 @@ test('da picks the browser that is connected', { timeout: TEST_MS }, async () =>
   assert.equal(none.code, 1);
   assert.match(none.err, /DoAnything is not connected to a browser: run "da doctor"/);
   assert.match((await da(home, ['tabs', '--browser', 'zen'])).err, /not connected to zen: run "da doctor"/);
-  assert.equal((await da(home, ['ls'])).code, 0); // script commands need no browser
+  assert.match((await da(home, ['ls'])).err, /not connected to a browser: run "da doctor"/); // script commands go through the extension
 
   const zen = await fake(home, 'zen');
   assert.equal((await da(home, ['tabs'])).out, '1\tzen\tzen\n');

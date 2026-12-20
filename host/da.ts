@@ -7,12 +7,15 @@ import path from 'node:path';
 import { diffCaptures, formatDiff } from '../shared/netdiff.ts';
 import * as store from './store.ts';
 import * as endpoint from './endpoint.ts';
-import { blindUnsafeWindow, parseHeader, UNSAFE_WINDOW_NOTE, VERDICTS, writeHeader } from '../shared/userscript.ts';
+import { blindUnsafeWindow, parseHeader, UNSAFE_WINDOW_NOTE, VERDICTS } from '../shared/userscript.ts';
 import { checkUrl, conflictIds, gatedList, syncConfigured, lockedSync, readStatus, writeConfig, type Summary } from './sync.ts';
 import { clean } from '../shared/clean.ts';
 import { errMsg, isBug } from '../shared/error.ts';
 import { createLineDecoder } from '../shared/framing.ts';
-import type { ExtensionRequest, Without } from '../shared/protocol.ts';
+import { MAX_FILE } from '../shared/store.ts';
+import { isLocalRequire } from '../shared/userscript.ts';
+import { MAX_NATIVE_MESSAGE } from './assets.ts';
+import type { ExtensionRequest, LsEntry, Versions, Without } from '../shared/protocol.ts';
 
 const HELP = `da - DoAnything CLI
   da tabs                      list tabs: id<TAB>url<TAB>title
@@ -132,6 +135,27 @@ async function call(req: Without<ExtensionRequest, 'id'>, browser = wanted): Pro
 }
 
 const readInput = (src: string) => fs.readFileSync(src === '-' ? 0 : src, 'utf8');
+// The `@require lib/<path>` files of a script, read from <dir>/lib/<path>.
+function libFiles(code: string, dir: string): Record<string, string> | undefined {
+  const h = parseHeader(code);
+  const names = h.ok ? h.meta.requires.filter(isLocalRequire) : [];
+  if (!names.length) return undefined;
+  const files: Record<string, string> = {};
+  for (const n of names) {
+    const f = path.join(dir, n);
+    const st = fs.statSync(f, { throwIfNoEntry: false });
+    if (!st?.isFile()) return fail(`@require ${n}: ${f} is not a file`);
+    if (st.size > MAX_FILE) fail(`${f} over ${MAX_FILE} bytes`);
+    files[n] = fs.readFileSync(f, 'utf8');
+  }
+  return files;
+}
+// One native message reaches the extension whole or not at all (1 MB): a script with its lib files over that is refused here, not cut.
+function checkSize<T>(req: T): T {
+  const n = Buffer.byteLength(JSON.stringify(req));
+  if (n > MAX_NATIVE_MESSAGE) fail(`the script and its lib files are ${n} bytes, over the ${MAX_NATIVE_MESSAGE} bytes one message to the browser can carry`);
+  return req;
+}
 const tab = (s: string) => (/^\d+$/.test(s) ? Number(s) : s);
 const say = (s: unknown, json = false) => console.log(clean(String(s), json));
 const tabLine = (t: { id: number; url: string; title: string }) => `${t.id}\t${t.url}\t${String(t.title).replace(/\s+/g, ' ')}`;
@@ -385,54 +409,54 @@ async function main(a: string[]): Promise<void> {
     case 'sync':
       return sync(a);
     case 'ls':
-      for (const s of store.list()) {
-        const name = /^\s*\/\/\s*@name\s+(.*?)\s*$/m.exec(s.code)?.[1] ?? '';
-        const desc = /^\s*\/\/\s*@description\s+(.*?)\s*$/m.exec(s.code)?.[1] ?? '';
-        say(`${s.id}\t${s.enabled ? 'enabled' : 'disabled'}\t${name}${desc ? `\t${desc}` : ''}`);
-      }
+      for (const s of (await call({ op: 'ls' })) as LsEntry[]) say(`${s.id}\t${s.enabled ? 'enabled' : 'disabled'}\t${s.name}${s.description ? `\t${s.description}` : ''}`);
       return;
     case 'cat': {
-      const c = store.read(arg(a, 1, 'cat <id>')).code;
+      const c = (await call({ op: 'cat', script: arg(a, 1, 'cat <id>') })) as string;
       process.stdout.write(process.stdout.isTTY ? clean(c) : c);
       return;
     }
     case 'write': {
-      const code = readInput(arg(a, 2, 'write <id> <file|->'));
-      store.write(arg(a, 1, 'write <id> <file|->'), code);
+      const u = 'write <id> <file|->';
+      const src = arg(a, 2, u);
+      const code = readInput(src);
+      const files = src === '-' ? undefined : libFiles(code, path.dirname(src));
+      await call(checkSize({ op: 'write', script: arg(a, 1, u), code, ...(files ? { files } : {}) }));
       const p = parseHeader(code);
       if (p.ok && blindUnsafeWindow(p.meta)) console.error(`note: ${UNSAFE_WINDOW_NOTE}`);
       return;
     }
     case 'review': {
       const u = 'review <id> safe|caution|risky <note>';
-      const id = arg(a, 1, u);
+      const script = arg(a, 1, u);
       const verdict = arg(a, 2, u);
       const note = a.slice(3).join(' ').trim();
       if (!(VERDICTS as readonly string[]).includes(verdict) || !note) fail(`usage: da ${u}`);
-      store.write(id, writeHeader(store.read(id).code, { review: `${verdict} ${note}` }));
+      await call({ op: 'review', script, verdict, note });
       return;
     }
     case 'enable':
     case 'disable':
-      store.setEnabled(arg(a, 1, `${cmd} <id>`), cmd === 'enable');
-      return;
     case 'rm':
-      store.remove(arg(a, 1, 'rm <id>'));
+      await call({ op: cmd, script: arg(a, 1, `${cmd} <id>`) });
       return;
     case 'version': {
       const u = 'version <id> [new <file|-> [note] [--by <name>] | use <n>]';
-      const id = arg(a, 1, u);
+      const script = arg(a, 1, u);
       if (a[2] === 'new') {
         const bi = a.indexOf('--by');
         const by = bi > 3 ? (a[bi + 1] ?? fail('--by needs a value')) : undefined;
         const note = a.slice(4).filter((_, i) => bi < 0 || (i + 4 !== bi && i + 4 !== bi + 1)).join(' ').trim();
-        return void console.log(`version ${store.newVersion(id, readInput(arg(a, 3, u)), note || undefined, by)}`);
+        const code = readInput(arg(a, 3, u));
+        return void console.log(`version ${await call(checkSize({ op: 'version', script, new: { code, ...(note ? { note } : {}), ...(by ? { by } : {}) } }))}`);
       }
-      if (a[2] === 'use') return store.useVersion(id, Number(arg(a, 3, u)));
+      if (a[2] === 'use') {
+        await call({ op: 'version', script, use: Number(arg(a, 3, u)) });
+        return;
+      }
       if (a[2] !== undefined) fail(`usage: da ${u}`);
-      store.read(id);
-      const v = store.versions(id);
-      if (!v) return void console.log(`${id} has no versions`);
+      const v = (await call({ op: 'version', script })) as Versions | null;
+      if (!v) return void console.log(`${script} has no versions`);
       for (const x of v.list) console.log(`${x.n === v.active ? '*' : ' '} ${x.n}\t${x.at.slice(0, 10)}${x.by ? `\t${x.by}` : ''}${x.note ? `\t${x.note}` : ''}`);
       return;
     }

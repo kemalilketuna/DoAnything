@@ -75,15 +75,6 @@ export function newVersion(id: string, code: string, note?: string, by?: string)
   return n;
 }
 
-export function useVersion(id: string, n: number): void {
-  checkId(id);
-  const v = readVersionStore(id);
-  const target = v?.list.find((x) => x.n === n);
-  if (!v || !target) throw new Error(`${id} has no version ${n}`);
-  writeVersionStore(id, { ...v, active: n });
-  write(id, target.code);
-}
-
 export function list(): ScriptFile[] {
   ensureDirs();
   const out: ScriptFile[] = [];

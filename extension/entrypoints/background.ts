@@ -12,7 +12,7 @@ import { ACTION_OPS, capResult, CDP_OPS, EXTENSION_OPS, INSPECT_OPS, limitOpResu
 import type { ExtensionRequest, LocateRequest, LocateResult } from '../../shared/protocol.ts';
 import { buildState, diffRegs } from '../../shared/registry.ts';
 import type { Reg, Status } from '../../shared/registry.ts';
-import { abortSnippet, gateCode, headerVersion, isLocalRequire, isNewer, isValidId, parseHeader, updateSource } from '../../shared/userscript.ts';
+import { abortSnippet, gateCode, headerVersion, isLocalRequire, isNewer, isValidId, parseHeader, updateSource, writeHeader } from '../../shared/userscript.ts';
 import { errMsg } from '../../shared/error.ts';
 import { checkNavUrl, NAV_TIMEOUT_ERROR, NAV_TIMEOUT_MS } from '../../shared/page.ts';
 import { makeStore } from '../../shared/store.ts';
@@ -234,6 +234,22 @@ export default defineBackground(() => {
       }
       const t = await chrome.tabs.get(id);
       return { id, url: t.url, title: t.title };
+    }
+    if (req.op === 'ls')
+      return (await store.list()).map((s) => ({ id: s.id, enabled: s.enabled, name: /^\s*\/\/\s*@name\s+(.*?)\s*$/m.exec(s.code)?.[1] ?? '', description: /^\s*\/\/\s*@description\s+(.*?)\s*$/m.exec(s.code)?.[1] ?? '' }));
+    if (req.op === 'cat') return (await store.read(req.script)).code;
+    if (req.op === 'write') return mutate(() => store.write(req.script, req.code, false, req.files));
+    if (req.op === 'rm') return mutate(() => store.remove(req.script)).then(() => (dropValues(req.script), null));
+    if (req.op === 'enable' || req.op === 'disable') return mutate(() => store.setEnabled(req.script, req.op === 'enable'));
+    if (req.op === 'review') return mutate(async () => store.write(req.script, writeHeader((await store.read(req.script)).code, { review: `${req.verdict} ${req.note}` })));
+    if (req.op === 'version') {
+      if (req.new) {
+        const n = req.new;
+        return writes(async () => store.newVersion(req.script, n.code, n.note, n.by)).then(async (v) => (await apply().catch((e) => log('apply', e)), v));
+      }
+      if (req.use !== undefined) return mutate(() => store.useVersion(req.script, req.use!));
+      await store.read(req.script);
+      return store.versions(req.script);
     }
     if (req.op === 'status')
       return { browser: import.meta.env.FIREFOX ? 'firefox' : 'chrome', version: chrome.runtime.getManifest().version, userScriptsAvailable: await userScriptsAvailable() };

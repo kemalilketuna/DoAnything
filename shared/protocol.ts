@@ -51,7 +51,16 @@ export type ExtensionRequest =
   | { id: number; op: 'key'; tab: Tab; key: string }
   | { id: number; op: 'nav'; tab: Tab; url: string }
   | { id: number; op: 'wait'; tab: Tab; selector: string; ms?: number }
+  | { id: number; op: 'ls' }
+  | { id: number; op: 'cat'; script: string }
+  | { id: number; op: 'write'; script: string; code: string; files?: Record<string, string> } // files: its lib/ files; absent keeps the stored ones
+  | { id: number; op: 'rm'; script: string }
+  | { id: number; op: 'enable'; script: string }
+  | { id: number; op: 'disable'; script: string }
+  | { id: number; op: 'review'; script: string; verdict: string; note: string }
+  | { id: number; op: 'version'; script: string; new?: { code: string; note?: string; by?: string }; use?: number } // neither: list
   | { id: number; op: 'status' };
+export type LsEntry = { id: string; enabled: boolean; name: string; description: string };
 
 // Internal (browser driver -> extension), not in EXTENSION_OPS: `da` cannot send it.
 export type LocateRequest = { id: number; op: 'locate'; tab: Tab };
@@ -65,7 +74,7 @@ export const ACTION_OPS = ['click', 'type', 'key', 'nav', 'wait'] as const;
 export const DEVTOOLS_OPS = [...CDP_OPS, ...INSPECT_OPS, ...ACTION_OPS] as const;
 
 export const EXTENSION_OPS = [
-  'tabs', 'eval', 'open', 'close', ...DEVTOOLS_OPS, 'status',
+  'tabs', 'eval', 'open', 'close', ...DEVTOOLS_OPS, 'ls', 'cat', 'write', 'rm', 'enable', 'disable', 'review', 'version', 'status',
 ] as const satisfies readonly ExtensionRequest['op'][];
 // The other direction: every request op is in the list, or the host would refuse it as unknown.
 true satisfies [Exclude<ExtensionRequest['op'], (typeof EXTENSION_OPS)[number]>] extends [never] ? true : false;

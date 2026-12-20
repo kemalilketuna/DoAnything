@@ -252,6 +252,49 @@ test('a socket line with no end is cut off at MAX_FRAME, the host keeps serving'
   assert.ok(await sockAlive(endpoint.sockPath()));
 });
 
+test('da script commands are relayed to the extension with their lib files', { timeout: TEST_MS }, async () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'da-'));
+  const ask = async (args: string[], op: string, result: unknown) => {
+    const r = da(...args);
+    const q = await next((m) => m.op === op);
+    toHost({ id: q.id, ok: true, result });
+    return { q, r: await r };
+  };
+  try {
+    const withLib = code('n').replace('// ==/UserScript==', '// @require lib/x/a.js\n// ==/UserScript==');
+    fs.mkdirSync(path.join(d, 'lib', 'x'), { recursive: true });
+    fs.writeFileSync(path.join(d, 'lib', 'x', 'a.js'), 'A');
+    fs.writeFileSync(path.join(d, 's.user.js'), withLib);
+    fs.writeFileSync(path.join(d, 'plain.js'), code('n'));
+    const w = await ask(['write', 'k', path.join(d, 's.user.js')], 'write', null);
+    assert.deepEqual([w.q.script, w.q.code, w.q.files], ['k', withLib, { 'lib/x/a.js': 'A' }]);
+    assert.equal(w.r.code, 0);
+    assert.equal((await ask(['write', 'k', path.join(d, 'plain.js')], 'write', null)).q.files, undefined);
+    fs.rmSync(path.join(d, 'lib', 'x', 'a.js'));
+    const miss = await da('write', 'k', path.join(d, 's.user.js'));
+    assert.equal(miss.code, 1);
+    assert.match(miss.err, /@require lib\/x\/a\.js: .*a\.js is not a file/);
+    const ls = await ask(['ls'], 'ls', [{ id: 'k', enabled: false, name: 'n', description: '' }]);
+    assert.equal(ls.r.out, 'k\tdisabled\tn\n');
+    assert.equal((await ask(['cat', 'k'], 'cat', code('n'))).r.out, code('n'));
+    for (const op of ['enable', 'disable', 'rm']) assert.equal((await ask([op, 'k'], op, null)).q.script, 'k');
+    const rv = await ask(['review', 'k', 'safe', 'looks', 'fine'], 'review', null);
+    assert.deepEqual([rv.q.verdict, rv.q.note], ['safe', 'looks fine']);
+    const vl = await ask(['version', 'k'], 'version', { active: 2, list: [{ n: 1, at: '2026-01-01T00:00:00Z' }, { n: 2, at: '2026-01-02T00:00:00Z', by: 'me', note: 'x' }] });
+    assert.equal(vl.r.out, '  1\t2026-01-01\n* 2\t2026-01-02\tme\tx\n');
+    const vn = await ask(['version', 'k', 'new', path.join(d, 'plain.js'), 'a', 'note', '--by', 'me'], 'version', 3);
+    assert.deepEqual(vn.q.new, { code: code('n'), note: 'a note', by: 'me' });
+    assert.equal(vn.r.out, 'version 3\n');
+    assert.equal((await ask(['version', 'k', 'use', '1'], 'version', null)).q.use, 1);
+    fs.writeFileSync(path.join(d, 'big.js'), code('n') + '//' + 'x'.repeat(1_000_000));
+    const big = await da('write', 'k', path.join(d, 'big.js'));
+    assert.equal(big.code, 1);
+    assert.match(big.err, /one message to the browser can carry/);
+  } finally {
+    fs.rmSync(d, { recursive: true, force: true });
+  }
+});
+
 test('stdin close removes socket and exits', { timeout: TEST_MS }, async () => {
   const sock = endpoint.sockPath();
   if (process.platform === 'win32') assert.ok(await sockAlive(sock));
@@ -262,25 +305,6 @@ test('stdin close removes socket and exits', { timeout: TEST_MS }, async () => {
   else assert.ok(!fs.existsSync(sock));
   const r = await da('tabs');
   assert.match(r.err, /not connected to a browser: run "da doctor"/);
-});
-
-test('da file ops work without a host', { timeout: TEST_MS }, async () => {
-  process.env.DOANYTHING_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'da-'));
-  try {
-    const f = path.join(process.env.DOANYTHING_HOME, 'in.js');
-    fs.writeFileSync(f, code('n'));
-    assert.equal((await da('write', 'k', f)).code, 0);
-    assert.equal((await da('ls')).out, 'k\tenabled\tn\n');
-    assert.equal((await da('disable', 'k')).code, 0);
-    assert.equal((await da('ls')).out, 'k\tdisabled\tn\n');
-    assert.equal((await da('cat', 'k')).out, code('n'));
-    assert.equal((await da('rm', 'k')).code, 0);
-    const bad = await da('write', 'Bad', f);
-    assert.equal(bad.code, 1);
-    assert.match(bad.err, /invalid script id/);
-  } finally {
-    fs.rmSync(process.env.DOANYTHING_HOME, { recursive: true, force: true });
-  }
 });
 
 test('da net-diff compares two captures without a host', { timeout: TEST_MS }, async () => {
