@@ -1,6 +1,7 @@
 import { HOST_NAME } from '../../shared/constants.ts';
 import { runsHere } from '../../shared/matchPattern.ts';
 import { tabMatches } from '../../shared/page.ts';
+import { checkUrl, fetchChecked } from '../lib/assets.ts';
 import { readCapped } from '../lib/gmfetch.ts';
 import { handleActions } from '../lib/actions.ts';
 import { handleCdp, initCdp } from '../lib/cdp.ts';
@@ -404,10 +405,12 @@ export default defineBackground(() => {
       if (!src) continue;
       const { check, code } = src;
       try {
-        const r = await fetch(check, { credentials: 'omit', signal: AbortSignal.timeout(15_000) });
-        const v = r.ok && r.url.startsWith('https://') ? headerVersion(await readCapped(r, 200_000)) : '';
+        checkUrl(code); // a local or LAN address is skipped for this script only
+        const v = headerVersion(await readCapped(await fetchChecked(check), 200_000));
         if (v && isNewer(v, p.meta.version)) updates[s.id] = { version: v, url: code };
-      } catch {} // offline, moved: try again tomorrow
+      } catch (e) {
+        log('update', s.id, e); // offline, moved or refused: try again tomorrow
+      }
     }
     await writeUpdates(updates);
   }
