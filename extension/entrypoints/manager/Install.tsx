@@ -5,6 +5,7 @@ import { shownSites } from '../../../shared/matchPattern.ts';
 import type { ScriptInfo } from '../../../shared/registry.ts';
 import { added, blindUnsafeWindow, EXT_GRANTS, isLocalRequire, loadedUrls, LOCAL_GRANTS, parseHeader, slugify, UNSAFE_WINDOW_NOTE, writeHeader } from '../../../shared/userscript.ts';
 import type { Meta } from '../../../shared/userscript.ts';
+import { fetchInstallSource } from '../../lib/assets.ts';
 import { errMsg } from '../../../shared/error.ts';
 
 const MAX = 2 * 1024 * 1024;
@@ -40,13 +41,10 @@ export function Install({ url, scripts, canEdit, onInstalled }: Props) {
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     (async () => {
-      const u = new URL(url);
-      // Code fetched over plain http could be changed on the way.
-      if (u.protocol !== 'https:') throw new Error('Only https links can be installed.');
-      const r = await fetch(u, { credentials: 'omit' });
-      if (!r.url.startsWith('https://')) throw new Error('The link redirected to a page that is not https.');
-      if (!r.ok) throw new Error(`The link answered HTTP ${r.status}.`);
-      const code = await r.text();
+      // https only (plain http could be changed on the way), and never a local address, before or after redirects.
+      const code = await fetchInstallSource(url).catch((e) => {
+        throw new Error(`Cannot install from this link: ${errMsg(e)}`);
+      });
       if (code.length > MAX) throw new Error('The file is over 2 MB.');
       const p = parseHeader(code);
       if (!p.ok) throw new Error(`This is not a userscript DoAnything can run: ${p.error}.`);

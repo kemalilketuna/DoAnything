@@ -67,6 +67,16 @@ export async function fetchAsset(url: string, fetchImpl: typeof fetch = fetch): 
   return { mime: (r.headers.get('content-type') ?? 'application/octet-stream').split(';')[0]!.trim(), b64: toB64(buf) };
 }
 
+// The text of a script the install page was opened for. Redirects are followed (raw hosts and shorteners use them), but the
+// URL and the final URL must both pass checkUrl, so a page cannot make the extension read a local or LAN address.
+export async function fetchInstallSource(url: string, fetchImpl: typeof fetch = fetch): Promise<string> {
+  const u = checkUrl(url);
+  const r = await fetchImpl(u, { credentials: 'omit' });
+  if (r.url) checkUrl(r.url);
+  if (!r.ok) throw (await r.body?.cancel(), new Error(`The link answered HTTP ${r.status}.`));
+  return r.text();
+}
+
 // `onReady` fires when a download settles, so the caller can build its state again.
 export function makeAssets(kv: Kv, onReady: () => void, fetchImpl: typeof fetch = fetch) {
   const inflight = new Set<string>();

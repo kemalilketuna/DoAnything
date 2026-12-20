@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Kv } from '../../shared/store.ts';
-import { assetKey, checkSha, checkUrl, fetchAsset, makeAssets, wantedSha } from './assets.ts';
+import { assetKey, checkSha, checkUrl, fetchAsset, fetchInstallSource, makeAssets, wantedSha } from './assets.ts';
 
 const memKv = (): Kv & { m: Map<string, unknown> } => {
   const m = new Map<string, unknown>();
@@ -53,6 +53,17 @@ test('a redirect is refused, never followed', async () => {
   }) as unknown as typeof fetch;
   await assert.rejects(fetchAsset('https://cdn.example.org/a.js', redirecting), /cdn\.example\.org\/a\.js: redirects are refused.*final URL/);
   assert.equal(opts?.redirect, 'error');
+});
+
+test('install source: local address refused before and after redirects', async () => {
+  const calls: string[] = [];
+  await assert.rejects(fetchInstallSource('https://localhost/x.user.js', fakeFetch('x', calls)), /local/);
+  await assert.rejects(fetchInstallSource('http://cdn.example.org/x.user.js', fakeFetch('x', calls)), /not https/);
+  assert.deepEqual(calls, []);
+  const via = (to: string) => (async () => resp('x', to)) as unknown as typeof fetch;
+  await assert.rejects(fetchInstallSource('https://cdn.example.org/x.user.js', via('https://192.168.1.5/x.user.js')), /local/);
+  await assert.rejects(fetchInstallSource('https://cdn.example.org/x.user.js', via('http://cdn.example.org/x.user.js')), /not https/);
+  assert.equal(await fetchInstallSource('https://cdn.example.org/x.user.js', via('https://raw.example.org/x.user.js')), 'x');
 });
 
 test('withAssets: downloading, then cached, lib files in order', async () => {
