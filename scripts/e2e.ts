@@ -283,9 +283,9 @@ try {
     eq(await page.eval('window.__early'), true, 'style present in first inline head script (before DOMContentLoaded)');
   });
 
-  await check('4. no churn on identical push; 3 updates leave exactly one observer', async () => {
+  await check('4. no churn on a reconnect with identical state; 3 updates leave exactly one observer', async () => {
     const runs0 = await daJson(base, 'globalThis.__runs');
-    await reconnect(); // forces a resend + sync with identical state
+    await reconnect(); // reconnects the host link; the store and registrations are unchanged
     await sleep(1500);
     eq(await daJson(base, 'globalThis.__runs'), runs0, 'runs after identical resync');
     for (const rev of [2, 3, 4]) {
@@ -563,7 +563,7 @@ GM_download({ url: '/redir', name: 'e2e-redir.json', onload: () => (document.bod
     await mgr.eval(`(() => { const t = document.querySelector('textarea[aria-label="Script code"]'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, t.value + '// saved-from-ui\\n'); t.dispatchEvent(new Event('input', { bubbles: true })); })()`);
     await until('save enabled', async () => mgr.eval(`[...document.querySelectorAll('button')].find(b => b.textContent === 'Save' && !b.disabled) ? true : false`));
     await mgr.eval(`[...document.querySelectorAll('button')].find(b => b.textContent === 'Save').click()`);
-    await until('file written', async () => fs.readFileSync(path.join(home, '.doanything/scripts/e2e-ui.user.js'), 'utf8').includes('saved-from-ui'));
+    await until('saved in the store', async () => (await da('cat', 'e2e-ui')).includes('saved-from-ui'));
     const shot = async (url: string, out: string, w: number, h: number) => {
       const t = await cdp.open_(url);
       await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] }, t.sessionId);
