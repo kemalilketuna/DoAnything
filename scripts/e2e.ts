@@ -4,6 +4,7 @@ import { execFile, spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
+import https from 'node:https';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -161,6 +162,7 @@ throw new Error('boom-e2e');
 
 let chrome: ChildProcess | undefined;
 let server: http.Server | undefined;
+let tlsServer: https.Server | undefined;
 const slow = { started: 0, finished: 0, closedEarly: 0 };
 try {
   server = http.createServer((req, res) => {
@@ -199,6 +201,25 @@ try {
   await new Promise<void>((r) => server!.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/`;
 
+  // A self-signed https server for the install-from-a-link check: the install page takes https links only.
+  // Chrome trusts exactly this key (--ignore-certificate-errors-spki-list), nothing else.
+  await execP('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-days', '1', '-subj', '/CN=127.0.0.1', '-keyout', path.join(tmp, 'k.pem'), '-out', path.join(tmp, 'c.pem')]);
+  const certPem = fs.readFileSync(path.join(tmp, 'c.pem'));
+  const spki = crypto.createHash('sha256').update(new crypto.X509Certificate(certPem).publicKey.export({ type: 'spki', format: 'der' })).digest('base64');
+  const LINK = `// ==UserScript==
+// @name        e2e link
+// @match       http://127.0.0.1/*
+// @run-at      document-start
+// ==/UserScript==
+document.documentElement.dataset.fromLink = '1';
+`;
+  tlsServer = https.createServer({ key: fs.readFileSync(path.join(tmp, 'k.pem')), cert: certPem }, (req, res) => {
+    res.writeHead(200, { 'content-type': 'text/javascript', 'access-control-allow-origin': '*' });
+    res.end(LINK);
+  });
+  await new Promise<void>((r) => tlsServer!.listen(0, '127.0.0.1', r));
+  const linkUrl = `https://127.0.0.1:${(tlsServer.address() as { port: number }).port}/e2e-link.user.js`;
+
   const ext = path.join(repo, 'extension/.output/chrome-mv3');
   if (!fs.existsSync(path.join(ext, 'manifest.json'))) throw new Error('run `pnpm build` first');
   fs.mkdirSync(home);
@@ -212,7 +233,7 @@ try {
   const bin = await chromeBinary();
   chrome = spawn(
     bin,
-    [`--user-data-dir=${udd}`, `--load-extension=${ext}`, '--remote-debugging-port=0', '--no-first-run', '--no-default-browser-check', '--window-size=1200,800', 'about:blank'],
+    [`--user-data-dir=${udd}`, `--load-extension=${ext}`, `--ignore-certificate-errors-spki-list=${spki}`, '--remote-debugging-port=0', '--no-first-run', '--no-default-browser-check', '--window-size=1200,800', 'about:blank'],
     { stdio: 'ignore' },
   );
   const exited = new Promise<void>((r) => chrome!.on('exit', () => r()));
@@ -783,6 +804,46 @@ GM_download({ url: '/redir', name: 'e2e-redir.json', onload: () => (document.bod
     await da('rm', 'e2e-patch');
   });
 
+  await check('27b. install from a link with the host stopped; the script runs on a page', async () => {
+    // Chrome starts the host from this launcher: moved away, a reconnect finds no host. Only the pid this test started is stopped.
+    const launcher = path.join(dataDirIn(home), 'bin', 'host');
+    const pid = Number((await execP('lsof', ['-t', sock]).catch(() => ({ stdout: '' }))).stdout.split('\n')[0]);
+    if (!pid) throw new Error('could not find host pid via lsof');
+    fs.renameSync(launcher, launcher + '.off');
+    try {
+      process.kill(pid, 'SIGTERM');
+      await until('host stopped', async () => !(await status())?.connected);
+      const link = await cdp.open_(linkUrl); // the background opens the install page beside it
+      const targets = async () => ((await cdp.send('Target.getTargets')).targetInfos as { targetId: string; url: string }[]).filter((t) => t.url.includes('/manager.html#/install'));
+      const found = await until('install page opened', async () => (await targets())[0] ?? false);
+      const { sessionId } = await cdp.send('Target.attachToTarget', { targetId: found.targetId, flatten: true });
+      const btn = (label: string) => `[...document.querySelectorAll('button')].find(b => b.textContent === ${JSON.stringify(label)} && !b.disabled)`;
+      await until('install button', async () => cdp.evalIn(sessionId, `!!(${btn('Install and turn on')})`));
+      await cdp.evalIn(sessionId, `${btn('Install and turn on')}.click()`);
+      await until('stored', async () => mgr.eval(`chrome.storage.local.get('script:e2e-link').then(r => !!r['script:e2e-link']?.code)`));
+      eq((await status())?.connected, false, 'the host stayed down');
+      const p = await cdp.open_(base + 'other');
+      await until('runs on the page', async () => (await p.eval(`document.documentElement.dataset.fromLink`)) === '1');
+      await cdp.send('Target.closeTarget', { targetId: p.targetId });
+      await cdp.send('Target.closeTarget', { targetId: found.targetId });
+      await cdp.send('Target.closeTarget', { targetId: link.targetId });
+    } finally {
+      fs.renameSync(launcher + '.off', launcher);
+    }
+    await reconnect();
+    await until('host back', async () => (await status())?.connected, 30000);
+    await da('rm', 'e2e-link');
+  });
+
+  await check('27c. da write of the real youtube example stores its 4 lib files', async () => {
+    const f = path.join(repo, 'examples/youtube/youtube-download.user.js');
+    await da('write', 'e2e-yt', f);
+    eq(await da('cat', 'e2e-yt'), fs.readFileSync(f, 'utf8').trim(), 'da cat returns the example');
+    const files = (await mgr.eval(`chrome.storage.local.get('script:e2e-yt').then(r => Object.keys(r['script:e2e-yt'].files ?? {}).sort())`)) as string[];
+    eq(files, ['lib/youtube/mp4.js', 'lib/youtube/style.css', 'lib/youtube/ui.js', 'lib/youtube/visionos.js'], 'lib files in the store');
+    await da('rm', 'e2e-yt');
+  });
+
   await check('28. clean shutdown: host exits, socket removed', async () => {
     const pid = Number((await execP('lsof', ['-t', sock]).catch(() => ({ stdout: '' }))).stdout.split('\n')[0]);
     if (!pid) throw new Error('could not find host pid via lsof');
@@ -799,6 +860,7 @@ GM_download({ url: '/redir', name: 'e2e-redir.json', onload: () => (document.bod
 } finally {
   chrome?.kill('SIGKILL');
   server?.close();
+  tlsServer?.close();
   fs.rmSync(tmp, { recursive: true, force: true });
 }
 const failed = results.filter((r) => !r[1]).length;
