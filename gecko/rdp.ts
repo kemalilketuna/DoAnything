@@ -33,7 +33,7 @@ const frame = (o: object) => {
 
 /** Wraps a transport; `ready` resolves with the root `hello`. Use connectRdp for a real socket. */
 export function createRdp(t: Transport): { ready: Promise<Rdp>; fail(e: Error): void } {
-  let buf: Buffer = Buffer.alloc(0);
+  let chunks: Buffer[] = [], held = 0, need = 1; // held bytes; no parse is tried until `need` of them are there (linear copying)
   let err: Error | undefined;
   let hello: RdpPacket | undefined;
   let rdp!: Rdp;
@@ -71,16 +71,20 @@ export function createRdp(t: Transport): { ready: Promise<Rdp>; fail(e: Error): 
 
   t.ondata = (chunk) => {
     if (err) return;
-    buf = buf.length ? Buffer.concat([buf, chunk]) : chunk;
+    chunks.push(chunk);
+    held += chunk.length;
+    if (held < need) return;
+    let buf = chunks.length === 1 ? chunks[0]! : Buffer.concat(chunks);
     try {
       for (;;) {
+        need = 0;
         const i = buf.subarray(0, MAX_HEADER).indexOf(':');
-        if (i < 0) { if (buf.length >= MAX_HEADER) throw new Error('malformed RDP frame header'); return; }
+        if (i < 0) { if (buf.length >= MAX_HEADER) throw new Error('malformed RDP frame header'); break; }
         const head = buf.subarray(0, i).toString('latin1');
         if (!/^\d+$/.test(head)) throw new Error('malformed RDP frame header');
         const n = Number(head);
         if (n > MAX_FRAME) throw new Error(`RDP frame too large: ${n} bytes`);
-        if (buf.length < i + 1 + n) return; // bounded: at most MAX_FRAME + header is ever held
+        if (buf.length < i + 1 + n) { need = i + 1 + n; break; } // bounded: at most MAX_FRAME + header is ever held
         const body = buf.subarray(i + 1, i + 1 + n).toString('utf8');
         buf = buf.subarray(i + 1 + n);
         let p: RdpPacket;
@@ -88,6 +92,9 @@ export function createRdp(t: Transport): { ready: Promise<Rdp>; fail(e: Error): 
         if (!p || typeof p !== 'object' || Array.isArray(p)) throw new Error('malformed RDP frame body');
         dispatch(p);
       }
+      chunks = buf.length ? [buf] : [];
+      held = buf.length;
+      if (!(need > held)) need = held + 1;
     } catch (e) { fail(new Error(`${errMsg(e)} (${CLOSED})`)); } // CLOSED in the text makes the session drop this connection
   };
 

@@ -34,6 +34,15 @@ test('frames split across chunks and several in one chunk', async () => {
   push({});
 });
 
+test('a large frame in many small chunks is parsed once, when complete', async () => {
+  const { t, rdp } = await fake();
+  const got: number[] = [];
+  rdp.on('e', (p) => got.push(p.n.length));
+  const all = enc({ type: 'e', from: 'a', n: 'x'.repeat(200_000) });
+  for (let i = 0; i < all.length; i += 7) t.ondata!(all.subarray(i, i + 7));
+  assert.deepEqual(got, [200_000]);
+});
+
 test('one outstanding request per actor, replies in order; other actors run in parallel', async () => {
   const { rdp, sent, push } = await fake();
   const a1 = rdp.request('a', 'x'), a2 = rdp.request('a', 'y', { k: 1 }), b1 = rdp.request('b', 'z');
