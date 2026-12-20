@@ -77,6 +77,21 @@ test('watch: events of other actors are ignored; unwatch is oneway and drops the
   await g.shutdown();
 });
 
+test('watch: a flood of frame targets drops the new ones, never the top-level target', async () => {
+  const f = fake();
+  const g = createGecko(async () => f.rdp);
+  await run(g, 'watch');
+  await sleep(10);
+  for (let i = 0; i < 250; i++) f.emit({ from: 'w1', type: 'target-available-form', target: { actor: `frame${i}`, consoleActor: 'c' } });
+  const first = 'x.process9//windowGlobalTarget2';
+  f.emit({ from: first, type: 'resources-available-array', array: [['console-message', [{ arguments: ['late'], level: 'log', filename: 'http://h/', lineNumber: 4 }]]] });
+  f.emit({ from: 'frame249', type: 'resources-available-array', array: [['console-message', [{ arguments: ['dropped'], level: 'log', filename: 'http://h/', lineNumber: 5 }]]] });
+  const out = await run(g, 'console') as string;
+  assert.match(out, /late/);
+  assert.doesNotMatch(out, /dropped/);
+  await g.shutdown();
+});
+
 test('watch: the tab closing detaches', async () => {
   const f = fake();
   const g = createGecko(async () => f.rdp);

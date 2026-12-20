@@ -37,7 +37,7 @@ async function startWatch(g: Gecko, s: Tab): Promise<void> {
     const offs = [
       await g.on('target-available-form', (p) => {
         if (p.from !== actor || typeof p.target?.actor !== 'string') return;
-        if (targets.size >= TARGETS_MAX) targets.delete(targets.keys().next().value!);
+        if (targets.size >= TARGETS_MAX) return; // a page opening frames must not push the top-level target out: later ones are dropped
         targets.set(p.target.actor, p.target.threadActor);
       }),
       await g.on('target-destroyed-form', (p) => void (p.from === actor && targets.delete(p.target?.actor))),
