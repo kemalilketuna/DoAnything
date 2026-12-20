@@ -34,7 +34,7 @@ End-to-end runs are by hand for now:
 ## Rules
 
 - **Security wins over compatibility.** A Tampermonkey compat feature comes in only if it costs no security and little code. See [docs/DECISIONS.md](docs/DECISIONS.md) before changing how scripts, the host or the extension reach each other.
-- **Browser first, repo last** for userscripts that live in the repo (`examples/`): change the running copy (`da write`, `~/.doanything/lib/...`), test it in a real tab, then copy it into the repo.
+- **Browser first, repo last** for userscripts that live in the repo (`examples/`): change the running copy (`da cat <id>`, edit, `da write <id> <file>`; lib files sit next to it as `lib/<path>`), test it in a real tab, then copy it into the repo.
 - **Ops a browser cannot do fail with a clear error**, never a fake result.
 - **Every buffer has a limit**; nothing reads unbounded data from a page or the network.
 - **The skill and the CLI move together:** a new or renamed `da` command updates `skills/doanything/SKILL.md` (a test checks that every command it mentions exists).

@@ -8,7 +8,7 @@
 | `youtube-shorts-autoscroll.user.js` | Moves to the next Short when the current one ends instead of replaying it. |
 | `youtube-no-shorts.user.js` | Hides Shorts shelves, Shorts videos and the Shorts menu entry, and opens Shorts links as normal videos. |
 
-Install one with `da write <id> <file>`. The downloaders load files from `lib/youtube/`, so copy that folder first: `cp -R lib/youtube ~/.doanything/lib/`. Run only one downloader at a time, because both add a Download button.
+Install one from this folder with `da write <id> <file>` (for example `da write youtube-download youtube-download.user.js`). The downloaders load files from `lib/youtube/`, and `da write` sends them with the script. Run only one downloader at a time, because both add a Download button.
 
 ## Files
 

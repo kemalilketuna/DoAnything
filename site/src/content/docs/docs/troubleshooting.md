@@ -23,10 +23,11 @@ Start with `da doctor`. It checks every link, changes nothing, and prints one `F
 
 ## Other problems
 
-- **"DoAnything is not connected to a browser"** or any connection error: run `da doctor` and follow its `FIX:` lines.
+- **"DoAnything is not connected to a browser"** or any connection error: this is about `da` only. Scripts keep running in the browser without the host. Run `da doctor` and follow its `FIX:` lines.
 - **A script is written but does not apply:** "Allow User Scripts" is off in the extension's details. The popup shows the status.
 - **A script throws:** `da eval <tab> 'globalThis.__da?.errors'` lists errors of scripts in the page's world; scripts with extension grants log to `da console <tab>`.
 - **`da shot` fails:** it only captures the visible tab of a window.
+- **Scripts differ between browsers:** each browser keeps its own. Copy one: `da cat --browser chrome <id> | da write --browser zen <id> -`.
 - **Several browsers connected:** pass `--browser chrome|brave|edge|zen|firefox`, or set `DA_BROWSER`.
 - **"socket … is held by …" or "… is accessible to other users" on Zen or Firefox:** `da` only talks to a DevTools socket that is yours, in a folder only you can open, held by your browser. Fix the folder (`chmod 700 ~/.doanything`) or quit the other program. On Windows the message names a port instead: free it or pass `--port`.
 - **"coverage is not available in Firefox/Zen":** Firefox has no API for it; every other devtools command works.

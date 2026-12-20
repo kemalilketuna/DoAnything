@@ -23,9 +23,9 @@ When compatibility and security conflict, security wins. An operation DoAnything
 ## Requests and files
 
 - `GM_xmlhttpRequest` and `GM_download` reach only the page's own host and the hosts in `@connect`. Requests follow no redirect.
-- `@connect *` never covers localhost or private-network addresses. A request allowed only by `*` is made by the native host, which checks the address it actually connects to (a name that resolves to a private address is refused) and sends no cookies. List a host by name to get your cookies.
-- `@require lib/<path>` reads only from `~/.doanything/lib` (symlinks out of it are refused). It is refused on the install page and in any script with `@downloadURL` or `@updateURL`, so a script from a link cannot read those files.
-- Other `@require` and `@resource` are https only on every redirect hop, never local addresses, capped at 2 MB, downloaded once and pinned (`#sha256=` checked). Nothing is fetched for a script that is off.
+- `@connect *` never covers localhost or private-network addresses. A request allowed only by `*` needs the native host (without it the request fails with an error); the host checks the address it actually connects to (a name that resolves to a private address is refused) and sends no cookies. List a host by name to get your cookies.
+- `@require lib/<path>` reads only a file the script itself carries, stored with it in the extension. It is refused on the install page and in any script with `@downloadURL` or `@updateURL`, so a script from a link cannot bring files.
+- Other `@require` and `@resource` are https only on every redirect hop, never local addresses, capped at 2 MB, downloaded once by the extension and pinned (`#sha256=` checked). The extension checks the URL text only: it cannot see the address a name resolves to, so a name that points at a private address is not caught. Nothing is fetched for a script that is off.
 
 ## Scripts from a link
 

@@ -9,7 +9,7 @@
 - **Automate anything.** Auto-click, fill forms, skip, sort, download: write the automation you want, in plain JavaScript, for any site.
 - **Your agent sees what DevTools sees.** Network requests and HAR, the API calls behind a button, event listeners, page sources, coverage, console, the accessibility tree. It reads how the site works before it changes it, so the script works the first time.
 - **Any agent, your browser.** Claude Code, Codex, Cursor, OpenCode. Chrome, Brave, Edge, Zen or Firefox, with your own logins.
-- **Your scripts, your files.** Plain files in `~/.doanything/scripts`, versioned, optionally synced across your computers through a server you own. Tampermonkey scripts run too.
+- **Your scripts, your files.** Kept in your browser's extension, versioned, optionally synced across your computers through a server you own. Tampermonkey scripts run too.
 
 ## Install
 
@@ -19,9 +19,9 @@ Easiest: ask your coding agent to do it:
 Install DoAnything by following https://raw.githubusercontent.com/kemalilketuna/DoAnything/main/INSTALL.md
 ```
 
-It runs the steps and tells you which browser clicks are yours. Claude Code can also take the skill as a plugin: `/plugin install doanything --marketplace kemalilketuna/DoAnything` (it still needs `install.sh` for the `da` CLI and the extension).
+It runs the steps and tells you which browser clicks are yours. Claude Code can also take the skill as a plugin: `/plugin install doanything --marketplace kemalilketuna/DoAnything` (it still needs `install.sh` for the `da` CLI).
 
-By hand: requires Node 22.18+ and macOS, Linux, or Windows 10/11, with Chrome, Brave, Edge, Zen or Firefox. No git, pnpm or build.
+By hand: Node 22.18+ is needed only for `da` (the agent bridge), not to run scripts. Requires macOS, Linux, or Windows 10/11, with Chrome, Brave, Edge, Zen or Firefox. No git, pnpm or build.
 
 macOS / Linux:
 
@@ -41,6 +41,10 @@ Then load the extension in your browser (a few clicks, see [browser setup](https
 
 Update: rerun the one-liner, then reload the extension in Chrome, Brave or Edge.
 
+### Only want to run scripts
+
+No Node, no `da`. Download `doanything-<version>-chrome.zip` or the `.xpi` from the [latest release](https://github.com/kemalilketuna/DoAnything/releases/latest). Chrome, Brave, Edge: unzip it, open `chrome://extensions`, turn on Developer mode and choose Load unpacked. Zen, Firefox: open the `.xpi`. Open a link to a `.user.js` file and the extension offers to install it. Each browser keeps its own scripts.
+
 ## Uninstall
 
 ```sh
@@ -51,7 +55,7 @@ Update: rerun the one-liner, then reload the extension in Chrome, Brave or Edge.
 powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\.doanything\app\install.ps1" --uninstall
 ```
 
-Your scripts in `~/.doanything/scripts` are kept. Remove the extension in your browser.
+Scripts live in the extension, so removing the extension deletes them (turn on sync first to keep a copy). An old `~/.doanything/scripts` folder, if you had one, is left alone.
 
 ## Docs
 

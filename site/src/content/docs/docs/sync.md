@@ -15,17 +15,17 @@ pnpm --filter @doanything/server exec cf login  # once, a free Cloudflare accoun
 pnpm run sync:deploy                            # deploys the Worker, creates the database, makes a token
 ```
 
-`sync:deploy` writes the server URL and token to `~/.doanything/sync.json` (mode `0600`) and prints the URL. Rerunning it redeploys and keeps the token; `--rotate` makes a new one.
+`sync:deploy` writes the server URL and token to `~/.doanything/sync.json` (mode `0600`) and prints the URL. Rerunning it redeploys and keeps the token; `--rotate` makes a new one. Then run `da sync setup <url>` as below for each browser.
 
-## On every other computer
+## In every browser
 
-After `install.sh`:
+Sync runs in the extension, so each browser is set up on its own (a second browser on the same computer too). After `install.sh`, with that browser connected:
 
 ```sh
 da sync setup <url>      # paste the token from sync.json on the first computer when asked
 ```
 
-`da sync` syncs once and `da sync status` shows the last result. Once configured, the host also syncs on start, shortly after a local change, and every 60 seconds while the browser runs.
+With several browsers connected, add `--browser`. `da sync` syncs once and `da sync status` shows the last result. Once configured, the extension syncs shortly after a local change and every minute while the browser runs.
 
 ## What arrives turned off
 

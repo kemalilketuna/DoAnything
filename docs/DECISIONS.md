@@ -6,8 +6,8 @@ Only the decisions taken and why. The phase plans behind them are in git history
 
 ### Core (phase 1)
 - **The agent writes userscripts with no approval step.** They run right away in open tabs and on every later visit.
-- **The scripts directory is the single source of truth** (`~/.doanything/scripts`). `*.user.js` means enabled, `*.user.js.disabled` means disabled. The browser UI also writes through the host, so every change takes one path.
-- **The `da` CLI talks to a Node host over a unix socket (a named pipe on Windows), and the host talks to the extension over native messaging.** Before `da` sends a request the host proves it holds `host.key` from the data dir. There is no `externally_connectable`, no `web_accessible_resources` and no remote code.
+- **Scripts live in the extension (`chrome.storage.local`), and each browser has its own.** Running a script needs only the extension; the host (Node) is optional, the bridge for `da`. `da ls/cat/write/rm/enable/disable/version/review` are relayed to the extension, `--browser` picks one, and an agent copies between browsers with `da cat --browser a x | da write --browser b x -`. A script carries its own `lib/` files (`da write <id> <file>` sends `<dir>/lib/<path>` for each `@require lib/<path>`). The first time a browser connects it imports `~/.doanything/scripts` once; the disk is left untouched. Uninstalling the extension deletes its scripts (sync covers it; `da export` is a follow-up).
+- **The `da` CLI talks to a Node host over a unix socket (a named pipe on Windows), and the host talks to the extension over native messaging; this is only for `da` (agents), not for running scripts.** Before `da` sends a request the host proves it holds `host.key` from the data dir. There is no `externally_connectable`, no `web_accessible_resources` and no remote code.
 - **A wrapper `AbortController` runs each script.** Re-running a script aborts the old copy, so listeners do not pile up.
 - **Node runs `.ts` directly**, so the host and CLI need no build step. The extension uses WXT, React and Tailwind.
 
@@ -40,12 +40,14 @@ Only the decisions taken and why. The phase plans behind them are in git history
 - **CI runs the tests on Linux, macOS and Windows.**
 
 ### Sync
-- **The host syncs, not the extension.** Each user runs their own Cloudflare Worker + D1 (`server/`); there is no shared service.
+- **The extension syncs, not the host** (`da sync setup`, an alarm every minute), so each browser syncs its own scripts. Each user runs their own Cloudflare Worker + D1 (`server/`); there is no shared service.
 - **Writes are compare-and-swap by `rev`.** Only a tombstone deletes a local script. On a conflict the local edit is kept as a disabled `<id>-conflict` script.
 - **Cloudflare work uses the `cf` CLI**, not wrangler.
 
 ### Tampermonkey compatibility
 - **When compatibility and security conflict, security wins (aim for the sweet spot).** A compat feature is added only if it costs no security and little code: regex `@include`, `GM_addValueChangeListener`, xhr abort, `responseType: document`.
+- **@require and @resource downloads check the URL text only** (https, no literal local IP or intranet name). An extension cannot see the address a request resolves to, so the resolved-IP check the host makes is not possible there.
+- **`@connect *` GM requests need the host** (the extension cannot make them safely); without it they fail with a clear error.
 - **Skipped on purpose:** the `@connect` permission prompt, following redirects, streaming xhr, and downloads over 4 min.
 - **`unsafeWindow` is the page's window or says it is not, never silently something else.** A script whose grants reach the extension runs in its own world, and Chrome offers no safe way to read the page's variables from there (only the DOM is shared); moving the script into the page would put its token where the page can take it. So there `unsafeWindow` is the script's own window behind a Proxy that logs once per name when the script reads a name that is missing or sets one, and the install page and `da write` say so up front. It is not refused: many scripts grant it out of habit and only use the DOM. A task that needs both is two scripts talking through DOM events (skill). Open: Firefox may allow the real page window from its sandbox (`wrappedJSObject`); not tried, and it would make one script act differently per browser.
 

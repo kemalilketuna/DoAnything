@@ -2,7 +2,7 @@
 
 You are a coding agent (Claude Code, Codex, Cursor, OpenCode, ...) and the user asked you to install DoAnything. Do the steps below in order. Run every command yourself; only the browser clicks in step 3 need the user's hands. Do not stop after step 1: the install is done only when `da doctor` passes for the user's browser.
 
-DoAnything has three parts: the `da` CLI and a native host (installed by `install.sh`, or `install.ps1` on Windows), a browser extension, and a skill that teaches you to use `da`.
+DoAnything has three parts: the `da` CLI and a native host (installed by `install.sh`, or `install.ps1` on Windows; only for agents, the extension runs scripts without them), a browser extension, and a skill that teaches you to use `da`.
 
 ## 1. Check requirements
 
@@ -67,7 +67,7 @@ Every line for the user's browser must be `✓`. For each `✗` line run its `FI
 Tell the user:
 
 - It works now: they can ask you things like "on youtube.com hide the Shorts shelf". The skill loads in a new session of their agent, so they may need to restart it.
-- Scripts are files in `~/.doanything/scripts`; the extension's popup turns them on and off.
-- Update: rerun the install command, then reload the extension in the browser. Uninstall: `~/.doanything/app/install.sh --uninstall`, on Windows `powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\.doanything\app\install.ps1" --uninstall` (scripts are kept).
+- Scripts live in the browser's extension, each browser its own (`da ls`, `da cat`, `da write`); the popup turns them on and off.
+- Update: rerun the install command, then reload the extension in the browser. Uninstall: `~/.doanything/app/install.sh --uninstall`, on Windows `powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\.doanything\app\install.ps1" --uninstall` (scripts live in the extension and stay until it is removed).
 
 Do not set up sync (`pnpm run sync:deploy`) unless the user asks: it deploys a server to their Cloudflare account.

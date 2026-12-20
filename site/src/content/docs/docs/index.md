@@ -3,7 +3,7 @@ title: Getting started
 description: Install DoAnything with your coding agent, then ask it to change any site.
 ---
 
-DoAnything has three parts: the `da` CLI with a small native host, a browser extension, and a skill that teaches your coding agent to use `da`. Your agent inspects the live page in your own browser, writes a userscript, and the extension runs it right away and on every later visit.
+DoAnything has three parts: a browser extension, the `da` CLI with a small native host, and a skill that teaches your coding agent to use `da`. The extension stores and runs your scripts by itself; `da` and the host are how your agent reaches it. Your agent inspects the live page in your own browser, writes a userscript, and the extension runs it right away and on every later visit.
 
 ## Install with your agent
 
@@ -15,9 +15,13 @@ Install DoAnything by following https://raw.githubusercontent.com/kemalilketuna/
 
 The agent runs every command and tells you which browser clicks are yours. It is done when `da doctor` passes for your browser.
 
+## Only want to run scripts
+
+No Node and no `da`. Take `doanything-<version>-chrome.zip` or the `.xpi` from the [latest release](https://github.com/kemalilketuna/DoAnything/releases/latest). In Chrome, Brave or Edge, unzip it, open `chrome://extensions`, turn on Developer mode and choose Load unpacked. In Zen or Firefox, open the `.xpi`. Then open a link to a `.user.js` file and install it from the page that shows. Each browser keeps its own scripts.
+
 ## Install by hand
 
-Requires macOS, Linux or Windows 10/11, Node 22.18 or newer, and Chrome, Brave, Edge, Zen or Firefox. No git, pnpm or build:
+`da` needs Node; running scripts does not. Requires macOS, Linux or Windows 10/11, Node 22.18 or newer, and Chrome, Brave, Edge, Zen or Firefox. No git, pnpm or build:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/kemalilketuna/DoAnything/main/install.sh | sh
@@ -37,7 +41,7 @@ From a clone (`git clone https://github.com/kemalilketuna/DoAnything.git && cd D
 
 Options are passed through: `--user-data-dir <dir>` also registers the host for a custom Chrome profile dir, `--home <dir>` installs into another home. `NO_OPEN=1` (`$env:NO_OPEN = 1` in PowerShell) skips opening the browser and file manager.
 
-Claude Code can take the skill as a plugin instead (it still needs `install.sh` for `da` and the extension):
+Claude Code can take the skill as a plugin instead (it still needs `install.sh` for `da`):
 
 ```text
 /plugin install doanything --marketplace kemalilketuna/DoAnything
@@ -49,7 +53,7 @@ The installer ends by listing the browser steps left. Then connect your browser:
 
 Ask your agent, for example: "on youtube.com hide the Shorts shelf". The skill loads in a new session of your agent, so restart it once after installing.
 
-The skill (`skills/doanything/SKILL.md`) goes to `~/.claude/skills` and `~/.agents/skills`, which Claude Code, Codex, Cursor and OpenCode read. Scripts are plain files in `~/.doanything/scripts`. The extension's popup and manager page turn them on and off and edit them; `da disable <id>` or `da rm <id>` undoes one from the terminal.
+The skill (`skills/doanything/SKILL.md`) goes to `~/.claude/skills` and `~/.agents/skills`, which Claude Code, Codex, Cursor and OpenCode read. Scripts live in the browser's extension, each browser its own. The extension's popup and manager page turn them on and off and edit them; `da ls`, `da cat <id>` and `da write <id> <file>` do the same from the terminal, and `da disable <id>` or `da rm <id>` undoes one. With several browsers connected, pass `--browser`.
 
 ## For agents
 
@@ -62,4 +66,4 @@ These docs are also plain text, for an agent to read in one request:
 
 Update: rerun the install command (in a clone: `git pull && ./install.sh`, or `git pull` then `.\install.ps1` on Windows), then reload the extension in Chrome, Brave or Edge. Rerun it too after installing another browser: it registers the host only for browsers it finds.
 
-Uninstall: `~/.doanything/app/install.sh --uninstall` removes the launcher, host manifests, `da` link, skill copies and `~/.doanything/app`. On Windows, `powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\.doanything\app\install.ps1" --uninstall` also removes the HKCU registry entries, `.cmd` launchers, the `da.cmd` shim, Start Menu shortcuts, skill copies and `%USERPROFILE%\.doanything\app`. In a clone, run `./install.sh --uninstall` (`.\install.ps1 --uninstall` on Windows). Your scripts are kept. Remove the extension in the browser.
+Uninstall: `~/.doanything/app/install.sh --uninstall` removes the launcher, host manifests, `da` link, skill copies and `~/.doanything/app`. On Windows, `powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\.doanything\app\install.ps1" --uninstall` also removes the HKCU registry entries, `.cmd` launchers, the `da.cmd` shim, Start Menu shortcuts, skill copies and `%USERPROFILE%\.doanything\app`. In a clone, run `./install.sh --uninstall` (`.\install.ps1 --uninstall` on Windows). Remove the extension in the browser; its scripts go with it, so turn on [sync](/docs/sync/) first if you want a copy. An old `~/.doanything/scripts` folder is left alone.
