@@ -19,10 +19,17 @@ const SKEY = `extension:${FIREFOX_EXTENSION_ID}:doanything.locate`;
 // The extension leaves the nonce in the tab's session state (sessions.setTabValue), which page script cannot reach, so a
 // page can neither block nor see it. Chrome code reads it by browsing context; bcid is a number (finite), the key a constant.
 // Failures throw with chrome-side text only (no page data), so locate can show why nothing matched.
-const tabOf = (bcid: number) => `(() => { const el = BrowsingContext.get(${finite(bcid)})?.embedderElement; const t = el?.ownerGlobal?.gBrowser?.getTabForBrowser(el); if (!t) throw new Error('no browser tab for context ${finite(bcid)}'); return t; })()`;
-const SS = "ChromeUtils.importESModule('resource:///modules/sessionstore/SessionStore.sys.mjs').SessionStore";
-export const readNonce = (bcid: number) => `(() => { const t = ${tabOf(bcid)}; const v = ${SS}.getCustomTabValue(t, '${SKEY}'); if (!v) return undefined; const n = JSON.parse(v); return typeof n === 'string' ? n.slice(0, 256) : undefined; })()`;
-const clearNonce = (bcid: number) => `(() => { ${SS}.deleteCustomTabValue(${tabOf(bcid)}, '${SKEY}'); })()`;
+// The <browser> of the context: its embedder, else the browser in any window whose context or browserId it is.
+const tabOf = (bcid: number) => `(() => { const id = ${finite(bcid)}; const bc = BrowsingContext.get(id); let el = bc?.top?.embedderElement ?? bc?.embedderElement;
+  if (!el && typeof Services !== 'undefined') for (const w of Services.wm.getEnumerator('navigator:browser')) for (const b of w.gBrowser?.browsers ?? []) if (b.browsingContext?.id === id || (bc && b.browserId === bc.browserId)) el = b;
+  let t = el?.ownerGlobal?.gBrowser?.getTabForBrowser(el);
+  if (!t && typeof Services !== 'undefined') for (const w of Services.wm.getEnumerator(null)) for (const x of w.gBrowser?.tabs ?? []) if (x.linkedBrowser === el || x.linkedBrowser?.browsingContext?.id === id) t = x;
+  if (!t) throw new Error('no browser tab for context ' + id + (bc ? '' : ' (no context)') + (el ? ' (browser in ' + el.ownerGlobal?.location?.href + ', gBrowser ' + typeof el.ownerGlobal?.gBrowser + ')' : '')); return t; })()`;
+// SessionStore from the tab's window (a browser window has it as a global); the module import is the fallback.
+// Newer Firefox serves it from moz-src:///, older from resource:///modules/.
+const SS = (t: string) => `(${t}.ownerGlobal?.wrappedJSObject?.SessionStore ?? ${t}.ownerGlobal?.SessionStore ?? (() => { for (const u of ['moz-src:///browser/components/sessionstore/SessionStore.sys.mjs', 'resource:///modules/sessionstore/SessionStore.sys.mjs']) { try { return ChromeUtils.importESModule(u).SessionStore; } catch {} } throw new Error('SessionStore not found'); })())`;
+export const readNonce = (bcid: number) => `(() => { const t = ${tabOf(bcid)}; const v = ${SS('t')}.getCustomTabValue(t, '${SKEY}'); if (!v) return undefined; const n = JSON.parse(v); return typeof n === 'string' ? n.slice(0, 256) : undefined; })()`;
+const clearNonce = (bcid: number) => `(() => { const t = ${tabOf(bcid)}; ${SS('t')}.deleteCustomTabValue(t, '${SKEY}'); })()`;
 // the URL check stays: a descriptor must show the URL the extension saw (hash may change between the reads)
 const sameUrl = (a: unknown, b: string) => typeof a === 'string' && a.split('#')[0] === b.split('#')[0];
 const CLOSED = /connection closed/i;
