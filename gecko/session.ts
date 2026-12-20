@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { ONE_SHOT_MS, WATCH_MS } from '../shared/protocol.ts';
 import type { LocateResult } from '../shared/protocol.ts';
 import { APPS, type App } from './apps.ts';
@@ -189,11 +190,12 @@ export function createGecko(open: () => Promise<Rdp>) {
 }
 export type Gecko = ReturnType<typeof createGecko>;
 
-// A TCP port (Windows) is open to every local process, so without the recorded browser binary there is nothing to tell the browser from an impostor: refuse.
+// A TCP port (Windows) is open to every local process, so the holder is always checked; a browser started by hand has no
+// recorded binary, and the check only compares the program name, so the app's own .exe name stands in for it.
 export const targetError = (target: string | number, app: App, bin: string | undefined, listeners: typeof lsofListeners = lsofListeners): string | undefined => {
   const name = APPS[app].name;
   if (typeof target !== 'number') return checkSocket(target, statSock(target), bin ? sockHolders(target) : '', name, bin ?? '', []);
-  return bin ? checkListener(listeners(target), target, name, bin, []) : `${name} is not known to DoAnything, and a browser on a TCP port cannot be verified: start it with "da start ${app}" (a browser started by hand is not supported on Windows)`;
+  return checkListener(listeners(target), target, name, bin ?? path.win32.basename(APPS[app].win.bins[0]!.rel), []);
 };
 
 // What `da start` verified at launch, checked again at every connect: the listener is the browser, ours, and private.

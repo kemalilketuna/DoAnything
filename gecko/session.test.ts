@@ -114,9 +114,11 @@ test('evaluate gets a fresh target every time (a navigation can switch process)'
   await s.g.shutdown();
 });
 
-test('targetError on a TCP port (Windows): no recorded bin is refused without listing listeners', () => {
-  const spy = () => { throw new Error('listener lookup attempted'); };
-  assert.match(targetError(6000, 'zen', undefined, spy) ?? '', /da start zen/);
+test('targetError on a TCP port (Windows): a browser started by hand (no recorded bin) is still checked by its .exe name', () => {
+  const held = (cmd: string) => () => `p9\nc${cmd}\nu${process.getuid?.() ?? 0}\nn127.0.0.1:6000\n`;
+  assert.equal(targetError(6000, 'zen', undefined, held('zen.exe')), undefined);
+  assert.match(targetError(6000, 'zen', undefined, held('evil.exe')) ?? '', /held by "evil.exe".*not Zen/);
+  assert.match(targetError(6000, 'zen', undefined, () => '') ?? '', /cannot tell which process/);
 });
 
 test('targetError on a TCP port: with a bin the listener check still runs', () => {
