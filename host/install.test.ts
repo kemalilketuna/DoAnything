@@ -50,7 +50,7 @@ test('install, idempotent, uninstall', () => {
       fs.readFileSync(launcher, 'utf8'),
       new RegExp(`^#!/bin/sh\\nexport DOANYTHING_HOME="${path.join(home, '.doanything')}"\\nexec "${nodeBin}" ".*/host/host.ts"\\n$`),
     );
-    assert.equal(mode(path.join(home, '.doanything/scripts')), 0o700);
+    assert.equal(mode(path.join(home, '.doanything')), 0o700);
     for (const d of [chrome, udd]) {
       const m = JSON.parse(fs.readFileSync(path.join(d, 'NativeMessagingHosts', `${HOST_NAME}.json`), 'utf8'));
       assert.deepEqual(m.allowed_origins, [`chrome-extension://${EXTENSION_ID}/`]);
@@ -74,6 +74,7 @@ test('install, idempotent, uninstall', () => {
   // The old Codex block is gone, the user's rules stay.
   assert.equal(fs.readFileSync(path.join(home, '.codex/AGENTS.md'), 'utf8'), 'my rules\n');
 
+  fs.mkdirSync(path.join(home, '.doanything/scripts'), { recursive: true });
   fs.writeFileSync(path.join(home, '.doanything/scripts/a.user.js'), 'x');
   assert.equal(run(home, '--user-data-dir', udd, '--uninstall').status, 0);
   assert.ok(!fs.existsSync(launcher));
@@ -276,6 +277,7 @@ test('win32 (mock registry): Chrome, Edge, Zen install, idempotent, uninstall', 
   assert.ok(shortcuts[0]!.out.endsWith('Start Menu\\Programs\\Zen (DoAnything).lnk'));
 
   // Uninstall removes registry keys, launchers, manifests, shims, shortcut, keeps scripts/
+  fs.mkdirSync(path.join(home, '.doanything', 'scripts'), { recursive: true });
   fs.writeFileSync(path.join(home, '.doanything', 'scripts', 'keep.user.js'), 'x');
   remove(opts);
   assert.deepEqual(reg.dump(), {});

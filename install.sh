@@ -29,7 +29,7 @@ verify() {
 }
 
 # Piped from curl (not a real file next to a checkout): fetch the latest release's source into $APP and run its install.sh.
-# Replaced on every run, so the host and the unpacked extension keep one stable path; scripts live in ~/.doanything/scripts.
+# Replaced on every run, so the host and the unpacked extension keep one stable path; scripts live in the browser's extension.
 if [ ! -f "$0" ] || [ ! -f "$(dirname "$0")/extension/package.json" ]; then
   [ -n "$HASH" ] || die "sha256sum or shasum is required to verify the download"
   TAG=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "$REPO_URL/releases/latest") || die "cannot reach $REPO_URL"

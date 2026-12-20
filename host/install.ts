@@ -255,9 +255,9 @@ export function install(opts: InstallOptions): void {
     for (const a of c.geckoApps) makeLauncher(a);
   };
 
-  fs.mkdirSync(fsPath(c.p.join(c.dataDir, 'scripts')), { recursive: true, mode: 0o700 });
+  fs.mkdirSync(fsPath(c.dataDir), { recursive: true, mode: 0o700 });
   fs.mkdirSync(fsPath(c.binDir), { recursive: true, mode: 0o700 });
-  for (const d of [c.dataDir, c.p.join(c.dataDir, 'scripts'), c.binDir]) chmodIfPosix(fsPath(d), 0o700, c.platform);
+  for (const d of [c.dataDir, c.binDir]) chmodIfPosix(fsPath(d), 0o700, c.platform);
   // The real OS decides (the win32 tests on macOS simulate paths only).
   assertPrivateHome(fsPath(c.dataDir));
 
@@ -411,7 +411,7 @@ export function remove(opts: InstallOptions): void {
 
   for (const d of [c.claudeSkill, c.agentsSkill]) fs.rmSync(fsPath(d), { recursive: true, force: true });
   dropAgentsBlock(c.agentsMd);
-  c.log(`uninstalled (scripts kept in ${c.p.join(c.dataDir, 'scripts')})`);
+  c.log(`uninstalled (${c.dataDir} is kept; scripts live in the browser extension, remove it there)`);
 }
 
 function runCli(): void {
