@@ -138,3 +138,12 @@ test('targetError on a TCP port: with a bin the listener check still runs', () =
   assert.equal(asked, 1);
   assert.ok(e); // empty listener table: nothing holds the port
 });
+
+test('locate: an extension from v0.3.4 (nonce in the page, no session value) still matches, and its page symbol is deleted', async () => {
+  const a: FakeTab = { actor: 'a', url: 'http://a/', browsingContextID: 90, page: { [LOC]: 'old' } };
+  const s = setup([a, T('b')]);
+  const l = await s.g.locate(5, ask(5, 'old'));
+  assert.equal(l.desc, 'a');
+  assert.equal((s.f.ctxOf(a) as any)[LOC], undefined);
+  await s.g.shutdown();
+});

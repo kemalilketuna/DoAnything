@@ -4,7 +4,7 @@ import { ONE_SHOT_MS, WATCH_MS } from '../shared/protocol.ts';
 import type { LocateResult } from '../shared/protocol.ts';
 import { APPS, type App } from './apps.ts';
 import { readConfig, targetFor } from './config.ts';
-import { chromeConsole, evalIn, finite, EVAL_MS } from './eval.ts';
+import { chromeConsole, evalIn, evalRaw, evalString, finite, EVAL_MS } from './eval.ts';
 import { checkListener, checkSocket, sockHolders, lsofListeners, statSock } from './listener.ts';
 import { connectRdp, RdpRefused, type Rdp, type RdpPacket } from './rdp.ts';
 import { errMsg } from '../shared/error.ts';
@@ -28,6 +28,7 @@ const tabOf = (bcid: number) => `(() => { const id = ${finite(bcid)}; const bc =
 // SessionStore from the tab's window (a browser window has it as a global); the module import is the fallback.
 // Newer Firefox serves it from moz-src:///, older from resource:///modules/.
 const SS = (t: string) => `(${t}.ownerGlobal?.wrappedJSObject?.SessionStore ?? ${t}.ownerGlobal?.SessionStore ?? (() => { for (const u of ['moz-src:///browser/components/sessionstore/SessionStore.sys.mjs', 'resource:///modules/sessionstore/SessionStore.sys.mjs']) { try { return ChromeUtils.importESModule(u).SessionStore; } catch {} } throw new Error('SessionStore not found'); })())`;
+const OLD_EXPR = "globalThis[Symbol.for('doanything.locate')]"; // where v0.3.4 extensions put the nonce
 export const readNonce = (bcid: number) => `(() => { const t = ${tabOf(bcid)}; const v = ${SS('t')}.getCustomTabValue(t, '${SKEY}'); if (!v) return undefined; const n = JSON.parse(v); return typeof n === 'string' ? n.slice(0, 256) : undefined; })()`;
 const clearNonce = (bcid: number) => `(() => { const t = ${tabOf(bcid)}; ${SS('t')}.deleteCustomTabValue(t, '${SKEY}'); })()`;
 // the URL check stays: a descriptor must show the URL the extension saw (hash may change between the reads)
@@ -185,8 +186,17 @@ export function createGecko(open: () => Promise<Rdp>) {
     const cands = (Array.isArray(all) ? all : []).filter((t: any) => typeof t?.actor === 'string' && !t.isZombieTab && sameUrl(t.url, r.url));
     // a tab with no value (or no browser tab) never matches; a dead connection does surface
     const why = new Set<string>();
+    const old = new Set<string>(); // matched through the page (old extension)
     const has = async (t: any) => {
-      try { return (await chrome(readNonce(t.browsingContextID), 3000)) === r.nonce; } catch (e) { if (CLOSED.test(errMsg(e))) throw e; why.add(errMsg(e).slice(0, 200)); return false; }
+      try {
+        const v = await chrome(readNonce(t.browsingContextID), 3000);
+        // shortcut: an extension from v0.3.4 or older still puts the nonce in the page; read that only when the session
+        // value is missing (a current extension never writes the page one, so a page cannot block it). Drop after the next release.
+        if (v !== undefined) return v === r.nonce;
+        const ok = (await use(async (c) => evalString(c, await pageConsole(t.actor), OLD_EXPR, 3000, 256))) === r.nonce;
+        if (ok) old.add(t.actor);
+        return ok;
+      } catch (e) { if (CLOSED.test(errMsg(e))) throw e; why.add(errMsg(e).slice(0, 200)); return false; }
     };
     let hit = cands.find((t: any) => t.actor === cache.get(r.tabId));
     if (hit && !(await has(hit))) hit = undefined;
@@ -198,6 +208,7 @@ export function createGecko(open: () => Promise<Rdp>) {
     }
     cache.set(r.tabId, hit.actor);
     await chrome(clearNonce(hit.browsingContextID), 3000).catch(() => {});
+    if (old.has(hit.actor)) await use(async (c) => evalRaw(c, await pageConsole(hit.actor), `delete ${OLD_EXPR}`, 3000)).catch(() => {});
     return { ...r, desc: hit.actor, bcid: hit.browsingContextID };
   }
 
