@@ -42,6 +42,7 @@ Only the decisions taken and why. The phase plans behind them are in git history
 ### Sync
 - **The extension syncs, not the host** (`da sync setup`, an alarm every minute), so each browser syncs its own scripts. Each user runs their own Cloudflare Worker + D1 (`server/`); there is no shared service.
 - **Writes are compare-and-swap by `rev`.** Only a tombstone deletes a local script. On a conflict the local edit is kept as a disabled `<id>-conflict` script.
+- **A pull must not gain power.** A new script, any code change to an enabled script, or a wider header (including `@updateURL`/`@downloadURL`) lands off, listed by `da sync status` until the user turns it on; a pull never turns on a script the user switched off. Your own push is recorded as synced, so it never comes back gated.
 - **Cloudflare work uses the `cf` CLI**, not wrangler.
 
 ### Tampermonkey compatibility

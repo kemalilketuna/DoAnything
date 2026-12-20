@@ -94,14 +94,17 @@ export function makeSync({ kv, store, fetchFn = (...a) => fetch(...a), timeoutMs
       // A pull must not silently gain power: a new script, or an edit that widens scope, lands off and is listed (da sync status).
       const takeRemote = async (id: string, r: Remote | null | undefined, l?: Local) => {
         if (r && !r.deleted) {
-          const code = writeHeader(r.code, { review: '' }); // the author cannot mark their own script safe
+          const pulled = writeHeader(r.code, { review: '' }); // the author cannot mark their own script safe
+          const codeChanged = !!l && writeHeader(l.code, { review: '' }) !== pulled; // compared without @review, so a review-only difference is no change
+          const code = l && !codeChanged ? l.code : pulled; // unchanged code keeps the user's own @review
           const prev = base[id]?.gated && l && !l.enabled ? base[id]!.gated! : []; // still waiting for the user: a later pull must not turn it on
           const editedOff = !prev.length && !!l && !l.enabled && code !== l.code; // an edit must not turn on what the user switched off
           const why = [...new Set([...prev, ...(l ? widensCode(l.code, code) : ['new script']), ...(editedOff ? ['edited while off'] : [])])];
-          const enabled = !!r.enabled && !why.length;
+          if (!why.length && l?.enabled && codeChanged) why.push('code changed'); // new code must not run unseen, even without wider scope
+          const enabled = !!r.enabled && !why.length && (!l || l.enabled); // a pull never turns on what the user switched off
           await store.write(id, code, !enabled); // never on for a moment
           await store.setEnabled(id, enabled);
-          base[id] = { rev: r.rev, hash: await hashOf({ code, enabled }), ...(!enabled && (r.enabled || prev.length || !l || editedOff) ? { gated: why } : {}) }; // base = what we wrote, so the next sync does not push it back
+          base[id] = { rev: r.rev, hash: await hashOf({ code, enabled }), ...(!enabled && why.length && (r.enabled || prev.length || !l || editedOff) ? { gated: why } : {}) }; // base = what we wrote, so the next sync does not push it back
         } else {
           await store.remove(id);
           await record(id, r);

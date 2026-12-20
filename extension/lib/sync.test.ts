@@ -266,7 +266,7 @@ test('pull gate: a new script lands off and is listed', async () => {
   assert.deepEqual(await b.gated(), []);
 });
 
-test('pull gate: same-scope edit keeps enabled, widening edit lands off with reasons', async () => {
+test('pull gate: a code-only edit of an enabled script lands off as "code changed"; a widening edit lists its reasons', async () => {
   const s = fakeServer([{ ...R('v1', 1), id: 'a' }]);
   const b = await browser(s.fetchFn);
   await b.sync.run(); // new: off
@@ -274,8 +274,12 @@ test('pull gate: same-scope edit keeps enabled, widening edit lands off with rea
   await b.sync.run(); // pushes the enabled flip
   s.db.set('a', { ...R('v2', 3), id: 'a' }); // name only
   await b.sync.run();
-  assert.deepEqual([(await b.st.read('a')).code, (await b.st.read('a')).enabled], [code('v2'), true]);
-  s.db.set('a', { ...R('v3', 4), id: 'a', code: withHeader('// @grant GM_xmlhttpRequest\n// @connect *\n') });
+  assert.deepEqual([(await b.st.read('a')).code, (await b.st.read('a')).enabled], [code('v2'), false]);
+  assert.deepEqual(await b.gated(), [{ id: 'a', reasons: ['code changed'] }]);
+  await b.st.setEnabled('a', true); // user approves
+  await b.sync.run();
+  assert.deepEqual(await b.gated(), []);
+  s.db.set('a', { ...R('v3', 5), id: 'a', code: withHeader('// @grant GM_xmlhttpRequest\n// @connect *\n') });
   const r = await b.sync.run();
   assert.deepEqual(r.errors, []);
   assert.equal((await b.st.read('a')).enabled, false);
@@ -319,7 +323,40 @@ test('pull gate: a gated script stays off on later pulls until the user enables 
   assert.deepEqual(await b.gated(), []);
   s.db.set('a', { ...R('v5', 6), id: 'a', code: withHeader('// @grant GM_setValue\n', 'z') });
   await b.sync.run();
-  assert.equal((await b.st.read('a')).enabled, true);
+  assert.equal((await b.st.read('a')).enabled, false); // approved once, the next code edit is gated again
+  assert.deepEqual(await b.gated(), [{ id: 'a', reasons: ['code changed'] }]);
+});
+
+test('pull gate: a pull cannot re-enable a script the user turned off', async () => {
+  const s = fakeServer([{ ...R('v1', 1), id: 'a' }]);
+  const b = await browser(s.fetchFn);
+  await b.sync.run();
+  await b.st.setEnabled('a', true);
+  await b.sync.run();
+  await b.st.setEnabled('a', false);
+  await b.sync.run(); // pushes the off
+  const rev = s.db.get('a')!.rev;
+  s.db.set('a', { ...R('v1', rev + 1, true), id: 'a' }); // another browser turned it on, same code
+  await b.sync.run();
+  assert.equal((await b.st.read('a')).enabled, false);
+  assert.deepEqual(await b.gated(), []); // the user's own choice, nothing to approve
+  assert.deepEqual(await b.sync.run(), none);
+});
+
+test('pull gate: own push comes back as nothing, and a review-only difference is no code change', async () => {
+  const s = fakeServer([{ ...R('v1', 1), id: 'a' }]);
+  const b = await browser(s.fetchFn);
+  await b.sync.run();
+  await b.st.setEnabled('a', true);
+  const reviewed = withHeader('// @review safe fine\n', 'v1');
+  await b.st.write('a', reviewed, false);
+  assert.equal((await b.sync.run()).pushed, 1);
+  assert.deepEqual(await b.sync.run(), none); // not pulled back, not gated
+  assert.deepEqual([(await b.st.read('a')).enabled, await b.gated()], [true, []]);
+  const rev = s.db.get('a')!.rev;
+  s.db.set('a', { ...s.db.get('a')!, code: code('v1'), rev: rev + 1 }); // another browser pushed the same code without the review
+  await b.sync.run();
+  assert.deepEqual([(await b.st.read('a')).code, (await b.st.read('a')).enabled, await b.gated()], [reviewed, true, []]);
 });
 
 test('pull gate: a new script pulled disabled stays gated when the remote later enables it', async () => {
@@ -333,7 +370,7 @@ test('pull gate: a new script pulled disabled stays gated when the remote later 
   assert.equal((await b.gated()).length, 1);
   await b.st.setEnabled('a', true);
   await b.sync.run();
-  s.db.set('a', { ...R('v2', 4, true), id: 'a' });
+  s.db.set('a', { ...R('v1', 4, true), id: 'a' }); // nothing changed but the rev
   await b.sync.run();
   assert.equal((await b.st.read('a')).enabled, true);
 });
@@ -368,6 +405,9 @@ test('two browsers: create, edit, disable, concurrent edit, delete', async () =>
   await B2.st.write('x', code('v2-from-B'));
   await B2.sync.run(); await A.sync.run();
   assert.match((await A.st.read('x')).code, /v2-from-B/);
+  assert.equal((await A.st.read('x')).enabled, false); // new code from the server waits for approval
+  await on(A, 'x');
+  await A.sync.run(); await B2.sync.run();
 
   await A.st.setEnabled('x', false);
   await A.sync.run(); await B2.sync.run();
