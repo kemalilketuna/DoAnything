@@ -20,6 +20,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # tags and history, for the release notes
+
+      # First step after checkout: nothing below (build, AMO signing, publish) runs for a tag that is not on main.
+      # Limit: a tag's own branch can edit this file, so also protect tags / gate the secrets on GitHub (see docs).
+      - name: Tagged commit is on main
+        run: |
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::$GITHUB_REF_NAME ($GITHUB_SHA) is not an ancestor of origin/main; release tags must be created on main"; exit 1; }
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1; third-party, pinned since this job holds the AMO keys
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
