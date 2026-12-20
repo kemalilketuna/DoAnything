@@ -15,7 +15,7 @@ import { check, eq, results, sleep, until } from './harness.ts';
 
 const repo = path.resolve(import.meta.dirname, '..');
 const cache = path.join(os.homedir(), '.cache', 'doanything-e2e');
-const shots = '/tmp';
+const shots = fs.mkdtempSync('/tmp/da-shots-'); // outlives the run (tmp is removed); mkdtemp is private, not a fixed path
 const tmp = fs.mkdtempSync('/tmp/da-');
 const home = path.join(tmp, 'h');
 const udd = path.join(tmp, 'u');
@@ -77,7 +77,7 @@ async function chromeBinary(): Promise<string> {
   };
   const found = find();
   if (found) return found;
-  await execP('npx', ['-y', '@puppeteer/browsers', 'install', 'chrome@stable', '--path', cache], { timeout: 600000 });
+  await execP('npx', ['-y', '@puppeteer/browsers@3.3.3', 'install', 'chrome@stable', '--path', cache], { timeout: 600000 });
   return find() ?? (() => { throw new Error('Chrome for Testing not found'); })();
 }
 
