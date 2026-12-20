@@ -12,6 +12,9 @@ import { HOST_NAME } from '../shared/constants.ts';
 import { dataDirIn } from '../shared/home.ts';
 import { APPS } from '../gecko/apps.ts';
 import { geckoManifestDir } from '../host/layout.ts';
+import { click } from '../gecko/input.ts';
+import { connectRdp } from '../gecko/rdp.ts';
+import { createGecko, type Tab } from '../gecko/session.ts';
 import { check, eq, results, until } from './harness.ts';
 
 const repo = path.resolve(import.meta.dirname, '..');
@@ -172,8 +175,17 @@ try {
 
   let T2 = '';
   await check('0. a trusted click on "Grant permissions" grants it', async () => {
-    const mgr = idOf(await until('manager tab', async () => (await da('tabs')).split('\n').find((l) => l.includes('manager.html')), 30000));
-    await until('Grant button clicked', async () => (await da('click', mgr, '#grant-permissions').then(() => true, () => false)), 30000);
+    // `da click` cannot find the extension's own moz-extension:// page (it locates tabs by a nonce set in the page), so the
+    // trusted click goes straight over RDP, through the same code `da click` uses.
+    await until('manager tab', async () => (await da('tabs')).split('\n').find((l) => l.includes('manager.html')), 30000);
+    const g = createGecko(() => connectRdp(path.join(dataDir, 'gecko-zen.sock')));
+    try {
+      const { tabs } = await g.request('root', 'listTabs');
+      const m = tabs.find((t: any) => String(t.url).includes('manager.html'));
+      if (!m) throw new Error('manager tab not found over RDP');
+      const mt = { tabId: -1, desc: m.actor, bcid: m.browsingContextID, procs: new Map(), watching: false, targets: new Map() } as unknown as Tab;
+      await until('Grant button clicked', async () => (await click(g, mt, '#grant-permissions').then(() => true, () => false)), 30000);
+    } finally { await g.shutdown(); }
     T2 = idOf(await da('open', base)); // opened after the click, so the manager tab stayed in front for it
     await until('T2 loaded', async () => (await tabLine(base))?.includes('DA Test'));
     await until('eval works after the grant', async () => (await da('eval', T2, '1+1')) === '2', 30000);
