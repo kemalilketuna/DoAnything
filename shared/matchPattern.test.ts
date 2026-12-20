@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { runsHere, matchPattern as m } from './matchPattern.ts';
+import { runsHere, noRegexes, matchPattern as m } from './matchPattern.ts';
 
 test('all_urls', () => {
   assert.ok(m('<all_urls>', 'https://a.com/x'));
@@ -126,4 +126,14 @@ test('a pattern port must match; no port matches any port', () => {
   assert.ok(m('https://bank.com:443/*', 'https://bank.com/a'));
   assert.ok(m('https://bank.com:*/*', 'https://bank.com:1234/a'));
   assert.ok(m('https://bank.com/*', 'https://bank.com:8443/a'));
+});
+
+test('noRegexes: a catastrophic regex never runs in runsHere/runsOn', () => {
+  const evil = '/^(.*)*(.*)*(.*)*(.*)*(.*)*(.*)*(.*)*(.*)*Z/';
+  const s = { matches: ['*://a.com/*'], excludeMatches: [], anyOf: true, includeRegexes: [evil], excludeRegexes: [evil] };
+  const url = 'https://a.com/' + 'a'.repeat(40);
+  const t = Date.now();
+  assert.equal(runsHere(noRegexes(s), url), true);
+  assert.equal(runsOn(noRegexes(s), '*://a.com/*'), true);
+  assert.ok(Date.now() - t < 500);
 });

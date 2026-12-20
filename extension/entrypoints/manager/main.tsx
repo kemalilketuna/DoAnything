@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import '~/assets/tailwind.css';
 import { send, useStatus, useUpdates } from '~/components/api';
 import { Brand, Button, Connection, ErrorBadge, Icon, ICON, Problems, ReviewChip, Sites, SiteIcon, ThemeToggle, Toggle } from '~/components/ui';
-import { isEverySite, isValidPattern, runsOn, shownSites, siteLabel, toPattern } from '../../../shared/matchPattern.ts';
+import { isEverySite, isValidPattern, noRegexes, runsOn, shownSites, siteLabel, toPattern } from '../../../shared/matchPattern.ts';
 import type { ScriptInfo } from '../../../shared/registry.ts';
 import { SITE_URL } from '../../../shared/constants.ts';
 import { headerVersion, isNewer, readSites, writeHeader } from '../../../shared/userscript.ts';
@@ -190,7 +190,7 @@ function ScriptList({ scripts, canEdit, toggle, q }: { scripts: ScriptInfo[]; ca
   const updates = useUpdates();
   const needle = query.trim().toLowerCase();
   const site = needle.includes('.') ? toPattern(needle) : null;
-  const shown = needle ? scripts.filter((s) => s.name.toLowerCase().includes(needle) || s.description?.toLowerCase().includes(needle) || s.id.includes(needle) || (site && runsOn(shownSites(s), site))) : scripts;
+  const shown = needle ? scripts.filter((s) => s.name.toLowerCase().includes(needle) || s.description?.toLowerCase().includes(needle) || s.id.includes(needle) || (site && runsOn(noRegexes(shownSites(s)), site))) : scripts;
   const filter = (v: string) => {
     setQuery(v);
     history.replaceState(null, '', href(v ? '?q=' + encodeURIComponent(v) : ''));
@@ -270,7 +270,7 @@ function SiteList({ scripts, canEdit, toggle, skip }: { scripts: ScriptInfo[]; c
   for (const s of scripts) for (const m of shownSites(s).matches.filter(isValidPattern)) if (!bySite.has(siteLabel(m))) bySite.set(siteLabel(m), m);
   const rows = [...bySite]
     .sort(([a, pa], [b, pb]) => +isEverySite(pb) - +isEverySite(pa) || a.localeCompare(b))
-    .map(([label, p]) => ({ label, p, list: scripts.filter((s) => (isEverySite(p) ? shownSites(s).matches.some(isEverySite) : runsOn(shownSites(s), p))) }));
+    .map(([label, p]) => ({ label, p, list: scripts.filter((s) => (isEverySite(p) ? shownSites(s).matches.some(isEverySite) : runsOn(noRegexes(shownSites(s)), p))) }));
 
   return (
     <section aria-labelledby="sites-h" className="flex flex-col gap-4">

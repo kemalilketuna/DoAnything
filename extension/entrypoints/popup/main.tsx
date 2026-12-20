@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import '~/assets/tailwind.css';
 import { request, send, useStatus } from '~/components/api';
 import { Brand, Button, Connection, ErrorBadge, Icon, ICON, Problems, Sites, ThemeToggle, Toggle } from '~/components/ui';
-import { runsHere, shownSites } from '../../../shared/matchPattern.ts';
+import { noRegexes, runsHere, shownSites } from '../../../shared/matchPattern.ts';
 import type { ScriptInfo } from '../../../shared/registry.ts';
 import { readSites, writeHeader } from '../../../shared/userscript.ts';
 
@@ -51,7 +51,7 @@ function App() {
     hostname = u && /^https?:$/.test(u.protocol) ? u.hostname : null;
   } catch {}
   const site = hostname ? `*://${hostname}/*` : null;
-  const here = url ? status.scripts.filter((s) => runsHere(s, url)) : [];
+  const here = url ? status.scripts.filter((s) => runsHere(noRegexes(s), url)) : [];
   const on = here.filter((s) => s.enabled).length;
 
   const act = async (id: string, p: Promise<string | null>) => {

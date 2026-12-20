@@ -1,6 +1,6 @@
 import { useId, useRef, useState } from 'react';
 import { Button, Icon, ICON, SiteIcon } from '~/components/ui';
-import { ALL_SITES, isEverySite, sharedSites, shownSites, siteLabel, toPattern } from '../../../shared/matchPattern.ts';
+import { ALL_SITES, isEverySite, noRegexes, sharedSites, shownSites, siteLabel, toPattern } from '../../../shared/matchPattern.ts';
 import type { ScriptInfo } from '../../../shared/registry.ts';
 import { parseHeader } from '../../../shared/userscript.ts';
 import { readSites, writeHeader } from '../../../shared/userscript.ts';
@@ -52,7 +52,7 @@ export function RunsOn({ code, setCode, selfId, scripts, disabled }: Props) {
   const me = { matches: sites.matches, excludeMatches: sites.excludes };
   const shared = scripts
     .filter((o) => o.id !== selfId && o.enabled)
-    .map((o) => ({ o, where: sharedSites(me, o).map(siteLabel) }))
+    .map((o) => ({ o, where: sharedSites(me, noRegexes(o)).map(siteLabel) }))
     .filter((x) => x.where.length > 0);
 
   return (

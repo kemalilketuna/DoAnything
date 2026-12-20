@@ -60,6 +60,9 @@ export function runsHere(r: Rules, url: string): boolean {
   return r.matches.some(pat) && (!r.includeGlobs?.length || r.includeGlobs.some(glob));
 }
 
+// UI code calls runsHere/runsOn for every script, even off ones; a hostile regex would hang the page, so it never gets to run there.
+export const noRegexes = <T extends Rules>(r: T): T => ({ ...r, includeRegexes: undefined, excludeRegexes: undefined });
+
 export const matchPattern = (pattern: string, url: string): boolean => runsHere({ matches: [pattern] }, url);
 
 type Where = Rules & { excludeMatches: string[] };
