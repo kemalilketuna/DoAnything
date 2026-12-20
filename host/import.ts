@@ -1,0 +1,37 @@
+import fs from 'node:fs';
+import { isLocalRequire, parseHeader } from '../shared/userscript.ts';
+import type { ImportReply } from '../shared/protocol.ts';
+import { errMsg } from '../shared/error.ts';
+import { MAX_NATIVE_MESSAGE } from './assets.ts';
+import { libFile, list, MAX_FILE, readVersionStore } from './store.ts';
+
+// The one-time import into the extension's own store: read-only, nothing on disk is changed or removed.
+export const importIds = (): string[] => list().map((s) => s.id);
+
+// One script with its versions (every version's code) and the lib/ files it requires, as one reply under the native cap.
+export function importScript(id: string): ImportReply {
+  const s = list().find((x) => x.id === id);
+  if (!s) return { id, skipped: 'no such script' };
+  const warnings: string[] = [];
+  const files: Record<string, string> = {};
+  const h = parseHeader(s.code);
+  for (const name of h.ok ? h.meta.requires.filter(isLocalRequire) : []) {
+    try {
+      const f = libFile(name); // refuses a link out of the lib folder
+      if (fs.statSync(f).size > MAX_FILE) throw new Error(`over ${MAX_FILE} bytes`);
+      files[name] = fs.readFileSync(f, 'utf8');
+    } catch (e) {
+      warnings.push(`${name} left out: ${errMsg(e)}`);
+    }
+  }
+  let versions;
+  try {
+    versions = readVersionStore(id) ?? undefined;
+  } catch (e) {
+    warnings.push(`versions left out: ${errMsg(e)}`);
+  }
+  const out = { id, code: s.code, enabled: s.enabled, files, ...(versions ? { versions } : {}), ...(warnings.length ? { warnings } : {}) };
+  const n = Buffer.byteLength(JSON.stringify(out));
+  if (n > MAX_NATIVE_MESSAGE) return { id, skipped: `script, versions and files are ${Math.round(n / 1000)} KB; the limit is ${MAX_NATIVE_MESSAGE / 1000} KB` };
+  return out;
+}

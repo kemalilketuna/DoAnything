@@ -22,13 +22,6 @@ export function libFile(name: string): string {
   return f;
 }
 
-// Only files that exist (the manager edits what a script loads, it never creates paths); replaced by rename, so a
-// link swapped in between the check and the write is replaced, never written through.
-export function writeLib(name: string, code: string): void {
-  const f = libFile(name);
-  if (Buffer.byteLength(code) > MAX_FILE) throw new Error(`over ${MAX_FILE} bytes`);
-  writePrivate(f, code);
-}
 export function chmodIfPosix(p: string, mode: number, platform: NodeJS.Platform = process.platform): void {
   if (platform !== 'win32') fs.chmodSync(p, mode);
 }
@@ -48,9 +41,9 @@ const file = (id: string) => path.join(scriptsDir(), id + EXT);
 // ---- versions: opt-in, made only on request (`da version <id> new`). ----
 // The script file stays the one that runs; .versions/<id>.json keeps every version's code, `active` names the one in the file.
 // shortcut: versions are local, sync carries only the active code; sync them too if people version on two machines.
-type VersionStore = { active: number; list: { n: number; note?: string; by?: string; at: string; code: string }[] };
+export type VersionStore = { active: number; list: { n: number; note?: string; by?: string; at: string; code: string }[] };
 const versionsFile = (id: string) => path.join(scriptsDir(), '.versions', id + '.json');
-function readVersionStore(id: string): VersionStore | null {
+export function readVersionStore(id: string): VersionStore | null {
   try {
     return JSON.parse(fs.readFileSync(versionsFile(id), 'utf8'));
   } catch (e) {

@@ -17,6 +17,7 @@ import { errMsg } from '../../shared/error.ts';
 import { checkNavUrl, NAV_TIMEOUT_ERROR, NAV_TIMEOUT_MS } from '../../shared/page.ts';
 import { makeStore } from '../../shared/store.ts';
 import { makeAssets } from '../lib/assets.ts';
+import { importFromHost } from '../lib/import.ts';
 import { chromeKv } from '../lib/kv.ts';
 import { coalesce, makeSerial } from '../lib/serial.ts';
 import { readStatus, STATUS_KEY, writeUpdates } from '../lib/status.ts';
@@ -55,7 +56,10 @@ export default defineBackground(() => {
   const link = createHostLink({
     connect: () => chrome.runtime.connectNative(HOST_NAME),
     lastError: () => chrome.runtime.lastError?.message,
-    onUp: () => void patchStatus({ connected: true, lastError: null }),
+    onUp: () => {
+      void patchStatus({ connected: true, lastError: null });
+      void importOnce().catch((e) => log('import', e));
+    },
     onOpen: () => void userScriptsAvailable().then((userScriptsAvailable) => patchStatus({ userScriptsAvailable })),
     onDown: (reason) => {
       void patchStatus({ connected: false, lastError: reason });
@@ -74,7 +78,7 @@ export default defineBackground(() => {
 
   function onNative(m: any): boolean {
     // The store is the truth: a (legacy) host push of scripts changes nothing.
-    if (m?.op === 'scripts') return true;
+    if (m?.op === 'scripts' || m?.op === 'ready') return true;
     if (import.meta.env.FIREFOX && m?.op === 'locate') {
       answer(m.id, locate(m as LocateRequest));
     } else if ((EXTENSION_OPS as readonly string[]).includes(m?.op)) {
@@ -259,6 +263,21 @@ export default defineBackground(() => {
     const [r] = await chrome.userScripts.execute({ target: { tabId }, worldId: scriptId, js: [{ code }], injectImmediately: true });
     if (r?.error) throw new Error(r.error);
     return r?.result ?? null;
+  }
+
+  // The first time a host is there: take over its scripts from disk, once per browser. Interrupted (link down): not done, tried again.
+  let importing: Promise<void> | null = null;
+  function importOnce(): Promise<void> {
+    return (importing ??= (async () => {
+      if (await chromeKv.get('imported')) return;
+      const problems = await importFromHost(hostRequest, store, writes);
+      for (const p of problems) log('import', p);
+      await writes(async () => {
+        await chromeKv.set('importProblems', problems); // shortcut: kept for whoever looks in storage, no UI shows it yet
+        await chromeKv.set('imported', true);
+      });
+      await apply();
+    })().finally(() => (importing = null)));
   }
 
   function reconnect(): Promise<unknown> {

@@ -36,9 +36,9 @@ function setup(onMessage: (m: any) => boolean = () => false) {
 test('request resolves on the matching id and rejects on a host error', async () => {
   const { link, ports } = setup();
   link.connect();
-  const a = link.request({ op: 'resend' });
-  const b = link.request({ op: 'resend' });
-  assert.deepEqual(ports[0]!.sent, [{ id: 1, op: 'resend' }, { id: 2, op: 'resend' }]);
+  const a = link.request({ op: 'import' });
+  const b = link.request({ op: 'import' });
+  assert.deepEqual(ports[0]!.sent, [{ id: 1, op: 'import' }, { id: 2, op: 'import' }]);
   ports[0]!.recv({ id: 2, ok: false, error: 'nope' });
   ports[0]!.recv({ id: 1, ok: true, result: 7 });
   assert.equal(await a, 7);
@@ -47,7 +47,7 @@ test('request resolves on the matching id and rejects on a host error', async ()
 
 test('not connected, and the first message marks the host as up once', async () => {
   const { link, ports, events } = setup();
-  await assert.rejects(link.request({ op: 'resend' }), /host not connected/);
+  await assert.rejects(link.request({ op: 'import' }), /host not connected/);
   link.connect();
   ports[0]!.recv({ x: 1 });
   ports[0]!.recv({ x: 2 });
@@ -57,7 +57,7 @@ test('not connected, and the first message marks the host as up once', async () 
 test('messages the owner consumes do not settle requests', async () => {
   const { link, ports } = setup((m) => m.op === 'scripts');
   link.connect();
-  const r = link.request({ op: 'resend' });
+  const r = link.request({ op: 'import' });
   ports[0]!.recv({ op: 'scripts', id: 1 });
   ports[0]!.recv({ id: 1, ok: true, result: 'y' });
   assert.equal(await r, 'y');
@@ -68,7 +68,7 @@ test('request times out', async () => {
   try {
     const { link } = setup();
     link.connect();
-    const r = link.request({ op: 'resend' }, 50);
+    const r = link.request({ op: 'import' }, 50);
     mock.timers.tick(50);
     await assert.rejects(r, /host request timed out/);
   } finally {
@@ -81,7 +81,7 @@ test('disconnect rejects every pending request, reports down, and schedules a do
   try {
     const { link, ports, events } = setup();
     link.connect();
-    const r = link.request({ op: 'resend' });
+    const r = link.request({ op: 'import' });
     ports[0]!.drop();
     await assert.rejects(r, /host disconnected/);
     assert.deepEqual(events, ['open', 'down:host disconnected']);

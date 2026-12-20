@@ -88,33 +88,20 @@ test('versions: opt-in, edits go to the active one, switching restores it, rm dr
   assert.equal(store.versions('a'), null);
 });
 
-test('writeLib edits existing lib/ files only, never through a link out of the folder', () => {
+test('libFile resolves existing lib/ files only, never through a link out of the folder', () => {
   store.ensureDirs();
   const lib = store.libDir();
   fs.mkdirSync(path.join(lib, 'ui'));
   fs.writeFileSync(path.join(lib, 'ui', 'a.js'), 'old');
-  store.writeLib('lib/ui/a.js', 'new');
-  assert.equal(fs.readFileSync(path.join(lib, 'ui', 'a.js'), 'utf8'), 'new');
-  assert.throws(() => store.writeLib('lib/ui/new.js', 'x'), /ENOENT/); // no new paths
-  assert.throws(() => store.writeLib('lib/../x.js', 'x'), /not a lib\/ path/);
-  assert.throws(() => store.writeLib('scripts/x.js', 'x'), /not a lib\/ path/);
+  assert.equal(fs.readFileSync(store.libFile('lib/ui/a.js'), 'utf8'), 'old');
+  assert.throws(() => store.libFile('lib/ui/new.js'), /ENOENT/);
+  assert.throws(() => store.libFile('lib/../x.js'), /not a lib\/ path/);
+  assert.throws(() => store.libFile('lib/ui'), /not a file/);
   const out = path.join(home, 'out');
   fs.mkdirSync(out);
   fs.writeFileSync(path.join(out, 'b.js'), 'keep');
   fs.symlinkSync(out, path.join(lib, 'away'), process.platform === 'win32' ? 'junction' : undefined);
-  assert.throws(() => store.writeLib('lib/away/b.js', 'x'), /outside the lib folder/);
-  let linkedFile = false;
-  try {
-    fs.symlinkSync(path.join(out, 'b.js'), path.join(lib, 'b.js'));
-    linkedFile = true;
-  } catch (e: any) {
-    if (process.platform !== 'win32' || e.code !== 'EPERM') throw e;
-  }
-  if (linkedFile) assert.throws(() => store.writeLib('lib/b.js', 'x'), /outside the lib folder/);
-  assert.equal(fs.readFileSync(path.join(out, 'b.js'), 'utf8'), 'keep');
-  assert.throws(() => store.writeLib('lib/ui/a.js', 'x'.repeat(store.MAX_FILE + 1)), /over/);
-  assert.throws(() => store.writeLib('lib/ui', 'x'), /not a file/);
-  assert.deepEqual(fs.readdirSync(path.join(lib, 'ui')), ['a.js']); // no temp files left
+  assert.throws(() => store.libFile('lib/away/b.js'), /outside the lib folder/);
 });
 
 test('useVersion validates the id before touching the filesystem', () => {

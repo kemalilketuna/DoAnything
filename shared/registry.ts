@@ -22,20 +22,6 @@ export type ScriptInfo = {
 };
 export type Status = { connected: boolean; lastError: string | null; userScriptsAvailable: boolean; scripts: ScriptInfo[] };
 
-// Collects `scripts` messages; returns the full list when the final (non-partial) one arrives.
-export function createPushMerger() {
-  let acc = new Map<string, ScriptFile>();
-  const add = (push: { scripts: ScriptFile[]; partial?: boolean }): ScriptFile[] | null => {
-    for (const s of push.scripts) acc.set(s.id, s);
-    if (push.partial) return null;
-    const all = [...acc.values()];
-    acc = new Map();
-    return all;
-  };
-  // Drops an unfinished push (host gone mid-push) so its entries cannot merge into the next one.
-  return Object.assign(add, { reset: () => void (acc = new Map()) });
-}
-
 // `@require *.css`: a stylesheet, added to the page as a <style> where the script runs (like a manifest's `css` list) and
 // taken off when the script stops. A template literal keeps its lines, so the source map still lines up.
 const asStyle = (css: string) =>

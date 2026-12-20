@@ -60,16 +60,43 @@ after(() => {
   fs.rmSync(home, { recursive: true, force: true });
 });
 
-test('initial push, push on change, none when unchanged', { timeout: TEST_MS }, async () => {
-  const m = await next();
-  assert.equal(m.op, 'scripts');
-  assert.deepEqual(m.scripts, [{ id: 'one', code: code(), enabled: true }]);
-  store.write('one', code()); // same content: no push
+test('the host says ready, pushes nothing, and ignores a script change', { timeout: TEST_MS }, async () => {
+  assert.deepEqual(await next(), { op: 'ready' });
+  store.write('two', code('y'));
   await wait(400);
   assert.equal(inbox.length, 0);
-  store.write('two', code('y'));
-  const m2 = await next();
-  assert.deepEqual(m2.scripts.map((s: Msg) => s.id), ['one', 'two']);
+  store.remove('two');
+});
+
+test('import: ids, then one script with versions and lib files; the disk stays as it was', { timeout: TEST_MS }, async () => {
+  store.write('lib-one', code('l').replace('// ==/UserScript==', '// @require lib/a.js\n// @require lib/gone.js\n// ==/UserScript=='));
+  fs.writeFileSync(path.join(store.libDir(), 'a.js'), 'A');
+  store.write('ver', code());
+  store.newVersion('ver', code('v2'), 'note', 'me');
+  const before = fs.readdirSync(store.scriptsDir(), { recursive: true }).sort();
+  toHost({ id: 1, op: 'import' });
+  assert.deepEqual((await next((m) => m.id === 1)).result, ['lib-one', 'one', 'ver']);
+  toHost({ id: 2, op: 'import', scriptId: 'lib-one' });
+  const l = (await next((m) => m.id === 2)).result;
+  assert.deepEqual(l.files, { 'lib/a.js': 'A' });
+  assert.match(l.warnings[0], /lib\/gone\.js left out/);
+  toHost({ id: 3, op: 'import', scriptId: 'ver' });
+  const o = (await next((m) => m.id === 3)).result;
+  assert.deepEqual(o.versions.list.map((x: Msg) => [x.n, x.code === code(), x.note]), [[1, true, undefined], [2, false, 'note']]);
+  assert.equal(o.versions.active, 2);
+  toHost({ id: 4, op: 'import', scriptId: 'nope' });
+  assert.deepEqual((await next((m) => m.id === 4)).result, { id: 'nope', skipped: 'no such script' });
+  assert.deepEqual(fs.readdirSync(store.scriptsDir(), { recursive: true }).sort(), before);
+});
+
+test('the ops that wrote the disk are gone', { timeout: TEST_MS }, async () => {
+  for (const [i, op] of ['resend', 'write', 'setEnabled', 'remove', 'useVersion', 'writeLib'].entries()) {
+    toHost({ id: 10 + i, op, scriptId: 'one', code: code() });
+    const r = await next((m) => m.id === 10 + i);
+    assert.equal(r.ok, false);
+    assert.match(r.error, /unknown op/);
+  }
+  assert.equal(store.read('one').code, code());
 });
 
 test('da tabs and eval round trip', { timeout: TEST_MS }, async () => {
@@ -204,23 +231,6 @@ test('extension error and request timeout', { timeout: TEST_MS }, async () => {
   assert.equal(t.code, 1);
   assert.match(t.err, /timeout/);
   await next((m) => m.op === 'tabs');
-});
-
-test('extension write/setEnabled/remove/list requests', { timeout: TEST_MS }, async () => {
-  toHost({ id: 1, op: 'write', scriptId: 'three', code: code('z') });
-  assert.deepEqual(await next((m) => m.id === 1), { id: 1, ok: true, result: null });
-  toHost({ id: 2, op: 'write', scriptId: 'bad', code: 'nope' });
-  const bad = await next((m) => m.id === 2);
-  assert.equal(bad.ok, false);
-  toHost({ id: 3, op: 'setEnabled', scriptId: 'three', enabled: false });
-  await next((m) => m.id === 3);
-  assert.equal(store.read('three').enabled, false);
-  toHost({ id: 4, op: 'resend' });
-  assert.equal((await next((m) => m.op === 'scripts')).scripts.length, 3); // pushed again although nothing changed
-  await next((m) => m.id === 4);
-  toHost({ id: 5, op: 'remove', scriptId: 'three' });
-  await next((m) => m.id === 5);
-  assert.throws(() => store.read('three'));
 });
 
 const sockAlive = (p: string) =>

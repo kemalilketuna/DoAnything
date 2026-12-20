@@ -87,16 +87,19 @@ export type HostRequest =
   | { id: number; op: 'gmfetch'; key: string; req: GmFetchReq }
   | { id: number; op: 'gmchunk'; key: string; n: number }
   | { id: number; op: 'gmabort'; key: string }
-  | { id: number; op: 'resend' }
-  | { id: number; op: 'write'; scriptId: string; code: string; startOff?: boolean }
-  | { id: number; op: 'setEnabled'; scriptId: string; enabled: boolean }
-  | { id: number; op: 'remove'; scriptId: string }
-  | { id: number; op: 'useVersion'; scriptId: string; version: number }
-  | { id: number; op: 'writeLib'; name: string; code: string };
+  | { id: number; op: 'import'; scriptId?: string };
+
+// The one-time import of ~/.doanything: `import` without scriptId answers the ids (string[]); with one, that script
+// (one request per script keeps every reply under the 1 MB native message cap). `skipped` says why it cannot be had.
+export type ImportScript = {
+  id: string; code: string; enabled: boolean;
+  files: Record<string, string>; // its `@require lib/<path>` files, keyed by that path
+  versions?: { active: number; list: { n: number; note?: string; by?: string; at: string; code: string }[] };
+  warnings?: string[]; // parts left out (a lib file that could not be read, versions that were unreadable)
+};
+export type ImportReply = ImportScript | { id: string; skipped: string };
 
 // A request as its sender writes it: the transport adds the id. Distributes over the union, so each op keeps its fields.
 export type Without<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 
-// host -> extension, no id. `partial` means more `scripts` messages follow and the
-// receiver should merge by script id; the last message of a push has no `partial`.
-export type Push = { op: 'scripts'; scripts: ScriptFile[]; partial?: boolean };
+// host -> extension, no id: `{ op: 'ready' }` once the host runs (the extension's cue to import, and that the link works).

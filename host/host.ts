@@ -4,7 +4,7 @@ import { createFrameDecoder, createLineDecoder, encodeFrame } from '../shared/fr
 import { EXTENSION_OPS, unknownOp } from '../shared/protocol.ts';
 import type { HostRequest } from '../shared/protocol.ts';
 import { gmAbort, gmChunk, gmFetch } from './gmfetch.ts';
-import { fitMessage, pushMessages, withAssets } from './assets.ts';
+import { importIds, importScript } from './import.ts';
 import * as store from './store.ts';
 import * as endpoint from './endpoint.ts';
 import { lockedSync, syncConfigured } from './sync.ts';
@@ -34,24 +34,6 @@ const driver: Promise<Driver | undefined> =
     : import('../gecko/driver.ts').then((m) => m.createDriver({ app: APP as Exclude<typeof APP, 'chrome' | 'edge' | 'brave'>, askExtension: relay.ask }));
 driver.catch((e) => log('driver failed', e));
 
-// ---- scripts push ----
-let lastPushed = '';
-function push(): void {
-  // Files are fetched only for scripts that are on: installing one turned off downloads nothing.
-  const scripts = store.list().map((s) => fitMessage(s.enabled ? withAssets(s, safePush) : s));
-  const key = JSON.stringify(scripts);
-  if (key === lastPushed) return;
-  lastPushed = key;
-  for (const msg of pushMessages(scripts)) send(msg);
-}
-function safePush(): void {
-  try {
-    push();
-  } catch (e) {
-    log('push failed', e);
-  }
-}
-
 // ---- sync (only when sync.json exists) ----
 // Scripts as of the last sync start: the watcher only syncs when they differ, so files the sync itself
 // wrote cause at most one extra no-op sync, never a loop.
@@ -73,11 +55,11 @@ async function trySync(): Promise<void> {
 const syncTimer = setInterval(trySync, 60_000);
 syncTimer.unref();
 
+// Scripts are still written by `da` straight to disk (until it goes through the extension): sync after such a change.
 let debounce: NodeJS.Timeout | undefined;
 const watcher = fs.watch(store.scriptsDir(), () => {
   clearTimeout(debounce);
   debounce = setTimeout(() => {
-    safePush();
     try {
       if (JSON.stringify(store.list()) !== syncedKey) void trySync();
     } catch (e) {
@@ -86,13 +68,6 @@ const watcher = fs.watch(store.scriptsDir(), () => {
   }, 100);
 });
 watcher.on('error', (e) => log('watch error', e));
-// `@require lib/...` files: an edit there pushes again, which rereads them.
-let libDebounce: NodeJS.Timeout | undefined;
-const libWatcher = fs.watch(store.libDir(), { recursive: true }, () => {
-  clearTimeout(libDebounce);
-  libDebounce = setTimeout(safePush, 100);
-});
-libWatcher.on('error', (e) => log('lib watch error', e));
 
 // ---- requests from the extension ----
 // Coerced again: the extension is trusted, but the frame is still data from another process.
@@ -102,16 +77,7 @@ function handleHostRequest(m: HostRequest): void {
   try {
     let result: unknown = null;
     switch (m.op) {
-      // Sent again as batched pushes: one reply holding every script and its files could pass the 1 MB message cap.
-      case 'resend':
-        lastPushed = '';
-        push();
-        break;
-      case 'write': store.write(String(m.scriptId), String(m.code), m.startOff === true); break;
-      case 'setEnabled': store.setEnabled(String(m.scriptId), !!m.enabled); break;
-      case 'remove': store.remove(String(m.scriptId)); break;
-      case 'useVersion': store.useVersion(String(m.scriptId), Number(m.version)); break;
-      case 'writeLib': store.writeLib(String(m.name), String(m.code)); break;
+      case 'import': result = m.scriptId === undefined ? importIds() : importScript(String(m.scriptId)); break;
       case 'gmchunk': result = gmChunk(String(m.key), Number(m.n)); break;
       case 'gmabort': gmAbort(String(m.key)); break;
       default: unknownOp(m);
@@ -193,7 +159,7 @@ server.once('listening', () => {
     store.chmodIfPosix(SOCK, 0o600);
     sockIno = fs.statSync(SOCK).ino;
   }
-  safePush();
+  send({ op: 'ready' });
   void trySync();
 });
 server.listen(SOCK);
@@ -207,8 +173,6 @@ function shutdown(): void {
   clearTimeout(debounce);
   clearInterval(syncTimer);
   watcher.close();
-  clearTimeout(libDebounce);
-  libWatcher.close();
   relay.close();
   for (const s of sockets) s.destroy();
   server.close();

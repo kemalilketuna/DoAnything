@@ -1,24 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildState, createPushMerger, diffRegs } from './registry.ts';
+import { buildState, diffRegs } from './registry.ts';
 
 const hdr = (m: string, extra = '') => `// ==UserScript==\n// @name N\n// @match ${m}\n${extra}// ==/UserScript==\nbody();`;
-
-test('merger merges partials by id', () => {
-  const add = createPushMerger();
-  assert.equal(add({ scripts: [{ id: 'a', code: '1', enabled: true }], partial: true }), null);
-  assert.equal(add({ scripts: [{ id: 'a', code: '2', enabled: true }], partial: true }), null);
-  const all = add({ scripts: [{ id: 'b', code: '3', enabled: false }] })!;
-  assert.deepEqual(all.map((s) => [s.id, s.code]), [['a', '2'], ['b', '3']]);
-  assert.equal(add({ scripts: [] })!.length, 0);
-});
-
-test('merger reset drops a half push', () => {
-  const add = createPushMerger();
-  add({ scripts: [{ id: 'stale', code: '1', enabled: true }], partial: true });
-  add.reset();
-  assert.deepEqual(add({ scripts: [{ id: 'b', code: '3', enabled: true }] })!.map((s) => s.id), ['b']);
-});
 
 test('buildState: enabled+valid only; errors reported', () => {
   const { regs, infos } = buildState([
