@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { userPrefs, writeUserJs } from './profile.ts';
 import { parseWinPids, start, type Deps } from './launch.ts';
 import type { Found } from './apps.ts';
 
@@ -103,6 +104,20 @@ test('--profile ignores a running browser, uses -no-remote and writes the devtoo
   assert.deepEqual(s.spawned[0], ['/x/zen', '-no-remote', '-profile', profile, '--start-debugger-server', s.sock]);
   const js = fs.readFileSync(path.join(profile, 'user.js'), 'utf8');
   for (const k of ['devtools.debugger.remote-enabled', 'devtools.chrome.enabled', 'devtools.debugger.prompt-connection']) assert.match(js, new RegExp(`"${k}"`));
+});
+
+test('--profile keeps the installer\'s unsigned opt-in; a fresh profile gets none', async () => {
+  const s = setup();
+  const kept = path.join(s.home, 'kept');
+  fs.mkdirSync(kept, { recursive: true });
+  writeUserJs(kept, userPrefs({ allowUnsigned: true }));
+  await start({ profile: kept }, s.d);
+  assert.match(fs.readFileSync(path.join(kept, 'user.js'), 'utf8'), /"xpinstall\.signatures\.required", false/);
+  const fresh = path.join(s.home, 'fresh');
+  await start({ profile: fresh }, setup().d);
+  const js = fs.readFileSync(path.join(fresh, 'user.js'), 'utf8');
+  assert.match(js, /devtools\.chrome\.enabled/);
+  assert.doesNotMatch(js, /xpinstall/);
 });
 
 test('the socket never appearing is a clear error that names the relaunch', async () => {

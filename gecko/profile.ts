@@ -40,6 +40,13 @@ export const userPrefs = ({ allowUnsigned }: { allowUnsigned: boolean }): Prefs 
   ...(allowUnsigned ? { 'xpinstall.signatures.required': false } : {}),
 });
 
+// True when our block already opts into unsigned add-ons (the installer's --allow-unsigned).
+export function hasUnsignedOptIn(profileDir: string): boolean {
+  const f = path.join(profileDir, 'user.js');
+  const m = fs.existsSync(f) && fs.readFileSync(f, 'utf8').match(BLOCK);
+  return !!m && /user_pref\("xpinstall\.signatures\.required", false\)/.test(m[0]);
+}
+
 const START = '// doanything:start';
 const END = '// doanything:end';
 const BLOCK = new RegExp(`\\n?${START}[\\s\\S]*?${END}\\n?`);

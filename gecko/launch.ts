@@ -6,7 +6,7 @@ import { APPS, installed, type App, type Found } from './apps.ts';
 import { readConfig, targetFor, writeConfig } from './config.ts';
 import { chromeConsole, evalIn } from './eval.ts';
 import { checkListener, checkSocket, lsofListeners, sockHolders, statSock, type SockInfo } from './listener.ts';
-import { userPrefs, writeUserJs } from './profile.ts';
+import { hasUnsignedOptIn, userPrefs, writeUserJs } from './profile.ts';
 import { connectRdp } from './rdp.ts';
 import { errMsg } from '../shared/error.ts';
 import { assertPrivateHome, homeDir } from '../shared/home.ts';
@@ -44,18 +44,21 @@ export function parseWinPids(output: string, bin: string): number[] {
 
 // Permanent install, as the browser's own "Install Add-on From File": the parent process's AddonManager, no prompt.
 const installExpr = (xpi: string) => `(async () => {
+  const why = (c) => c === -5 ? 'the add-on is not signed; Zen/Firefox only installs signed add-ons unless you opted into unsigned ones at install (--allow-unsigned)'
+    : ({ '-1': 'network failure', '-2': 'incorrect hash', '-3': 'corrupt file', '-4': 'file access failed', '-6': 'unexpected add-on type', '-7': 'incorrect add-on id', '-8': 'invalid domain', '-9': 'unexpected add-on version', '-10': 'the add-on is blocklisted', '-11': 'the add-on is incompatible with this browser', '-12': 'unsupported add-on type', '-13': 'installs only by an administrator', '-14': 'the add-on is soft-blocked' })[c] || 'unknown error';
+  const bad = (what, c) => new Error(what + ': ' + why(c) + ' (AddonManager error ' + c + ')');
   const { AddonManager } = ChromeUtils.importESModule('resource://gre/modules/AddonManager.sys.mjs');
   const f = Cc['@mozilla.org/file/local;1'].createInstance(Ci.nsIFile);
   f.initWithPath(${JSON.stringify(xpi)});
   if (!f.exists()) throw new Error('no such file');
   const inst = await AddonManager.getInstallForFile(f, 'application/x-xpinstall');
   if (!inst) throw new Error('not an add-on file');
-  if (inst.error) throw new Error('not a usable add-on (AddonManager error ' + inst.error + ')');
+  if (inst.error) throw bad('not a usable add-on', inst.error);
   return new Promise((ok, no) => {
     inst.addListener({
       onInstallEnded: (_i, a) => ok(a.id),
-      onDownloadFailed: (i) => no(new Error('not a usable add-on (AddonManager error ' + i.error + ')')),
-      onInstallFailed: (i) => no(new Error('install failed (AddonManager error ' + i.error + ')')),
+      onDownloadFailed: (i) => no(bad('not a usable add-on', i.error)),
+      onInstallFailed: (i) => no(bad('install failed', i.error)),
       onInstallCancelled: () => no(new Error('install cancelled')),
     });
     inst.install();
@@ -169,7 +172,7 @@ export async function start(opts: Opts, d: Deps = defaultDeps()): Promise<void> 
     } else if (d.sock(target)) d.rm(target); // nothing answered on it: a leftover of a browser that died
     if (opts.profile) {
       fs.mkdirSync(opts.profile, { recursive: true });
-      writeUserJs(opts.profile, userPrefs({ allowUnsigned: false }));
+      writeUserJs(opts.profile, userPrefs({ allowUnsigned: hasUnsignedOptIn(opts.profile) }));
     }
     const pid = d.spawn(a.bin, [...(opts.profile ? ['-no-remote', '-profile', opts.profile] : []), '--start-debugger-server', String(target)]);
     let up = false;
