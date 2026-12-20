@@ -14,6 +14,10 @@ import { blobUrlFromB64, dispositionFromHeaders, fetchBlobUrl, launchableName } 
 const GM_VALUES_PREFIX = 'gm:';
 // GM_openInTab and GM_notification calls allowed per script per minute.
 const UI_MAX_PER_MIN = 10;
+// GM_setValue caps: one value, and one script's whole store (the `values` call returns all of it on every tab load).
+const VALUE_MAX_BYTES = 1024 * 1024;
+const VALUES_MAX_BYTES = 5 * 1024 * 1024;
+const VALUES_MAX_KEYS = 1000;
 
 export function initGmBridge(getScripts: () => Promise<Status['scripts']>, hostRequest: (msg: Without<HostRequest, 'id'>, ms?: number) => Promise<unknown>, hostUp: () => boolean) {
   const uiTimes = new Map<string, number[]>();
@@ -178,7 +182,14 @@ export function initGmBridge(getScripts: () => Promise<Status['scripts']>, hostR
         return (await chrome.storage.local.get(GM_VALUES_PREFIX + m.id))[GM_VALUES_PREFIX + m.id] ?? {};
       case 'set':
         need('setValue');
-        await editValues(m.id, (v) => void (v[String(m.key)] = m.value));
+        await editValues(m.id, (v) => {
+          const k = String(m.key);
+          const size = (x: unknown) => JSON.stringify(x === undefined ? null : x).length; // chars: close enough to bytes for a cap
+          if (size(m.value) > VALUE_MAX_BYTES) throw new Error(`GM_setValue: value is over ${VALUE_MAX_BYTES} bytes`);
+          if (!(k in v) && Object.keys(v).length >= VALUES_MAX_KEYS) throw new Error(`GM_setValue: more than ${VALUES_MAX_KEYS} values stored`);
+          v[k] = m.value; // v is a copy: a throw here writes nothing
+          if (size(v) > VALUES_MAX_BYTES) throw new Error(`GM_setValue: stored values would pass ${VALUES_MAX_BYTES} bytes`);
+        });
         return void broadcast(m.id, { key: String(m.key), value: m.value, src: m.src });
       case 'del':
         need('deleteValue');

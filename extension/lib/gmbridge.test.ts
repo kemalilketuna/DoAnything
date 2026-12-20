@@ -42,3 +42,18 @@ test('a save invalidates the old code\'s token and cuts its value port; the new 
   await onConnect(old);
   assert.equal(old.disconnected, true);
 });
+
+test('GM_setValue caps: one value, key count, total; existing keys can still shrink', async () => {
+  scripts = mk(hdr('v3'));
+  const t = await gm.tokenFor('abc', scripts[0].code);
+  const set = (key: string, value: unknown) => call({ id: 'abc', token: t, op: 'set', key, value });
+  assert.match((await set('big', 'x'.repeat(1024 * 1024))).error, /value is over/);
+  for (let i = 0; i < 5; i++) assert.equal((await set('k' + i, 'x'.repeat(1000 * 1000))).error, undefined);
+  const r = await set('k5', 'x'.repeat(1000 * 1000));
+  assert.match(r.error, /would pass/);
+  assert.equal(Object.keys((await call({ id: 'abc', token: t, op: 'values' })).result).includes('k5'), false); // rolled back
+  assert.equal((await set('k0', 'small')).error, undefined);
+  for (let i = 0; i < 1000; i++) mem['gm:abc'] = Object.assign(mem['gm:abc'] as object, { ['n' + i]: 1 });
+  assert.match((await set('one-more', 1)).error, /more than 1000/);
+  assert.equal((await set('n1', 2)).error, undefined); // an existing key may still be overwritten
+});
