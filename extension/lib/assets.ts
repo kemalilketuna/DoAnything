@@ -56,7 +56,10 @@ async function readBytes(r: Response, max: number): Promise<Uint8Array> {
 
 export async function fetchAsset(url: string, fetchImpl: typeof fetch = fetch): Promise<Asset> {
   const u = checkUrl(url);
-  const r = await fetchImpl(u.href, { credentials: 'omit', redirect: 'follow', signal: AbortSignal.timeout(15_000) });
+  // An extension cannot read a redirect's Location, so a redirect could reach a local address before r.url is seen: refuse them all.
+  const r = await fetchImpl(u.href, { credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(15_000) }).catch((e) => {
+    throw new Error(`${u.href}: redirects are refused (or the request failed: ${errMsg(e)}); use the final URL in @require/@resource`);
+  });
   if (r.url) checkUrl(r.url);
   if (!r.ok) throw (await r.body?.cancel(), new Error(`HTTP ${r.status}`));
   const buf = await readBytes(r, MAX_FILE);

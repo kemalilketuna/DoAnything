@@ -44,6 +44,17 @@ test('final url, status and size are checked', async () => {
   await assert.rejects(fetchAsset('https://cdn.example.org/a.js', fakeFetch('x'.repeat(2 * 1024 * 1024 + 1))), /over/);
 });
 
+test('a redirect is refused, never followed', async () => {
+  let opts: RequestInit | undefined;
+  const redirecting = (async (_u: string, o: RequestInit) => {
+    opts = o;
+    if (o.redirect === 'error') throw new TypeError('Failed to fetch');
+    return resp('x', 'https://127.0.0.1/a.js');
+  }) as unknown as typeof fetch;
+  await assert.rejects(fetchAsset('https://cdn.example.org/a.js', redirecting), /cdn\.example\.org\/a\.js: redirects are refused.*final URL/);
+  assert.equal(opts?.redirect, 'error');
+});
+
 test('withAssets: downloading, then cached, lib files in order', async () => {
   const kv = memKv();
   const calls: string[] = [];
