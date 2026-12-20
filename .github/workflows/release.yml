@@ -11,6 +11,8 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
+    # The AMO keys live in this environment: only v* tags may use it, and a run waits for the owner's approval.
+    environment: release
     # id-token + attestations only for build provenance (attest step below).
     permissions:
       contents: write
