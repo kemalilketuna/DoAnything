@@ -1,4 +1,4 @@
-import { NET_MAX, type NetEntry, type NetLog } from '../shared/netlog.ts';
+import { NET_MAX, capUrl, type NetEntry, type NetLog } from '../shared/netlog.ts';
 
 type P = any; // RDP resources are untrusted JSON; every field is read defensively
 
@@ -34,7 +34,7 @@ export function createRdpNetLog(max = NET_MAX): NetLog {
       if (typeof p.actor !== 'string' || p.resourceId === undefined) return;
       const start = (num(p.timeStamp) ?? Date.now()) / 1000;
       const entry: NetEntry = {
-        n: ++counter, requestId: p.actor, method: String(p.method ?? 'GET'), url: String(p.url ?? ''),
+        n: ++counter, requestId: p.actor, method: String(p.method ?? 'GET'), url: capUrl(String(p.url ?? '')),
         type: TYPE[String(p.cause?.type)] ?? 'Other', reqHeaders: {}, wallTime: Date.parse(String(p.startedDateTime)) / 1000 || start, start,
       };
       list.push(entry);

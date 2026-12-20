@@ -1,5 +1,6 @@
 import { redactPairs, redactUrl } from './redact.ts';
 import type { CallFrame } from './stack.ts';
+import { capUrl } from './netlog.ts';
 
 export const CONSOLE_MAX = 500;
 export const CONSOLE_TEXT_MAX = 10_000; // per entry: 500 entries of a page logging megabytes would stay in the worker
@@ -67,6 +68,7 @@ export function createConsoleLog(max = CONSOLE_MAX, parse: (method: string, para
       const e = parse(method, params);
       if (!e) return;
       if (e.text.length > CONSOLE_TEXT_MAX) e.text = `${e.text.slice(0, CONSOLE_TEXT_MAX)}… (${e.text.length} chars)`;
+      if (e.url) e.url = capUrl(e.url);
       list.push(e);
       if (list.length > max) list.shift();
     },

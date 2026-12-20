@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createNetLog, formatDetail, formatLine, isApi, netJson, netLines, summarize } from './netlog.ts';
+import { URL_MAX, createNetLog, formatDetail, formatLine, isApi, netJson, netLines, summarize } from './netlog.ts';
 
 const req = (requestId: string, url: string, o: any = {}) => ({
   requestId, loaderId: 'L', documentURL: 'https://a.com/', timestamp: o.ts ?? 100, wallTime: 1700000000, type: o.type ?? 'XHR',
@@ -126,4 +126,12 @@ test('formatDetail masks secret keys in bodies and WS frames unless raw', async 
   assert.doesNotMatch(t, /hunter2|abc123|zzz/);
   assert.match(t, /user=bob/);
   assert.match(formatDetail(e, { ...o, raw: true }), /hunter2[\s\S]*zzz[\s\S]*abc123/);
+});
+
+test('stored URL is capped and marked', () => {
+  const log = createNetLog();
+  log.handle('Network.requestWillBeSent', req('1', 'https://a.com/?q=' + 'x'.repeat(100_000)));
+  const u = log.entries()[0].url;
+  assert.ok(u.length < URL_MAX + 40);
+  assert.match(u, /… \(100\d+ chars\)$/);
 });

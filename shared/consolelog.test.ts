@@ -78,3 +78,10 @@ test('console text masks secret key=value and "key":"value" unless raw', () => {
   assert.match(t, /page=2/);
   assert.match(formatConsoleEntry(e, true), /hunter2/);
 });
+
+test('console entry url is capped', () => {
+  const con = createConsoleLog();
+  con.handle('Log.entryAdded', { entry: { level: 'info', text: 'x', url: 'https://a.com/' + 'y'.repeat(100_000), lineNumber: 1 } });
+  assert.match(con.entries()[0].url!, /… \(\d+ chars\)$/);
+  assert.ok(con.entries()[0].url!.length < 8300);
+});

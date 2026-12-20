@@ -7,6 +7,9 @@ import type { Initiator } from './stack.ts';
 export const NET_MAX = 1000;
 export const WS_FRAMES_MAX = 200;
 export const WS_PAYLOAD_MAX = 4096;
+export const URL_MAX = 8192; // a page can request megabytes-long URLs; 1000 entries would hold them all
+
+export const capUrl = (u: string): string => (u.length > URL_MAX ? `${u.slice(0, URL_MAX)}… (${u.length} chars)` : u);
 
 export type Timing = { requestTime?: number; sendStart?: number; sendEnd?: number; receiveHeadersEnd?: number };
 
@@ -85,7 +88,7 @@ export function createNetLog(max = NET_MAX, wsMax = WS_FRAMES_MAX): NetLog {
     'Network.requestWillBeSent'(p) {
       const prev = byId.get(p.requestId);
       const entry = add({
-        requestId: p.requestId, method: p.request.method, url: p.request.url, type: p.type,
+        requestId: p.requestId, method: p.request.method, url: capUrl(String(p.request.url ?? '')), type: p.type,
         reqHeaders: { ...(p.request.headers ?? {}) }, hasPostData: p.request.hasPostData, postData: p.request.postData,
         initiator: p.initiator, wallTime: p.wallTime, start: p.timestamp,
       });
