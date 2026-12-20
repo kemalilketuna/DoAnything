@@ -27,10 +27,10 @@ const HELP = `da - DoAnything CLI
   da unwatch <tab>             stop capturing, detach, drop the log
   da net <tab> [--all] [--grep <re>] [--json] [--raw]
                                requests: n METHOD status type ms size url <- initiator (API traffic unless --all)
-  da req <tab> <n> [--raw]     one request in full: headers, bodies, timing, initiator, WS frames (credential headers, secret URL params, userinfo and location/referer URLs redacted)
+  da req <tab> <n> [--raw]     one request in full: headers, bodies, timing, initiator, WS frames (credential headers, secret URL params, userinfo and location/referer URLs redacted; secret keys in bodies/frames masked)
   da har <tab> <out.har> [--raw]  export the log as HAR 1.2
   da net-diff <a.json> <b.json>  compare two "da net --json" captures: + added, - removed, ~ changed (no host needed)
-  da console <tab> [--clear] [--raw] console output and uncaught errors since watch
+  da console <tab> [--clear] [--raw] console output and uncaught errors since watch (secret key=value pairs masked)
   da inspect <tab>             page summary: frames, scripts, storage keys, cookie names, service workers, resources
   da listeners <tab> <selector> [--ancestors]  event listeners of an element (and ancestors, window)
   da ax <tab> [selector]       accessibility tree (compact)

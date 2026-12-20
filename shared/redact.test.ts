@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isSensitiveHeader, isSensitiveParam, redactHeaders, redactUrl } from './redact.ts';
+import { redactPairs, isSensitiveHeader, isSensitiveParam, redactHeaders, redactUrl } from './redact.ts';
 
 test('redacts exact names case-insensitively and by substring', () => {
   const r = redactHeaders({
@@ -62,6 +62,20 @@ test('redact: accessKey/licenseKey/passcode/csrf and #state= are secret, ordinar
   for (const n of ['monkey', 'turkey', 'hotkey', 'keyboard', 'state', 'sortKey']) assert.ok(!isSensitiveParam(n), n);
   assert.match(redactUrl('https://a/cb#state=abc&x=1'), /#state=<redacted 3 chars>&x=1/);
   assert.equal(redactUrl('https://a/?state=open'), 'https://a/?state=open');
+});
+
+test('redactPairs: masks secret keys in JSON, form and text; ordinary keys and raw untouched', () => {
+  const j = '{"user":"bob","password":"hunter2","nested":{"accessKey":"AKIA1","monkey":"x"},"auth":{"a":1},"n":5}';
+  const o = redactPairs(j);
+  assert.doesNotMatch(o, /hunter2|AKIA1/);
+  assert.match(o, /"user":"bob"/);
+  assert.match(o, /"monkey":"x"/);
+  assert.match(o, /"auth":\{"a":1\}/);
+  assert.equal(redactPairs('name=a&token=abc&page=2'), 'name=a&token=<redacted 3 chars>&page=2');
+  assert.equal(redactPairs('name=a&sortKey=k'), 'name=a&sortKey=k');
+  assert.equal(redactPairs('login failed password=hunter2 for bob'), 'login failed password=<redacted 7 chars> for bob');
+  assert.equal(redactPairs('{"token":"abc', false), '{"token":"abc');
+  assert.equal(redactPairs(j, true), j);
 });
 
 test('redactUrl: state is masked anywhere in the fragment, not in the query', () => {

@@ -1,5 +1,5 @@
 import { EVAL_RESULT_CAP } from './protocol.ts';
-import { redactHeaders, redactUrl } from './redact.ts';
+import { redactHeaders, redactPairs, redactUrl } from './redact.ts';
 import type { Headers } from './redact.ts';
 import { formatStack, topFrame } from './stack.ts';
 import type { Initiator } from './stack.ts';
@@ -209,11 +209,11 @@ export function formatDetail(e: NetEntry, o: { raw?: boolean; body?: string; fra
   const ms = durationMs(e);
   if (ms !== undefined) out.push(`time: ${ms} ms${e.size !== undefined ? `  size: ${e.size}` : ''}`);
   out.push('request headers:', ...hdrs(e.reqHeaders));
-  if (e.postData) out.push('post data:', cap(pretty(e.postData)));
+  if (e.postData) out.push('post data:', cap(pretty(redactPairs(e.postData, o.raw))));
   if (e.resHeaders) out.push('response headers:', ...hdrs(e.resHeaders));
-  if (o.body !== undefined) out.push('response body:', cap(pretty(o.body)));
+  if (o.body !== undefined) out.push('response body:', cap(pretty(redactPairs(o.body, o.raw))));
   const st = formatStack(e.initiator?.stack, 10, o.raw);
   if (st.length) out.push('initiator:', ...st.map((l) => `  ${l}`));
-  if (o.frames?.length) out.push('websocket frames:', ...o.frames.map((f) => `  ${f.dir === 'sent' ? '→' : '←'} ${f.payload}${f.truncated ? ' …' : ''}`));
+  if (o.frames?.length) out.push('websocket frames:', ...o.frames.map((f) => `  ${f.dir === 'sent' ? '→' : '←'} ${redactPairs(f.payload, o.raw)}${f.truncated ? ' …' : ''}`));
   return out.join('\n');
 }

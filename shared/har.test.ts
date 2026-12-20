@@ -58,3 +58,10 @@ test('har redacts secret url params, query list and location; raw keeps them', (
   assert.equal(w.request.url, 'https://a.com/cb?code=abc&x=1');
   assert.equal(w.response.redirectURL, 'https://b.com/?access_token=zz');
 });
+
+test('buildHar masks secret keys in bodies unless raw', () => {
+  const e = { n: 1, method: 'POST', url: 'https://a/x', postData: '{"password":"hunter2"}', reqHeaders: {}, resHeaders: {} } as never;
+  const bodies = new Map([[1, { text: '{"refresh_token":"rrr"}' }]]) as never;
+  assert.doesNotMatch(JSON.stringify(buildHar([e], { bodies })), /hunter2|rrr/);
+  assert.match(JSON.stringify(buildHar([e], { bodies, raw: true })), /hunter2.*rrr/);
+});

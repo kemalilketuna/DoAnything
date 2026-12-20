@@ -14,7 +14,7 @@ Only the decisions taken and why. The phase plans behind them are in git history
 ### Inspection (phase 2)
 - **Chrome uses `chrome.debugger` (CDP), attached per tab for a short time.** Attachment ends after 2 min idle, or 15 min while watching.
 - **Every buffer has a limit.** Bodies are not copied; they are fetched from Chrome on demand.
-- **Secret headers are redacted by default** (`--raw` turns this off). `inspect` never shows storage or cookie values.
+- **Secret headers, and values of secret keys in bodies, WebSocket frames and console text, are redacted by default** (`--raw` turns this off). Other body content is shown as is. `inspect` never shows storage or cookie values.
 
 ### Zen / Firefox (phase 3)
 - **Zen is the first target, Firefox release the second.**

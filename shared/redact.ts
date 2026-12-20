@@ -32,6 +32,15 @@ export const isSensitiveParam = (name: string) => {
   return PARAM_EXACT.has(n) || /[_-]key$/.test(n) || KEY_SUFFIX.test(norm(n)) || PARAM_SUBSTR.some((s) => n.includes(s));
 };
 
+const mask = (v: string) => `<redacted ${v.length} chars>`;
+// Masks values of sensitive keys in JSON (`"k": "v"`) and form/query/console (`k=v`) text, whole or truncated. `raw` leaves it as is.
+export function redactPairs(text: string, raw = false): string {
+  if (raw || !text) return text;
+  return text
+    .replace(/("(?:[^"\\\n]{1,64})")(\s*:\s*)("(?:[^"\\]|\\.)*"|[^\s,}\]{["]+)/g, (m, k: string, c: string, v: string) => (isSensitiveParam(k.slice(1, -1)) ? `${k}${c}"${mask(v)}"` : m))
+    .replace(/(^|[?&;\s,(])([\w.[\]%-]{1,64})=([^&\s"']*)/g, (m, sep: string, k: string, v: string) => (v && !v.startsWith('<redacted') && isSensitiveParam(k) ? `${sep}${k}=${mask(v)}` : m));
+}
+
 // Masks values of sensitive query/fragment params and URL userinfo, keeps the rest of the URL as is. Text-based so relative/odd URLs never throw.
 // A value that embeds a URL/query (`?next=https://y/%3Ftoken%3Dabc`) is masked whole when its decoded form holds a secret.
 export function redactUrl(url: string, raw = false): string {

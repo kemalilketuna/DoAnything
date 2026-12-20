@@ -116,3 +116,14 @@ test('grep matches the redacted url unless raw; initiator frames redacted', () =
   assert.doesNotMatch(formatDetail(es[0]!), /hush|sekret/);
   assert.match(formatDetail(es[0]!, { raw: true }), /hush/);
 });
+
+test('formatDetail masks secret keys in bodies and WS frames unless raw', async () => {
+  const { formatDetail } = await import('./netlog.ts');
+  const e = { n: 1, method: 'POST', url: 'https://a/x', postData: 'user=bob&password=hunter2' } as never;
+  const frames = [{ n: 1, dir: 'sent', t: 0, opcode: 1, payload: '{"token":"abc123"}' }] as never;
+  const o = { body: '{"access_token":"zzz","ok":true}', frames };
+  const t = formatDetail(e, o);
+  assert.doesNotMatch(t, /hunter2|abc123|zzz/);
+  assert.match(t, /user=bob/);
+  assert.match(formatDetail(e, { ...o, raw: true }), /hunter2[\s\S]*zzz[\s\S]*abc123/);
+});
