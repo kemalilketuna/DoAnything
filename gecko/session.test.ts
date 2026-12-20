@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { fakeRdp, type FakeTab } from './fakerdp.ts';
-import { createGecko } from './session.ts';
+import { createGecko, targetError } from './session.ts';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const ask = (tabId: number, nonce: string, url = 'http://a/') => async () => ({ tabId, url, active: true, windowId: 1, nonce });
@@ -112,4 +112,16 @@ test('evaluate gets a fresh target every time (a navigation can switch process)'
   await s.g.withTab(l, async (t) => { await s.g.evaluate(t, '1'); await s.g.evaluate(t, '2'); });
   assert.equal(s.f.calls.filter((c) => c[1] === 'getTarget').length, 1 /* scan */ + 1 /* clear */ + 2);
   await s.g.shutdown();
+});
+
+test('targetError on a TCP port (Windows): no recorded bin is refused without listing listeners', () => {
+  const spy = () => { throw new Error('listener lookup attempted'); };
+  assert.match(targetError(6000, 'zen', undefined, spy) ?? '', /da start zen/);
+});
+
+test('targetError on a TCP port: with a bin the listener check still runs', () => {
+  let asked = 0;
+  const e = targetError(6000, 'zen', '/x/zen', () => { asked++; return ''; });
+  assert.equal(asked, 1);
+  assert.ok(e); // empty listener table: nothing holds the port
 });

@@ -189,13 +189,17 @@ export function createGecko(open: () => Promise<Rdp>) {
 }
 export type Gecko = ReturnType<typeof createGecko>;
 
+// A TCP port (Windows) is open to every local process, so without the recorded browser binary there is nothing to tell the browser from an impostor: refuse.
+export const targetError = (target: string | number, app: App, bin: string | undefined, listeners: typeof lsofListeners = lsofListeners): string | undefined => {
+  const name = APPS[app].name;
+  if (typeof target !== 'number') return checkSocket(target, statSock(target), bin ? sockHolders(target) : '', name, bin ?? '', []);
+  return bin ? checkListener(listeners(target), target, name, bin, []) : `${name} is not known to DoAnything, and a browser on a TCP port cannot be verified: start it with "da start ${app}" (a browser started by hand is not supported on Windows)`;
+};
+
 // What `da start` verified at launch, checked again at every connect: the listener is the browser, ours, and private.
 export const geckoFor = (app: App): Gecko => createGecko(async () => {
   const name = APPS[app].name, cfg = readConfig(), target = targetFor(app, cfg), bin = cfg[app]?.bin;
-  // Only a browser recorded by `da start` has a binary to compare; without one only the folder and the socket owner are checked.
-  const e = typeof target === 'number'
-    ? bin && checkListener(lsofListeners(target), target, name, bin, [])
-    : checkSocket(target, statSock(target), bin ? sockHolders(target) : '', name, bin ?? '', []);
+  const e = targetError(target, app, bin);
   if (e) throw new Error(e);
   try {
     return await connectRdp(target);
