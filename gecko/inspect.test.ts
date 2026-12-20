@@ -57,6 +57,7 @@ test('shot: a PNG data url drawn by the parent process at the tab’s pixel rati
 
 test('shot: no area, an oversized page, or a tab without a page are clear errors', async () => {
   await assert.rejects(setup({}, { innerWidth: 0, innerHeight: 0, devicePixelRatio: 1 }).run({ op: 'shot' }), /no visible area/);
+  for (const dpr of [0, -1]) await assert.rejects(setup({}, { innerWidth: 10, innerHeight: 10, devicePixelRatio: dpr }).run({ op: 'shot' }), /invalid pixel ratio/);
   await assert.rejects(setup({}, { innerWidth: 20000, innerHeight: 20000, devicePixelRatio: 1 }).run({ op: 'shot' }), /too large to capture/);
   const none = setup({ DOMRect: class {}, BrowsingContext: { get: () => ({ currentWindowGlobal: null }) } }, { innerWidth: 10, innerHeight: 10, devicePixelRatio: 1 });
   await assert.rejects(none.run({ op: 'shot' }), /the tab has no page to capture/);

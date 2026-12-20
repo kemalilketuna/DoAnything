@@ -56,6 +56,7 @@ async function shot(g: Gecko, s: Tab): Promise<string> {
   const v = await g.evaluate(s, '({ w: innerWidth, h: innerHeight, dpr: devicePixelRatio })') as { w: number; h: number; dpr: number };
   [v.w, v.h, v.dpr].forEach(finite);
   if (!(v.w > 0 && v.h > 0)) throw new Error('the tab has no visible area to capture');
+  if (!(v.dpr > 0)) throw new Error('the page reports an invalid pixel ratio');
   const scale = v.w * v.h * v.dpr * v.dpr <= MAX_PIXELS ? v.dpr : 1;
   if (v.w * v.h * scale * scale > MAX_PIXELS) throw new Error(`the page is too large to capture (${v.w}x${v.h})`);
   return await g.chrome(snapshot(s.bcid, v.w, v.h, scale), 30_000) as string;
