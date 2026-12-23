@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { DEVICE_MODES } from '../shared/device.ts';
 import { diffCaptures, formatDiff } from '../shared/netdiff.ts';
 import * as endpoint from './endpoint.ts';
 import { blindUnsafeWindow, parseHeader, UNSAFE_WINDOW_NOTE, VERDICTS } from '../shared/userscript.ts';
@@ -42,6 +43,9 @@ const HELP = `da - DoAnything CLI
   da key <tab> <key>           press a key: Enter, Escape, Tab, Backspace, Delete, Arrow*, Home, End, PageUp, PageDown, Space, or a char
   da nav <tab> <url>           navigate (http(s) or about:blank), wait for load: url<TAB>title
   da wait <tab> <selector> [ms]  wait for an element to exist (default 5000 ms): found|timeout <ms>
+  da device <tab> phone|tablet|both|off  see the tab as a phone (390 px) or tablet (768 px): touch and mobile user agent,
+                               attaches the debugger until off (not on Zen/Firefox); both: the two side by side in
+                               frames, width only (no touch or user agent), no debugger, a reload ends it
   da start [zen|firefox|firefox-developer-edition|nightly] [--restart] [--install <xpi>] [--port n] [--bin path]
                                start the browser with remote control (needed for nav, shot... on Zen/Firefox); --port is for Windows only
   da ls                        list scripts: id<TAB>enabled|disabled<TAB>name
@@ -344,6 +348,14 @@ async function main(a: string[]): Promise<void> {
         fs.writeFileSync(out, JSON.stringify(har));
         console.log(`${out}  ${har.log.entries.length} entries`);
       }
+      return;
+    }
+    case 'device': {
+      const u = `device <tab> ${DEVICE_MODES.join('|')}`;
+      const t = tab(arg(a, 1, u));
+      const mode = DEVICE_MODES.find((m) => m === a[2]);
+      if (!mode || a.length > 3) return fail(`usage: da ${u}`);
+      say(await call({ op: 'device', tab: t, mode }));
       return;
     }
     case 'inspect':

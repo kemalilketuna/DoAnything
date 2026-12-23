@@ -12,9 +12,16 @@ Only the decisions taken and why. The phase plans behind them are in git history
 - **Node runs `.ts` directly**, so the host and CLI need no build step. The extension uses WXT, React and Tailwind.
 
 ### Inspection (phase 2)
-- **Chrome uses `chrome.debugger` (CDP), attached per tab for a short time.** Attachment ends after 2 min idle, or 15 min while watching.
+- **Chrome uses `chrome.debugger` (CDP), attached per tab for a short time.** Attachment ends after 2 min idle, or 15 min while watching (device mode holds it, below).
 - **Every buffer has a limit.** Bodies are not copied; they are fetched from Chrome on demand.
 - **Secret headers, and values of secret keys in bodies, WebSocket frames and console text, are redacted by default** (`--raw` turns this off). Other body content is shown as is. `inspect` never shows storage or cookie values.
+
+### Device view (`da device`)
+- **`phone`/`tablet` are CDP emulation, held by the debugger until `off`, Cancel or the tab closes; no idle detach.** The user is looking at it. The mode is kept in `chrome.storage.session` and applied again after a service worker restart. `unwatch` and the watch idle time then end the capture only. The height is capped to the tab's so the whole screen is in view; no scaling, so click coordinates stay the page's.
+- **The user agent is Android Chrome with matching client hints**, as DevTools sets one for its devices: sites that serve mobile pages by user agent would otherwise not. Never an iPhone or iPad one: the engine is Chromium.
+- **No mouse-to-touch emulation** (`setEmitTouchEventsForMouse`): `da click` stays a trusted mouse click.
+- **`both` is two same-URL iframes injected with `userScripts.execute`, no debugger, so width only.** A site that refuses framing (`X-Frame-Options`, `frame-ancestors`, a script that hides the page in a frame) gets an error; security headers are never stripped. The page's own `frame-src` does not apply to frames an extension inserts. The frames are sandboxed without free top navigation so a frame-busting script cannot take the tab away.
+- **Zen/Firefox have `both` and `off` only.** The DevTools server can override touch and user agent but has no viewport size (Responsive Design Mode sizes the browser element from its own UI), and WebDriver BiDi is ruled out below.
 
 ### Zen / Firefox (phase 3)
 - **Zen is the first target, Firefox release the second.**

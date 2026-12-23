@@ -1,4 +1,6 @@
 import { createConsoleLog } from '../../shared/consolelog.ts';
+import { DEVICES, userAgentOverride } from '../../shared/device.ts';
+import type { Emulated } from '../../shared/device.ts';
 import { errMsg } from '../../shared/error.ts';
 import { buildHar, harBodies } from '../../shared/har.ts';
 import { createNetLog, describeBody, formatDetail } from '../../shared/netlog.ts';
@@ -9,10 +11,12 @@ import type { ExtensionRequest } from '../../shared/protocol.ts';
 import { notWatched, readLog, requestEntry } from '../../shared/watchlog.ts';
 
 const CDP_TIMEOUT_MS = 8000;
+const BAR_MS = 500;
 
 export type CdpSession = {
   tabId: number;
   watching: boolean;
+  device?: Emulated; // `da device`: the attach is held (no idle detach) until off, Cancel or the tab closes
   covering?: boolean; // coverage running: keep the session as long as a watch
   cov?: { g: string; stop(): void; scripts: Map<string, unknown>; contexts: Set<number>; meta: Map<string, { name: string; url: string; line: number }>; notes: string[]; skipped(): number };
   listeners: Set<(method: string, params: any) => void>; // temporary hooks for one-shot calls
@@ -23,6 +27,11 @@ export type CdpSession = {
   queue?: Promise<unknown>; // withSession calls on this tab, one at a time
   send<T = any>(method: string, params?: object): Promise<T>;
 };
+
+// The device mode of a tab outlives the service worker (not the browser or an extension reload, which drop the attach too).
+const deviceKey = (tabId: number) => `device:${tabId}`;
+const storedDevice = async (tabId: number) => (await chrome.storage.session.get(deviceKey(tabId)))[deviceKey(tabId)] as Emulated | undefined;
+const forgetDevice = (tabId: number) => chrome.storage.session.remove(deviceKey(tabId));
 
 const sessions = new Map<number, CdpSession>(); // bounded by open tabs; entries removed on every detach
 const attaching = new Map<number, Promise<CdpSession>>();
@@ -50,7 +59,23 @@ async function touch(s: CdpSession): Promise<void> {
   const ms = await idleMs(s.watching || !!s.covering);
   if (sessions.get(s.tabId) !== s) return; // detached meanwhile
   clearTimeout(s.timer);
-  s.timer = setTimeout(() => void detach(s.tabId), ms);
+  if (s.device && !s.watching && !s.covering) return;
+  s.timer = setTimeout(() => void release(s.tabId), ms);
+}
+
+// Ends watching and coverage (unwatch, or their idle time). The debugger is detached unless device mode still needs it.
+async function release(tabId: number): Promise<void> {
+  const s = sessions.get(tabId);
+  if (!s?.device) return detach(tabId);
+  clearTimeout(s.timer);
+  const off = [...(s.watching ? ['Network', 'Runtime', 'Log'] : []), ...(s.cov ? ['Debugger'] : [])];
+  s.watching = false;
+  s.covering = false;
+  for (const domain of off) await s.send(`${domain}.disable`).catch(() => {});
+  s.cov?.stop();
+  s.cov = undefined;
+  s.net.clear();
+  s.con.clear();
 }
 
 // Drops timer, buffers and map entry; the debugger is detached unless Chrome already did it.
@@ -98,6 +123,17 @@ async function getSession(tabId: number): Promise<CdpSession> {
         });
       }
       const s = make(tabId);
+      // Read after the attach: a Cancel that woke the worker has cleared it by now. Applied before anyone gets the session.
+      const device = await storedDevice(tabId);
+      if (device) {
+        try {
+          await applyDevice(s, device);
+        } catch (e) {
+          await forgetDevice(tabId);
+          await chrome.debugger.detach({ tabId }).catch(() => {});
+          throw e;
+        }
+      }
       sessions.set(tabId, s);
       return s;
     })().finally(() => attaching.delete(tabId));
@@ -120,6 +156,63 @@ export async function withSession<T>(tabId: number, fn: (s: CdpSession) => Promi
   });
   s.queue = run.catch(() => {});
   return run;
+}
+
+// Width media queries, pointer/hover, maxTouchPoints, meta viewport, user agent and client hints of a phone or tablet.
+// The height is capped to the tab's, so the whole screen of the device is in view.
+async function applyDevice(s: CdpSession, device: Emulated): Promise<{ width: number; height: number }> {
+  const { width, height, scale } = DEVICES[device];
+  // shortcut: a fixed wait for the debugging bar of a fresh attach to take its height off the tab; Chrome sends no event for it.
+  await new Promise((r) => setTimeout(r, BAR_MS));
+  const size = { width, height: Math.min(height, (await chrome.tabs.get(s.tabId)).height || height) };
+  const ua = (navigator as Navigator & { userAgentData: { brands: []; getHighEntropyValues(h: string[]): Promise<{ fullVersionList: [] }> } }).userAgentData;
+  const { fullVersionList } = await ua.getHighEntropyValues(['fullVersionList']);
+  await s.send('Emulation.setDeviceMetricsOverride', { ...size, deviceScaleFactor: scale, mobile: true, screenWidth: width, screenHeight: height, screenOrientation: { type: 'portraitPrimary', angle: 0 } });
+  await s.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+  await s.send('Emulation.setUserAgentOverride', userAgentOverride(device, navigator.userAgent, ua.brands, fullVersionList));
+  s.device = device;
+  return size;
+}
+
+// Every override gone; detaches unless watch or coverage holds the session.
+async function clearDevice(s: CdpSession): Promise<void> {
+  s.device = undefined;
+  try {
+    await s.send('Emulation.clearDeviceMetricsOverride');
+    await s.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+    await s.send('Emulation.setUserAgentOverride', { userAgent: '' });
+    // A never-shown tab lays out again only when a frame is produced, so innerWidth would stay narrow: focus emulation forces one.
+    await s.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+    await new Promise((r) => setTimeout(r, 300));
+    await s.send('Emulation.setFocusEmulationEnabled', { enabled: false });
+  } catch {
+    return detach(s.tabId); // detaching drops every override
+  }
+  if (!s.watching && !s.covering) await detach(s.tabId);
+}
+
+export async function emulate(tabId: number, device: Emulated): Promise<{ width: number; height: number }> {
+  await forgetDevice(tabId); // a new attach must not apply the old mode first
+  return withSession(tabId, async (s) => {
+    try {
+      const size = await applyDevice(s, device);
+      await chrome.storage.session.set({ [deviceKey(tabId)]: device });
+      return size;
+    } catch (e) {
+      await clearDevice(s); // no half-emulated tab
+      throw e;
+    }
+  });
+}
+
+// Back to the real screen; returns the mode that was on.
+export async function endEmulation(tabId: number): Promise<Emulated | undefined> {
+  const was = await storedDevice(tabId);
+  await forgetDevice(tabId);
+  await attaching.get(tabId)?.catch(() => {});
+  if (sessions.get(tabId)?.device) await withSession(tabId, clearDevice);
+  else if (was && !sessions.has(tabId)) await chrome.debugger.detach({ tabId }).catch(() => {}); // left by an earlier worker
+  return was;
 }
 
 // A page exception becomes the error, with its message.
@@ -151,8 +244,14 @@ export function initCdp(): void {
     s.net.handle(method, params);
     s.con.handle(method, params);
   });
-  chrome.debugger.onDetach.addListener((src) => void (src.tabId !== undefined && detach(src.tabId, true)));
-  chrome.tabs.onRemoved.addListener((tabId) => void detach(tabId));
+  // Cancel on the debugging bar, or the tab going away, ends device mode too.
+  const gone = (tabId: number, alreadyDetached: boolean) => (void forgetDevice(tabId), void detach(tabId, alreadyDetached));
+  chrome.debugger.onDetach.addListener((src) => void (src.tabId !== undefined && gone(src.tabId, true)));
+  chrome.tabs.onRemoved.addListener((tabId) => gone(tabId, false));
+  // A restarted worker attaches again to the tabs in device mode, which applies it again.
+  void chrome.storage.session.get(null).then((all) => {
+    for (const key of Object.keys(all)) if (key.startsWith('device:')) void withSession(Number(key.slice(7)), async () => {}).catch(() => chrome.storage.session.remove(key));
+  });
 }
 
 const GONE = /No resource with given identifier|No data found|not found/i;
@@ -178,7 +277,7 @@ export async function handleCdp(req: CdpReq, tabId: number): Promise<unknown> {
           await s.send('Runtime.enable');
           await s.send('Log.enable');
         } catch (e) {
-          await detach(tabId);
+          await release(tabId);
           throw e;
         }
       }
@@ -187,7 +286,7 @@ export async function handleCdp(req: CdpReq, tabId: number): Promise<unknown> {
     });
   }
   if (req.op === 'unwatch') {
-    await detach(tabId);
+    await release(tabId);
     return { tabId, watching: false };
   }
   const s = await watched(tabId);

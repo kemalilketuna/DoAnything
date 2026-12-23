@@ -21,6 +21,12 @@ Where Brave looks for the host: on Windows the `HKCU\Software\Chromium\NativeMes
 
 `watch`, `inspect`, `listeners`, `coverage` and the actions (`click`, `type`, `key`, `nav`, `wait`) use the browser's debugger API, so it shows a "DoAnything started debugging this browser" bar while attached. `da unwatch <tab>` detaches; sessions also detach after 2 minutes idle, or 15 minutes while watching. A browser started with `--silent-debugger-extension-api` hides the bar.
 
+## Phone and tablet view
+
+`da device <tab> phone` or `tablet` shows the tab 390 px or 768 px wide in portrait (the height is capped to the tab's), with touch (`pointer: coarse`, `hover: none`) and an Android Chrome user agent. It stays, with the debugging bar, until `da device <tab> off`, **Cancel** on the bar, or closing the tab. Reload the page for sites that pick their version on load.
+
+`da device <tab> both` puts the two widths side by side in two frames of the current page, with no debugging bar. It emulates the width only, not touch or the user agent, and a reload ends it. A site that refuses to be framed gets an error; use `phone` or `tablet` there. On a narrow window the two scroll sideways.
+
 ## Other Chrome profiles
 
 `install.sh --user-data-dir <dir>` (or `install.ps1 --user-data-dir <dir>`) also registers the host for a Chrome profile directory other than the default.

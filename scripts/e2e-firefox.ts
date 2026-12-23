@@ -228,6 +228,16 @@ try {
     return l.trim().split(/\s+/)[0]!;
   };
 
+  await check('1b. device: both and off work; phone is refused', async () => {
+    const e = await daFail('device', T, 'phone');
+    if (!e.includes('not supported on Zen/Firefox')) throw new Error(e);
+    await da('device', T, 'both');
+    const frames = `document.getElementById('da-device-both')?.shadowRoot.querySelectorAll('iframe').length ?? 0`;
+    eq(await da('eval', T, frames), '2', 'frames');
+    await da('device', T, 'off');
+    eq(await da('eval', T, frames), '0', 'removed');
+  });
+
   await check('2. watch --reload captures the load GET; net default/--all/--grep/--json', async () => {
     await da('watch', T, '--reload');
     await until('GET captured', async () => (await da('net', T)).includes('/api/items'));

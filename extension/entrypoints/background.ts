@@ -4,6 +4,7 @@ import { tabMatches } from '../../shared/page.ts';
 import { readCapped } from '../lib/gmfetch.ts';
 import { handleActions } from '../lib/actions.ts';
 import { handleCdp, initCdp } from '../lib/cdp.ts';
+import { handleDevice } from '../lib/device.ts';
 import { createHostLink } from '../lib/hostlink.ts';
 import { initGmBridge } from '../lib/gmbridge.ts';
 import { handleInspect } from '../lib/inspect.ts';
@@ -290,6 +291,7 @@ export default defineBackground(() => {
       await chrome.tabs.remove(tab.id!);
       return null;
     }
+    if (req.op === 'device') return handleDevice(req, tab);
     if (req.op === 'eval') {
       if (!chrome.userScripts?.execute)
         throw new Error(import.meta.env.FIREFOX ? 'user scripts are off: click "Grant permissions" in the DoAnything page (see da doctor)' : 'user scripts are off: turn on "Allow User Scripts" for DoAnything in chrome://extensions (see da doctor)');

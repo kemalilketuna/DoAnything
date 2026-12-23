@@ -38,6 +38,7 @@ DoAnything exists to put custom JS straight into the user's browser, so the runn
 ## Commands
 
 - page: `da tabs | open <url> | close <tab> | eval <tab> <js> | shot <tab> <out.png> | inspect <tab> | ax <tab> [selector]`
+- device view: `da device <tab> phone|tablet|both|off`: see the tab as a phone (390 px) or tablet (768 px), portrait; see "Phone and tablet view"
 - network: `da watch <tab> [--reload] | unwatch <tab> | net <tab> [--all] [--grep re] [--json] [--raw] | req <tab> <n> [--raw] | har <tab> <out.har> [--raw] | console <tab> [--clear] [--raw] | net-diff <a.json> <b.json>`
 - code: `da listeners <tab> <selector> [--ancestors] | sources <tab> | source <tab> <id|url> [--grep re] [--lines a:b] | coverage start|stop <tab>`
 - actions (trusted input): `da click <tab> <selector> | type <tab> <selector> <text|-> | key <tab> <key> | nav <tab> <url> | wait <tab> <selector> [ms]`
@@ -53,6 +54,12 @@ DoAnything exists to put custom JS straight into the user's browser, so the runn
 4. Find the code: `da listeners`, `da coverage start|stop`, `da source <tab> <id> --grep <re>`. Coverage (lazy scripts included) uses breakpoints and slows each function's first 20 calls: start it right before the action, stop it right after. Counts stop at 20 (`20+`); cross-site iframes are not covered (on Zen/Firefox also iframes added after start).
 5. Write the script the way the frontend does it (see "Do it the way the site's own frontend does"); verify it.
 6. ALWAYS `da unwatch <tab>` when done: while attached the user sees a yellow "debugging" infobar.
+
+## Phone and tablet view
+
+- `da device <tab> phone|tablet`: the page gets that width (the height is capped to the tab's), device scale factor, touch (`pointer: coarse`, `hover: none`, `maxTouchPoints`) and an Android Chrome user agent with matching client hints. It stays until `off`, the user presses Cancel on the yellow bar, or the tab closes; it survives reloads and navigation. Reload (`da eval <tab> 'location.reload()'`) for sites that choose their version when the page loads (server-side user agent checks, `'ontouchstart' in window`). `eval`, `click`, `type`, `shot` and the rest work on the emulated page; `click` is a mouse click, not a tap. Not on Zen/Firefox.
+- `da device <tab> both`: the two widths side by side, as two frames of the current URL over the page. Width only: no touch, no mobile user agent. No yellow bar, works on Zen/Firefox. A reload or navigation of the tab ends it. Sites that refuse framing get an error: use `phone` or `tablet`. While it is on, `da click` cannot reach into the frames (a selector matches the page underneath and reports it covered); use `da eval <tab> 'const [phone, tablet] = document.getElementById("da-device-both").shadowRoot.querySelectorAll("iframe"); phone.contentDocument.title'`. `da shot` shows the frames. Userscripts run inside a frame only if they run in all frames (`@all-frames`, or a `@grant` without `@noframes`).
+- `da device <tab> off` when done.
 
 ## Recipe: patch an API response (`@world main`)
 

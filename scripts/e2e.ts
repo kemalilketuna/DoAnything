@@ -175,6 +175,14 @@ const BOOM = `// ==UserScript==
 throw new Error('boom-e2e');
 `;
 
+// `da device`: buttons in the far corner (a click at the wrong scale or offset misses them), an input, a root overflow of its own.
+const devPage = (meta: boolean) => `<!doctype html><html style="overflow: scroll"><title>Dev</title><meta charset=utf-8>${meta ? '<meta name=viewport content="width=device-width, initial-scale=1">' : ''}
+<style>body{margin:0;height:2000px} #corner{position:fixed;right:4px;bottom:4px;width:40px;height:30px} #in{position:fixed;left:4px;top:4px}</style>
+<input id=in><button id=corner onclick="window.__hit=(window.__hit||0)+1">x</button>`;
+const BUST = `<!doctype html><title>Bust</title><style id=x>body{display:none}</style><body><p>secret</p>
+<script>if (self === top) document.getElementById('x').remove(); else top.location = self.location;</script>`;
+const seen: { url: string; ua: string; mobile: string; platform: string }[] = [];
+
 let chrome: ChildProcess | undefined;
 let server: http.Server | undefined;
 let tlsServer: https.Server | undefined;
@@ -183,6 +191,14 @@ try {
   server = http.createServer((req, res) => {
     const u = (req.url ?? '/').split('?')[0];
     const send = (type: string, body: string, extra: Record<string, string> = {}) => (res.writeHead(200, { 'content-type': type, ...extra }), res.end(body));
+    if (u === '/dev' || u === '/nometa') {
+      seen.push({ url: req.url!, ua: String(req.headers['user-agent']), mobile: String(req.headers['sec-ch-ua-mobile']), platform: String(req.headers['sec-ch-ua-platform']) });
+      return send('text/html', devPage(u === '/dev'));
+    }
+    if (u === '/xfo') return send('text/html', '<!doctype html><title>XFO</title><p>no frames', { 'x-frame-options': 'DENY' });
+    if (u === '/csp') return send('text/html', '<!doctype html><title>CSP</title><p>no frames', { 'content-security-policy': "frame-ancestors 'none'" });
+    if (u === '/nosrc') return send('text/html', '<!doctype html><title>Nosrc</title><p>no child frames', { 'content-security-policy': "frame-src 'none'" });
+    if (u === '/bust') return send('text/html', BUST);
     if (u === '/t') return send('text/html', TPAGE, { 'set-cookie': `sid=${COOKIE_VAL}; HttpOnly; Path=/` });
     if (u === '/other') return send('text/html', '<!doctype html><title>Other</title><p>other');
     if (u === '/dbg') return send('text/html', DBG);
@@ -811,6 +827,197 @@ GM_download({ url: '/redir', name: 'e2e-redir.json', onload: () => (document.bod
     await until('watch idle detach', async () => !(await attached(xn)), 8000);
     await mgr.eval(`chrome.storage.local.remove('cdpIdleOverride')`);
     await da('close', x);
+  });
+
+  // ================= da device =================
+  const ev = async (tab: string, code: string) => daJson(tab, code);
+  const LOOK = `({ w: innerWidth, h: innerHeight, coarse: matchMedia('(pointer: coarse)').matches, hover: matchMedia('(hover: none)').matches, narrow: matchMedia('(max-width: 400px)').matches, touch: navigator.maxTouchPoints, ua: navigator.userAgent, mobile: navigator.userAgentData.mobile, platform: navigator.userAgentData.platform, dpr: devicePixelRatio })`;
+  const openTab = async (p: string) => (await da('open', base + p)).split('\t')[0]!;
+  const stored = async (id: string) => (await mgr.eval(`chrome.storage.session.get('device:${id}').then(r => r['device:${id}'] ?? null)`)) as string | null;
+  const pngSize = async (id: string) => {
+    const f = path.join(shots, `da-${id}-${Date.now()}.png`);
+    await da('shot', id, f);
+    const b = fs.readFileSync(f);
+    console.log(`     screenshot ${f}`);
+    return [b.readUInt32BE(16), b.readUInt32BE(20)];
+  };
+
+  await check('29. device phone: width, pointer, hover, touch, UA and hints; a reload sends them', async () => {
+    const id = await openTab('dev?a');
+    const was = await ev(id, LOOK);
+    eq([was.coarse, was.touch, was.narrow], [false, 0, false], 'before');
+    const out = await da('device', id, 'phone');
+    if (!/^phone 390x\d+$/.test(out)) throw new Error(out);
+    eq(await attached(Number(id)), true, 'attached');
+    const p = await ev(id, LOOK);
+    eq([p.w, p.coarse, p.hover, p.narrow, p.touch, p.mobile, p.platform, p.dpr], [390, true, true, true, 5, true, 'Android', 3], 'phone');
+    if (p.h > 844 || !/Android.* Mobile /.test(p.ua)) throw new Error(JSON.stringify(p));
+    await da('nav', id, base + 'dev?b');
+    const req = seen.filter((r) => r.url === '/dev?b').at(-1)!;
+    if (!/Android.* Mobile /.test(req.ua)) throw new Error(req.ua);
+    eq([req.mobile, req.platform], ['?1', '"Android"'], 'client hints on the request');
+    eq(await ev(id, `'ontouchstart' in window`), true, 'touch events after a load');
+    eq(await ev(id, LOOK).then((x) => x.w), 390, 'kept across navigation');
+    await da('nav', id, base.replace('127.0.0.1', 'localhost') + 'dev?c');
+    eq(await ev(id, '[innerWidth, navigator.maxTouchPoints]'), [390, 5], 'kept across a cross-site navigation');
+    await da('device', id, 'off');
+    const now = await ev(id, LOOK);
+    eq([now.w, now.coarse, now.touch, now.ua, now.mobile, now.dpr], [was.w, false, 0, was.ua, false, was.dpr], 'restored');
+    eq([await attached(Number(id)), await stored(id)], [false, null], 'detached, forgotten');
+    eq(await da('device', id, 'off'), 'off', 'off when not on');
+    eq(await attached(Number(id)), false, 'off attaches nothing');
+    await da('close', id);
+  });
+
+  await check('30. device: click and type land, shot is the device screen; tablet after phone', async () => {
+    for (const p of ['dev', 'nometa']) {
+      const id = await openTab(p);
+      await da('device', id, 'phone');
+      await da('click', id, '#corner');
+      eq(await ev(id, 'window.__hit ?? 0') , 0, 'isolated world has no page global');
+      eq(JSON.parse(await da('eval', id, '--main', 'window.__hit ?? 0')), 1, `click on /${p}`);
+      eq(await da('type', id, '#in', 'hi'), 'hi', 'type');
+      const [vw, vh] = (await ev(id, p === 'dev' ? '[innerWidth, innerHeight]' : '[390, visualViewport.height * visualViewport.scale]')) as [number, number];
+      const [w, h] = await pngSize(id);
+      eq(w, vw * 3, 'shot width');
+      if (Math.abs(h! - vh * 3) > 6) throw new Error(`shot height ${h}, viewport ${vh}`);
+      eq(await ev(id, 'navigator.maxTouchPoints'), 5, 'kept after one-shots');
+      const out = await da('device', id, 'tablet');
+      if (!/^tablet 768x\d+$/.test(out)) throw new Error(out);
+      const t = await ev(id, LOOK);
+      eq([t.coarse, t.mobile], [true, false], 'tablet');
+      if (/ Mobile /.test(t.ua) || !/Android/.test(t.ua)) throw new Error(t.ua);
+      if (p === 'dev') eq(t.w, 768, 'tablet width');
+      await da('click', id, '#corner');
+      eq(JSON.parse(await da('eval', id, '--main', 'window.__hit')), 2, 'tablet click');
+      await da('close', id);
+      await until('forgotten with the tab', async () => (await stored(id)) === null);
+    }
+  });
+
+  await check('31. device and watch: no idle detach; watch, unwatch and off keep what the other holds', async () => {
+    const id = await openTab('dev');
+    const n = Number(id);
+    const real = await ev(id, '[innerWidth, navigator.userAgent]');
+    await mgr.eval(`chrome.storage.local.set({ cdpIdleOverride: { oneShotMs: 800, watchMs: 1500 } })`);
+    try {
+      await da('watch', id);
+      await da('device', id, 'phone');
+      await da('unwatch', id);
+      await sleep(1500);
+      eq([await attached(n), await ev(id, 'innerWidth')], [true, 390], 'after unwatch and past the idle time');
+      await da('watch', id);
+      await until('watch idles out', async () => (await daFail('net', id)).includes('not watched'), 8000).catch(() => {});
+      await sleep(2000); // "da net" itself restarts the idle time: leave it alone for one watch period
+      if (!(await daFail('net', id)).includes('not watched')) throw new Error('watch still on');
+      eq([await attached(n), await ev(id, 'innerWidth')], [true, 390], 'device outlives the watch idle time');
+      await mgr.eval(`chrome.storage.local.remove('cdpIdleOverride')`);
+      await da('watch', id);
+      await da('device', id, 'off');
+      eq([await attached(n), await ev(id, '[innerWidth, navigator.userAgent]')], [true, real], 'off under watch: restored, still attached');
+      await da('nav', id, base + 'dev?w');
+      if (!(await da('net', id, '--all')).includes('/dev?w')) throw new Error('watch stopped capturing');
+      await da('device', id, 'off');
+      eq(await attached(n), true, 'off when not on leaves the watch');
+      await da('unwatch', id);
+      eq(await attached(n), false, 'detached');
+    } finally {
+      await mgr.eval(`chrome.storage.local.remove('cdpIdleOverride')`);
+    }
+    await da('close', id);
+  });
+
+  await check('32. device survives a service worker restart; a lost target ends it', async () => {
+    const id = await openTab('dev');
+    await da('device', id, 'phone');
+    const sw = async () => ((await cdp.send('Target.getTargets')).targetInfos as { targetId: string; type: string; url: string }[]).filter((x) => x.type === 'service_worker' && x.url.startsWith(`chrome-extension://${EXTENSION_ID}/`));
+    const before = await sw();
+    for (const x of before) await cdp.send('Target.closeTarget', { targetId: x.targetId });
+    await until('the worker is gone', async () => !(await sw()).some((x) => before.some((o) => o.targetId === x.targetId)));
+    await reconnect(); // wakes the worker
+    await until('host connected again', async () => (await status())?.connected, 30000);
+    await sleep(1000);
+    eq([await ev(id, '[innerWidth, navigator.maxTouchPoints]'), await attached(Number(id))], [[390, 5], true], 'after restart');
+    await da('click', id, '#corner');
+    eq([JSON.parse(await da('eval', id, '--main', 'window.__hit')), await ev(id, 'innerWidth')], [1, 390], 'one-shot after restart');
+    // The same onDetach as Cancel on the debugging bar (which cannot be clicked from here): Chrome drops the debugger itself.
+    const { targetInfos } = await cdp.send('Target.getTargets');
+    const t = (targetInfos as { targetId: string; url: string; type: string }[]).find((x) => x.type === 'page' && x.url === base + 'dev')!;
+    const { sessionId } = await cdp.send('Target.attachToTarget', { targetId: t.targetId, flatten: true });
+    await cdp.send('Page.navigate', { url: 'chrome://version' }, sessionId);
+    await until('forgotten', async () => (await stored(id)) === null);
+    await cdp.send('Page.navigate', { url: base + 'dev' }, sessionId);
+    await cdp.send('Target.detachFromTarget', { sessionId });
+    await until('back', async () => (await ev(id, 'location.pathname')) === '/dev');
+    eq([await ev(id, 'navigator.maxTouchPoints'), await attached(Number(id))], [0, false], 'no longer emulated');
+    await da('close', id);
+  });
+
+  const FRAMES = `[...(document.getElementById('da-device-both')?.shadowRoot.querySelectorAll('iframe') ?? [])]`;
+  const overlay = `!!document.getElementById('da-device-both')`;
+
+  await check('33. device both: two same-URL frames, no debugger; off restores; switching; userscripts', async () => {
+    await put('e2e-frames', `// ==UserScript==
+// @name        e2e frames
+// @match       http://127.0.0.1/*
+// @all-frames
+// ==/UserScript==
+document.documentElement.dataset.runs = String(1 + Number(document.documentElement.dataset.runs ?? 0));
+`);
+    await synced('e2e-frames');
+    const id = await openTab('dev?q=1#h');
+    const n = Number(id);
+    const styleOf = `[document.documentElement.hasAttribute('style'), document.documentElement.style.cssText]`;
+    const was = await ev(id, styleOf);
+    eq(await da('device', id, 'both'), 'both', 'output');
+    eq(await ev(id, `${FRAMES}.map(f => [f.contentWindow.innerWidth, f.contentWindow.location.href === location.href])`), [[390, true], [768, true]], 'frames');
+    eq(await ev(id, `[...document.getElementById('da-device-both').shadowRoot.querySelectorAll('iframe')].map(f => f.previousSibling.textContent)`), ['Phone · 390px', 'Tablet · 768px'], 'labels');
+    eq(await attached(n), false, 'no debugger');
+    eq(await ev(id, 'document.documentElement.style.overflow'), 'hidden', 'page does not scroll behind');
+    await until('userscript ran in the frames', async () => (await ev(id, `${FRAMES}.map(f => f.contentDocument.documentElement.dataset.runs ?? '')`)).join() === '1,1');
+    eq(await ev(id, `[document.documentElement.dataset.runs, ${FRAMES}.some(f => f.contentDocument.getElementById('da-device-both'))]`), ['1', false], 'once on top, no overlay inside');
+    eq(await ev(id, `(() => { const b = document.getElementById('da-device-both').shadowRoot.firstChild; return [b.scrollWidth > b.clientWidth, b.scrollWidth >= 1230]; })()`), [true, true], 'a narrow tab scrolls sideways');
+    const click = await daFail('click', id, '#corner');
+    if (!/covered|da-device-both/.test(click)) throw new Error(click);
+    await pngSize(id);
+    const shot1 = await attached(n);
+    await ev(id, `${FRAMES}[0].contentDocument.getElementById('corner').click()`);
+    eq(await da('device', id, 'both'), 'both', 'again');
+    eq(await ev(id, `${FRAMES}.length`), 2, 'still two');
+    await da('device', id, 'phone');
+    eq([await ev(id, overlay), await ev(id, 'innerWidth'), await ev(id, styleOf)], [false, 390, was], 'both -> phone');
+    await da('device', id, 'both');
+    eq(await ev(id, `[navigator.maxTouchPoints, ${FRAMES}.map(f => f.contentWindow.innerWidth), / Mobile /.test(${FRAMES}[0].contentWindow.navigator.userAgent)]`), [0, [390, 768], false], 'phone -> both');
+    await da('device', id, 'tablet');
+    eq([await ev(id, overlay), await ev(id, 'innerWidth')], [false, 768], 'both -> tablet');
+    await da('device', id, 'both');
+    eq(await da('device', id, 'off'), 'off', 'off');
+    eq([await ev(id, overlay), await ev(id, styleOf)], [false, was], 'page restored');
+    console.log(`     attached after shot: ${shot1}`);
+    await da('device', id, 'both');
+    await da('eval', id, 'location.reload()');
+    await until('a reload ends it', async () => (await ev(id, `document.readyState === 'complete' && !${overlay}`)) === true);
+    await da('rm', 'e2e-frames');
+    await da('close', id);
+  });
+
+  await check('34. device both on a page that refuses framing: an error, the page as before, the previous mode back', async () => {
+    for (const p of ['xfo', 'csp', 'bust']) {
+      const id = await openTab(p);
+      const state = `[location.href, document.documentElement.getAttribute('style'), ${overlay}, getComputedStyle(document.body).display]`;
+      const was = await ev(id, state);
+      const e = await daFail('device', id, 'both').catch((err) => { throw new Error(`${p}: ${err.message}`); });
+      if (!/phone" or "tablet/.test(e)) throw new Error(`${p}: ${e}`);
+      await sleep(500);
+      eq(await ev(id, state), was, `${p}: untouched`);
+      if (p === 'xfo') {
+        await da('device', id, 'phone');
+        await daFail('device', id, 'both');
+        eq([await ev(id, 'navigator.maxTouchPoints'), await stored(id)], [5, 'phone'], 'phone is back');
+        await da('device', id, 'off');
+      }
+      await da('close', id);
+    }
   });
 
   await check('27. SKILL.md main-world fetch/XHR recipe patches both paths; disable restores', async () => {
