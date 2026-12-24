@@ -43,7 +43,17 @@ Update: rerun the one-liner, then reload the extension in Chrome, Brave or Edge.
 
 ### Only want to run scripts
 
-No Node, no `da`. Download `doanything-<version>-chrome.zip` or the `.xpi` from the [latest release](https://github.com/kemalilketuna/DoAnything/releases/latest). Chrome, Brave, Edge: unzip it, open `chrome://extensions`, turn on Developer mode and choose Load unpacked. Zen, Firefox: open the `.xpi`. Open a link to a `.user.js` file and the extension offers to install it. Each browser keeps its own scripts.
+No agent, no `da`, no native host: `--no-host` installs just the extension.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/kemalilketuna/DoAnything/main/install.sh | sh -s -- --no-host
+```
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/kemalilketuna/DoAnything/main/install.ps1))) --no-host
+```
+
+Want `da` later? Run the normal install command. Or without the installer: download `doanything-<version>-chrome.zip` or the `.xpi` from the [latest release](https://github.com/kemalilketuna/DoAnything/releases/latest). Chrome, Brave, Edge: unzip it, open `chrome://extensions`, turn on Developer mode and choose Load unpacked. Zen, Firefox: open the `.xpi`. Open a link to a `.user.js` file and the extension offers to install it. Each browser keeps its own scripts.
 
 ## Uninstall
 

@@ -2,7 +2,7 @@
 
 You are a coding agent (Claude Code, Codex, Cursor, OpenCode, ...) and the user asked you to install DoAnything. Do the steps below in order. Run every command yourself; only the browser clicks in step 3 need the user's hands. Do not stop after step 1: the install is done only when `da doctor` passes for the user's browser.
 
-DoAnything has three parts: the `da` CLI and a native host (installed by `install.sh`, or `install.ps1` on Windows; only for agents, the extension runs scripts without them), a browser extension, and a skill that teaches you to use `da`.
+DoAnything has three parts: the `da` CLI and a native host (installed by `install.sh`, or `install.ps1` on Windows; only for agents, the extension runs scripts without them; if the user wants only that, pass `--no-host` in step 2 and skip step 4), a browser extension, and a skill that teaches you to use `da`.
 
 ## 1. Check requirements
 
@@ -27,6 +27,8 @@ It downloads the latest release into `~/.doanything/app` (checksum-verified), re
 
 - `~/.claude/skills/doanything` (Claude Code, also read by Cursor and OpenCode)
 - `~/.agents/skills/doanything` (Codex, Cursor, OpenCode)
+
+Only the extension, no `da`, host or skill: `curl -fsSL https://raw.githubusercontent.com/kemalilketuna/DoAnything/main/install.sh | sh -s -- --no-host`, on Windows `& ([scriptblock]::Create((irm https://raw.githubusercontent.com/kemalilketuna/DoAnything/main/install.ps1))) --no-host`.
 
 Without a terminal it asks nothing. If it prints that `~/.local/bin` is not on PATH, add it to the user's shell profile (`~/.zshrc` or `~/.bashrc`): `export PATH="$HOME/.local/bin:$PATH"`. Read the end of its output: it lists the browser steps left.
 

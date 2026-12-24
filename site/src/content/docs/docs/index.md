@@ -17,7 +17,21 @@ The agent runs every command and tells you which browser clicks are yours. It is
 
 ## Only want to run scripts
 
-No `da` and no native host. Take `doanything-<version>-chrome.zip` or the `.xpi` from the [latest release](https://github.com/kemalilketuna/DoAnything/releases/latest). In Chrome, Brave or Edge, unzip it, open `chrome://extensions`, turn on Developer mode and choose Load unpacked. In Zen or Firefox, open the `.xpi`. Then open a link to a `.user.js` file and install it from the page that shows. Each browser keeps its own scripts.
+`--no-host` installs just the extension: no `da`, no native host, no agent skill.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/kemalilketuna/DoAnything/main/install.sh | sh -s -- --no-host
+```
+
+Windows (PowerShell):
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/kemalilketuna/DoAnything/main/install.ps1))) --no-host
+```
+
+It ends with the browser steps left. To add `da` later, run the normal install command below; to go back, uninstall first, then run this one.
+
+Without the installer, take `doanything-<version>-chrome.zip` or the `.xpi` from the [latest release](https://github.com/kemalilketuna/DoAnything/releases/latest). In Chrome, Brave or Edge, unzip it, open `chrome://extensions`, turn on Developer mode and choose Load unpacked. In Zen or Firefox, open the `.xpi`. Then open a link to a `.user.js` file and install it from the page that shows. Each browser keeps its own scripts.
 
 ## Install by hand
 
@@ -39,7 +53,7 @@ The installer puts the latest release in `~/.doanything/app`, registers the nati
 
 From a clone (`git clone https://github.com/kemalilketuna/DoAnything.git && cd DoAnything && ./install.sh`, or `powershell -ExecutionPolicy Bypass -File .\install.ps1` on Windows) it uses the release too, and builds only when your extension sources differ from it (for example unreleased changes on main; it then fetches pnpm if missing). A clone runs `da` and the host from its own `.ts` files, so it needs Node 22.18 or newer.
 
-Options are passed through: `--user-data-dir <dir>` also registers the host for a custom Chrome profile dir, `--home <dir>` installs into another home. `NO_OPEN=1` (`$env:NO_OPEN = 1` in PowerShell) skips opening the browser and file manager.
+Options are passed through: `--no-host` installs only the extension, `--user-data-dir <dir>` also registers the host for a custom Chrome profile dir, `--home <dir>` installs into another home. `NO_OPEN=1` (`$env:NO_OPEN = 1` in PowerShell) skips opening the browser and file manager.
 
 Claude Code can take the skill as a plugin instead (it still needs `install.sh` for `da`):
 

@@ -1,6 +1,7 @@
 #!/bin/sh
-# Install or update DoAnything: ./install.sh [--home <dir>] [--user-data-dir <dir>] [--allow-unsigned] | --uninstall
+# Install or update DoAnything: ./install.sh [--no-host] [--home <dir>] [--user-data-dir <dir>] [--allow-unsigned] | --uninstall
 # Without a clone: curl -fsSL https://raw.githubusercontent.com/kemalilketuna/DoAnything/main/install.sh | sh
+# --no-host: only the extension, to run scripts; no da, native host or agent skill (curl ... | sh -s -- --no-host).
 set -eu
 REPO_URL=https://github.com/kemalilketuna/DoAnything
 # --home <dir> installs into another home, so the curl-mode app dir lives there too (absolute: we cd later).
@@ -12,6 +13,14 @@ PNPM_VERSION=12.23.0
 NODE_MIN="22.18"
 
 die() { echo "error: $*" >&2; exit 1; }
+
+NO_HOST=""
+case " $* " in *" --no-host "*) NO_HOST=1 ;; esac
+HOST="$H/.doanything/bin/host" # the first thing an install with the host writes
+case " $* " in *" --uninstall "*) ;; *)
+  # Dropping the app dir under it would leave a host that cannot start.
+  [ -z "$NO_HOST" ] || [ ! -e "$HOST" ] || die "da and its host are installed; for the extension only, first run: $APP/install.sh --uninstall (in a clone: ./install.sh --uninstall), then this again. Scripts stay in the browser" ;;
+esac
 
 # Only for a clone, or where the release's da binary does not run.
 need_node() {
@@ -78,8 +87,11 @@ install_ts() { (cd "$ORIG" && if [ -x "$DA" ]; then "$DA" __install "$@"; else n
 pnpm() { if command -v pnpm >/dev/null 2>&1; then command pnpm "$@"; else npx -y "pnpm@$PNPM_VERSION" "$@"; fi; }
 
 case " $* " in *" --uninstall "*)
-  [ -x "$DA" ] || need_node "to uninstall"
-  install_ts "$@"
+  # Neither: a --no-host install, nothing registered to undo.
+  if [ -x "$DA" ] || [ -e "$HOST" ]; then
+    [ -x "$DA" ] || need_node "to uninstall"
+    install_ts "$@"
+  fi
   [ "$ROOT" != "$APP" ] || { rm -rf "$APP"; echo "removed $APP"; }
   exit ;;
 esac
@@ -134,7 +146,7 @@ if [ -z "$HOME_GIVEN" ] && { [ ! -e .git ] || git diff --quiet "v$VERSION" -- ex
   PREBUILT=1
   echo "Using the prebuilt v$VERSION release."
   # A clone keeps running its own .ts files, so edits to the host take effect.
-  if [ ! -e .git ]; then fetch_da; fi
+  if [ -z "$NO_HOST" ] && [ ! -e .git ]; then fetch_da; fi
 else
   need_node "to build the extension"
   # Server deps (workerd etc., ~350 MB) are only needed to test/deploy the sync server.
@@ -142,9 +154,9 @@ else
   pnpm build
 fi
 rm -f "$ZIP" "$SUMS"
-[ -x "$DA" ] || need_node "for da here"
+[ -n "$NO_HOST" ] || [ -x "$DA" ] || need_node "for da here"
 
-# Gecko browsers found: the same places as gecko/apps.ts (a test compares them).
+# Gecko browsers found: the same places as gecko/apps.ts (a test compares them), which --no-host has nothing to run with.
 has() { case "$GECKO" in *" $1 "*) return 0 ;; esac; return 1; }
 GECKO=""
 while IFS='|' read -r NAME MACAPP BIN; do
@@ -160,14 +172,14 @@ LIST
 [ -z "$GECKO" ] || [ -n "$PREBUILT" ] || command -v zip >/dev/null 2>&1 || die "zip is required to package the Zen/Firefox build (apt install zip)"
 UNSIGNED=""
 case " $* " in *" --allow-unsigned "*) UNSIGNED=1 ;; esac
-if has zen && [ -z "$UNSIGNED" ] && [ -t 0 ] && [ -t 1 ]; then
+if has zen && [ -z "$NO_HOST" ] && [ -z "$UNSIGNED" ] && [ -t 0 ] && [ -t 1 ]; then
   echo "Zen only runs add-ons signed by Mozilla; DoAnything built from source is not."
   echo "Saying yes sets xpinstall.signatures.required=false in your Zen profile (user.js); ./install.sh --uninstall reverts it."
   printf 'Allow unsigned add-ons in Zen? [y/N] '
   read -r ANS || ANS=n
   case "$ANS" in y|Y|yes|Yes) UNSIGNED=1 ;; esac
 fi
-install_ts "$@" ${UNSIGNED:+--allow-unsigned}
+[ -n "$NO_HOST" ] || install_ts "$@" ${UNSIGNED:+--allow-unsigned}
 
 XPI="$ROOT/dist/doanything-$VERSION-unsigned.xpi"
 SIGNED="$ROOT/dist/doanything-$VERSION.xpi"
@@ -228,7 +240,12 @@ After an update (rerun the install command) click the reload icon on the extensi
 MSG
 
 # Convenience only; skipped in tests (--home) or with NO_OPEN=1, and never fatal.
-if has zen && [ -z "$HOME_GIVEN" ] && [ -t 0 ] && [ -t 1 ]; then
+if [ -n "$NO_HOST" ]; then
+  if has zen && [ -f "$SIGNED" ]; then
+    if [ "$(uname -s)" = Darwin ]; then ZENCMD='open -a Zen'; else ZENCMD=zen; fi
+    printf '\nZen: open the signed add-on: %s "%s"\n' "$ZENCMD" "$SIGNED"
+  fi
+elif has zen && [ -z "$HOME_GIVEN" ] && [ -t 0 ] && [ -t 1 ]; then
   echo
   da start zen --restart --install "$XPI" || echo "Retry: da start zen --restart --install \"$XPI\""
 elif has zen; then
@@ -241,7 +258,7 @@ fi
 
 if has firefox; then
   if [ -f "$SIGNED" ]; then
-    if [ "$(uname -s)" = Darwin ]; then FXCMD='open -a Firefox'; else FXCMD='da start firefox --install'; fi
+    if [ "$(uname -s)" = Darwin ]; then FXCMD='open -a Firefox'; elif [ -n "$NO_HOST" ]; then FXCMD=firefox; else FXCMD='da start firefox --install'; fi
     printf '\nFirefox: open the signed add-on: %s "%s"\n' "$FXCMD" "$SIGNED"
   else
     [ -n "$HOME_GIVEN" ] || echo "no signed build for $VERSION; maintainers: push tag v$VERSION to release it"
@@ -261,4 +278,4 @@ if [ -z "${NO_OPEN:-}" ] && { [ -n "$CHROME" ] || [ -n "$BRAVE" ] || [ -n "$EDGE
 fi
 
 echo
-echo "Then run: da doctor"
+if [ -n "$NO_HOST" ]; then echo "Then open a link to a .user.js file in the browser: the extension offers to install it."; else echo "Then run: da doctor"; fi

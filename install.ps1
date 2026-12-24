@@ -1,5 +1,7 @@
-# Install or update DoAnything: .\install.ps1 [--home <dir>] [--user-data-dir <dir>] [--allow-unsigned] | --uninstall
+# Install or update DoAnything: .\install.ps1 [--no-host] [--home <dir>] [--user-data-dir <dir>] [--allow-unsigned] | --uninstall
 # Without a clone: irm https://raw.githubusercontent.com/kemalilketuna/DoAnything/main/install.ps1 | iex
+# --no-host: only the extension, to run scripts; no da, native host or agent skill:
+#   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/kemalilketuna/DoAnything/main/install.ps1))) --no-host
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072 } catch {}
@@ -101,6 +103,7 @@ $HomeDir = if ($env:USERPROFILE) { $env:USERPROFILE } else { [Environment]::GetF
 $HomeGiven = $false
 $AllowUnsigned = $false
 $Uninstall = $false
+$NoHost = $false
 for ($i = 0; $i -lt $OriginalArgs.Count; $i++) {
   $a = $OriginalArgs[$i]
   if ($a -eq '--home') {
@@ -112,11 +115,19 @@ for ($i = 0; $i -lt $OriginalArgs.Count; $i++) {
     $AllowUnsigned = $true
   } elseif ($a -eq '--uninstall') {
     $Uninstall = $true
+  } elseif ($a -eq '--no-host') {
+    $NoHost = $true
   }
 }
 
 $NoOpen = $HomeGiven -or (-not [string]::IsNullOrEmpty($env:NO_OPEN))
 $App = Join-Path $HomeDir '.doanything\app'
+
+$HostCmd = Join-Path $HomeDir '.doanything\bin\host.cmd' # the first thing an install with the host writes
+if ($NoHost -and -not $Uninstall -and (Test-Path -LiteralPath $HostCmd)) {
+  # Dropping the app dir under it would leave a host that cannot start.
+  Die "da and its host are installed; for the extension only, first run install.ps1 --uninstall (in $App, or in your clone), then this again. Scripts stay in the browser"
+}
 
 # Only for a clone, or where the release's da.exe does not run.
 function Assert-Node([string]$Why) {
@@ -198,8 +209,11 @@ function Invoke-InstallTs([string[]]$TsArgs) {
 }
 
 if ($Uninstall) {
-  if (-not (Test-Path -LiteralPath $Da)) { Assert-Node 'to uninstall' }
-  Invoke-InstallTs $OriginalArgs
+  # Neither: a --no-host install, nothing registered to undo.
+  if ((Test-Path -LiteralPath $Da) -or (Test-Path -LiteralPath $HostCmd)) {
+    if (-not (Test-Path -LiteralPath $Da)) { Assert-Node 'to uninstall' }
+    Invoke-InstallTs $OriginalArgs
+  }
   $normRoot = [System.IO.Path]::GetFullPath($Root).TrimEnd('\')
   $normApp = [System.IO.Path]::GetFullPath($App).TrimEnd('\')
   if ($normRoot.Equals($normApp, [System.StringComparison]::OrdinalIgnoreCase)) {
@@ -285,7 +299,7 @@ try {
     Write-Host "Using the prebuilt v$Version release."
     # A clone keeps running its own .ts files, so edits to the host take effect. (Windows on ARM runs the x64 build.)
     $DaName = "doanything-$Version-da-windows-x64.zip"
-    if (-not (Test-Path -LiteralPath (Join-Path $Root '.git')) -and (Select-String -LiteralPath $Sums -SimpleMatch $DaName -Quiet)) {
+    if (-not $NoHost -and -not (Test-Path -LiteralPath (Join-Path $Root '.git')) -and (Select-String -LiteralPath $Sums -SimpleMatch $DaName -Quiet)) {
       $DaZip = Join-Path $OutDir 'da.zip'
       if (-not (Download-File "$Rel/$DaName" $DaZip)) { Die "could not download $Rel/$DaName; run the installer again" }
       Assert-Sum $DaZip $DaName $Sums
@@ -307,13 +321,13 @@ try {
     Invoke-Pnpm @('build')
   }
   foreach ($f in @($Zip, $Sums)) { if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue } }
-  if (-not (Test-Path -LiteralPath $Da)) { Assert-Node 'for da here' }
+  if (-not $NoHost -and -not (Test-Path -LiteralPath $Da)) { Assert-Node 'for da here' }
 
   $LocalApp = if ($HomeGiven) { Join-Path $HomeDir 'AppData\Local' } elseif ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { Join-Path $HomeDir 'AppData\Local' }
   $Pf = if ($env:ProgramFiles) { $env:ProgramFiles } else { 'C:\Program Files' }
   $Pf86 = if (${env:ProgramFiles(x86)}) { ${env:ProgramFiles(x86)} } else { 'C:\Program Files (x86)' }
 
-  # Gecko browsers found: the same places as gecko/apps.ts (a test compares them).
+  # Gecko browsers found: the same places as gecko/apps.ts (a test compares them), which --no-host has nothing to run with.
   $Gecko = @(@(
     @('zen', @("$Pf\Zen Browser\zen.exe", "$LocalApp\Zen Browser\zen.exe", "$Pf\Zen\zen.exe"), 'zen.exe'),
     @('firefox', @("$Pf\Mozilla Firefox\firefox.exe", "$Pf86\Mozilla Firefox\firefox.exe", "$LocalApp\Mozilla Firefox\firefox.exe"), 'firefox.exe'),
@@ -326,7 +340,7 @@ try {
 
   $Interactive = $false
   try { $Interactive = (-not [Console]::IsInputRedirected) -and (-not [Console]::IsOutputRedirected) } catch {}
-  if ((Has-Gecko 'zen') -and (-not $AllowUnsigned) -and $Interactive) {
+  if ((Has-Gecko 'zen') -and (-not $NoHost) -and (-not $AllowUnsigned) -and $Interactive) {
     Write-Host 'Zen only runs add-ons signed by Mozilla; DoAnything built from source is not.'
     Write-Host 'Saying yes sets xpinstall.signatures.required=false in your Zen profile (user.js); install.ps1 --uninstall reverts it.'
     $ans = Read-Host 'Allow unsigned add-ons in Zen? [y/N]'
@@ -337,11 +351,11 @@ try {
   if ($AllowUnsigned -and ($InstallArgs -notcontains '--allow-unsigned')) {
     $InstallArgs += '--allow-unsigned'
   }
-  Invoke-InstallTs $InstallArgs
+  if (-not $NoHost) { Invoke-InstallTs $InstallArgs }
 
   # Add %USERPROFILE%\.doanything\bin to the User PATH unless --home was passed.
   $BinDir = Join-Path $HomeDir '.doanything\bin'
-  if (-not $HomeGiven) {
+  if (-not $HomeGiven -and -not $NoHost) {
     $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
     $parts = if ($userPath) { @($userPath -split ';' | Where-Object { $_.Trim() -ne '' }) } else { @() }
     $normBin = $BinDir.TrimEnd('\').ToLowerInvariant()
@@ -454,7 +468,11 @@ After an update (rerun the install command) click the reload icon on the extensi
 "@
   }
 
-  if ((Has-Gecko 'zen') -and (-not $HomeGiven) -and $Interactive) {
+  if ($NoHost) {
+    if ($Gecko.Count -gt 0 -and (Test-Path -LiteralPath $Signed)) {
+      Write-Host "`nZen, Firefox: open the signed add-on in the browser (Ctrl+O): $Signed"
+    }
+  } elseif ((Has-Gecko 'zen') -and (-not $HomeGiven) -and $Interactive) {
     Write-Host ''
     if (Test-Path -LiteralPath $Da) { & $Da start zen --restart --install $Xpi }
     else { & node (Join-Path $Root 'host\da.ts') start zen --restart --install $Xpi }
@@ -471,7 +489,7 @@ Zen: quit it if it is running, then:
 
   if (Has-Gecko 'firefox') {
     if (Test-Path -LiteralPath $Signed) {
-      Write-Host "`nFirefox: install the signed add-on: da start firefox --install `"$Signed`""
+      if (-not $NoHost) { Write-Host "`nFirefox: install the signed add-on: da start firefox --install `"$Signed`"" }
     } elseif (-not $HomeGiven) {
       Write-Host "no signed build for $Version; maintainers: push tag v$Version to release it"
     }
@@ -497,7 +515,8 @@ Zen: quit it if it is running, then:
   }
 
   Write-Host ''
-  Write-Host 'Then run: da doctor'
+  if ($NoHost) { Write-Host 'Then open a link to a .user.js file in the browser: the extension offers to install it.' }
+  else { Write-Host 'Then run: da doctor' }
 } finally {
   Pop-Location
 }
