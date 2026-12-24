@@ -6,7 +6,7 @@ import type { Script } from '../../shared/page.ts';
 import { INSPECT_OPS, unknownOp } from '../../shared/protocol.ts';
 import type { ExtensionRequest } from '../../shared/protocol.ts';
 import { errMsg } from '../../shared/error.ts';
-import { evaluate, nodeOf, withSession } from './cdp.ts';
+import { debuggerOff, evaluate, nodeOf, withSession } from './cdp.ts';
 import type { CdpSession } from './cdp.ts';
 import { functionStarts } from './functions.ts';
 
@@ -26,14 +26,14 @@ async function withDebugger<T>(s: CdpSession, fn: (scripts: Script[]) => Promise
     await s.send('Debugger.setSkipAllPauses', { skip: true }); // ignores `debugger;` statements and pause-on-exception
   } catch (e) {
     stop();
-    await s.send('Debugger.disable').catch(() => {});
+    await debuggerOff(s);
     throw e;
   }
   stop();
   try {
     return await fn(scripts);
   } finally {
-    await s.send('Debugger.disable').catch(() => {});
+    await debuggerOff(s);
   }
 }
 
@@ -174,7 +174,7 @@ async function coverage(s: CdpSession, action: 'start' | 'stop'): Promise<string
       await s.send('Debugger.setInstrumentationBreakpoint', { instrumentation: 'beforeScriptExecution' });
       for (const id of [...scripts.keys()]) await arm(id);
     } catch (e) {
-      await s.send('Debugger.disable').catch(() => {});
+      await debuggerOff(s);
       stopListen();
       throw e;
     }
@@ -205,7 +205,7 @@ async function coverage(s: CdpSession, action: 'start' | 'stop'): Promise<string
       }
     }
   } finally {
-    await s.send('Debugger.disable').catch(() => {});
+    await debuggerOff(s);
     c.stop();
   }
   const notes = [...c.notes];

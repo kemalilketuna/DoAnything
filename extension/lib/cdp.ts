@@ -12,6 +12,7 @@ import { notWatched, readLog, requestEntry } from '../../shared/watchlog.ts';
 
 const CDP_TIMEOUT_MS = 8000;
 const BAR_MS = 500;
+const ASYNC_DEPTH = 8; // async parents kept per stack (setTimeout, promises): without them a request's initiator stops at the callback
 
 export type CdpSession = {
   tabId: number;
@@ -54,6 +55,13 @@ async function idleMs(watching: boolean): Promise<number> {
   } catch {}
   return watching ? WATCH_MS : ONE_SHOT_MS;
 }
+
+// Turning the Debugger off also drops the async stacks a watch relies on.
+export async function debuggerOff(s: CdpSession): Promise<void> {
+  await s.send('Debugger.disable').catch(() => {});
+  if (s.watching) await asyncStacks(s);
+}
+const asyncStacks = (s: CdpSession) => s.send('Runtime.setAsyncCallStackDepth', { maxDepth: ASYNC_DEPTH }).catch(() => {});
 
 async function touch(s: CdpSession): Promise<void> {
   clearTimeout(s.timer);
@@ -289,6 +297,7 @@ export async function handleCdp(req: CdpReq, tabId: number): Promise<unknown> {
         try {
           await s.send('Network.enable', { maxTotalBufferSize: 20_000_000, maxResourceBufferSize: 2_000_000 });
           await s.send('Runtime.enable');
+          await asyncStacks(s);
           await s.send('Log.enable');
         } catch (e) {
           await release(tabId);
