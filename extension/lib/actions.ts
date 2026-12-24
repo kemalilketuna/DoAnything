@@ -9,10 +9,15 @@ type Req = Extract<ExtensionRequest, { op: (typeof ACTION_OPS)[number] }>;
 
 const GROUP = 'da-actions';
 
+// Chrome silently drops input until a page has drawn its first frame, and a tab opened in the background draws none until it is
+// emulated as focused. The timeout is for a page that draws nothing.
+const DRAWN = 'new Promise((r) => { setTimeout(r, 1000); requestAnimationFrame(() => requestAnimationFrame(r)); }).then(() => 1)';
+
 // Background tabs may report themselves unfocused; emulate focus for the action and restore after.
 async function focused<T>(s: CdpSession, fn: () => Promise<T>): Promise<T> {
   await s.send('Emulation.setFocusEmulationEnabled', { enabled: true });
   try {
+    await evaluate(s, DRAWN).catch(() => {});
     return await fn();
   } finally {
     await s.send('Emulation.setFocusEmulationEnabled', { enabled: false }).catch(() => {});
