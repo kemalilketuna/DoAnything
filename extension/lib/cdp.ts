@@ -63,13 +63,22 @@ export async function debuggerOff(s: CdpSession): Promise<void> {
 }
 const asyncStacks = (s: CdpSession) => s.send('Runtime.setAsyncCallStackDepth', { maxDepth: ASYNC_DEPTH }).catch(() => {});
 
+// Why a watch or recording ended without being asked to: the next command says it, or it looks as if it was never started.
+export const ended = new Map<number, string>();
+const ENDED = { canceled_by_user: "Chrome's debugging bar was closed (Cancel)", target_closed: 'Chrome closed the page it was attached to', idle: 'it was left unused for too long' };
+function cut(tabId: number, reason: keyof typeof ENDED): void {
+  const s = sessions.get(tabId);
+  if (s?.watching || s?.rec) ended.set(tabId, `${new Date().toTimeString().slice(0, 8)}: ${ENDED[reason] ?? reason}`);
+}
+export const cutNote = (tabId: number) => (ended.has(tabId) ? ` (it was cut off at ${ended.get(tabId)}; what it recorded is lost)` : '');
+
 async function touch(s: CdpSession): Promise<void> {
   clearTimeout(s.timer);
   const ms = await idleMs(s.watching || !!s.rec);
   if (sessions.get(s.tabId) !== s) return; // detached meanwhile
   clearTimeout(s.timer);
   if (s.device && !s.watching && !s.rec) return;
-  s.timer = setTimeout(() => void release(s.tabId), ms);
+  s.timer = setTimeout(() => (cut(s.tabId, 'idle'), void release(s.tabId)), ms);
 }
 
 // Ends watching and a recording (unwatch, or their idle time). The debugger is detached unless device mode still needs it.
@@ -252,7 +261,7 @@ export async function nodeOf(s: CdpSession, selector: string): Promise<number> {
 
 async function watched(tabId: number): Promise<CdpSession> {
   const s = sessions.get(tabId);
-  if (!s?.watching) throw notWatched(tabId);
+  if (!s?.watching) throw notWatched(tabId, cutNote(tabId));
   await touch(s);
   return s;
 }
@@ -267,8 +276,8 @@ export function initCdp(): void {
   });
   // Cancel on the debugging bar, or the tab going away, ends device mode too.
   const gone = (tabId: number, alreadyDetached: boolean) => (void forgetDevice(tabId), void detach(tabId, alreadyDetached));
-  chrome.debugger.onDetach.addListener((src) => void (src.tabId !== undefined && gone(src.tabId, true)));
-  chrome.tabs.onRemoved.addListener((tabId) => gone(tabId, false));
+  chrome.debugger.onDetach.addListener((src, reason) => void (src.tabId !== undefined && (cut(src.tabId, reason), gone(src.tabId, true))));
+  chrome.tabs.onRemoved.addListener((tabId) => (gone(tabId, false), ended.delete(tabId)));
   // A restarted worker attaches again to the tabs in device mode, which applies it again.
   void chrome.storage.session.get(null).then((all) => {
     for (const key of Object.keys(all)) if (key.startsWith('device:')) void withSession(Number(key.slice(7)), async () => {}).catch(() => chrome.storage.session.remove(key));
@@ -302,12 +311,14 @@ export async function handleCdp(req: CdpReq, tabId: number): Promise<unknown> {
           await release(tabId);
           throw e;
         }
+        ended.delete(tabId);
       }
       if (req.reload) await s.send('Page.reload');
       return { tabId, watching: true };
     });
   }
   if (req.op === 'unwatch') {
+    ended.delete(tabId);
     await release(tabId);
     return { tabId, watching: false };
   }

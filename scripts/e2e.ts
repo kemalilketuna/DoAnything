@@ -924,7 +924,8 @@ GM_download({ url: '/redir', name: 'e2e-redir.json', onload: () => (document.bod
       await da('watch', id);
       await until('watch idles out', async () => (await daFail('net', id)).includes('not watched'), 8000).catch(() => {});
       await sleep(2000); // "da net" itself restarts the idle time: leave it alone for one watch period
-      if (!(await daFail('net', id)).includes('not watched')) throw new Error('watch still on');
+      const off = await daFail('net', id);
+      if (!/not watched.*cut off at .*left unused/.test(off)) throw new Error(`watch still on, or no reason given: ${off}`);
       eq([await attached(n), await ev(id, 'innerWidth')], [true, 390], 'device outlives the watch idle time');
       await mgr.eval(`chrome.storage.local.remove('cdpIdleOverride')`);
       await da('watch', id);

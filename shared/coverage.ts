@@ -4,7 +4,7 @@ export type CoverageHit = { name: string; url: string; line: number; col: number
 // `coverage` and `trace` hold the page's debugger from start to stop, so a tab runs one of them at a time.
 export type RecordingKind = 'coverage' | 'trace';
 export const alreadyRunning = (kind: RecordingKind) => new Error(`${kind} is already running: run "da ${kind} stop" first`);
-export const notRunning = (kind: RecordingKind) => new Error(`${kind} is not running: run "da ${kind} start" first`);
+export const notRunning = (kind: RecordingKind, why = '') => new Error(`${kind} is not running: run "da ${kind} start" first${why}`);
 
 // Counting stops here per function, so a count at the cap means "this many or more".
 export const HIT_CAP = 20;

@@ -4,7 +4,7 @@ import { netJson, netLines } from './netlog.ts';
 import type { NetEntry, NetLog } from './netlog.ts';
 import type { ExtensionRequest } from './protocol.ts';
 
-export const notWatched = (tabId: number) => new Error(`tab ${tabId} is not watched: run "da watch ${tabId}" first`);
+export const notWatched = (tabId: number, why = '') => new Error(`tab ${tabId} is not watched: run "da watch ${tabId}" first${why}`);
 
 export function requestEntry(net: NetLog, n: number, tabId: number): NetEntry {
   const e = net.get(n);

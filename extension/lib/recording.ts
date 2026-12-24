@@ -1,6 +1,6 @@
 import { alreadyRunning, notRunning, type RecordingKind } from '../../shared/coverage.ts';
 import type { Script } from '../../shared/page.ts';
-import { debuggerOff } from './cdp.ts';
+import { cutNote, debuggerOff, ended } from './cdp.ts';
 import type { CdpSession } from './cdp.ts';
 
 // `da coverage` and `da trace`: the Debugger stays on from start to stop, one recording per tab.
@@ -46,6 +46,7 @@ export async function startRecording<T>(s: CdpSession, kind: RecordingKind, data
     throw e;
   }
   s.rec = r;
+  ended.delete(s.tabId);
   return r;
 }
 
@@ -53,7 +54,7 @@ export async function startRecording<T>(s: CdpSession, kind: RecordingKind, data
 // `lost` counts the frames that navigated or closed since start.
 export async function stopRecording<T>(s: CdpSession, kind: RecordingKind, read: string): Promise<{ data: T; values: unknown[]; lost: number }> {
   const r = s.rec as Recording<T> | undefined;
-  if (r?.kind !== kind) throw notRunning(kind);
+  if (r?.kind !== kind) throw notRunning(kind, cutNote(s.tabId));
   s.rec = undefined;
   const values: unknown[] = [];
   let lost = 0;
