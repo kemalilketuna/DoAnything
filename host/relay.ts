@@ -1,5 +1,6 @@
 import { DEVTOOLS_OPS } from '../shared/protocol.ts';
-import type { ExtensionRequest, LocateResult } from '../shared/protocol.ts';
+import type { ExtensionRequest } from '../shared/protocol.ts';
+import type { Ask } from '../gecko/session.ts'; // type only: Chromium hosts never load the driver
 import { errMsg } from '../shared/error.ts';
 
 type Msg = { ok: boolean; result?: unknown; error?: string };
@@ -15,8 +16,8 @@ export function createRelay<S>({ send, reply, timeoutMs, isChromium, driver }: {
   driver: () => Promise<Driver | undefined>;
 }) {
   const pending = new Map<number, { sock: S; cliId: unknown; timer: NodeJS.Timeout }>();
-  // Host-initiated requests to the extension (locate): answered through the same frames, same timeout.
-  const asks = new Map<number, { ok: (v: LocateResult) => void; no: (e: Error) => void; timer: NodeJS.Timeout }>();
+  // Host-initiated requests to the extension (locate, device): answered through the same frames, same timeout.
+  const asks = new Map<number, { ok: (v: any) => void; no: (e: Error) => void; timer: NodeJS.Timeout }>();
   let nextId = 1;
 
   function settle(id: number, msg: Msg): void {
@@ -32,13 +33,13 @@ export function createRelay<S>({ send, reply, timeoutMs, isChromium, driver }: {
     if (!a) return false;
     asks.delete(id);
     clearTimeout(a.timer);
-    if (m.ok) a.ok(m.result as LocateResult);
-    else a.no(new Error(m.error ?? 'locate failed'));
+    if (m.ok) a.ok(m.result);
+    else a.no(new Error(m.error ?? 'the extension failed'));
     return true;
   }
 
   return {
-    ask(req: { op: 'locate'; tab: number | string }): Promise<LocateResult> {
+    ask<T>(req: Parameters<Ask>[0]): Promise<T> {
       return new Promise((ok, no) => {
         const id = nextId++;
         const timer = setTimeout(() => (asks.delete(id), no(new Error('timeout: the extension did not answer'))), timeoutMs);
@@ -46,12 +47,12 @@ export function createRelay<S>({ send, reply, timeoutMs, isChromium, driver }: {
         send({ ...req, id });
       });
     },
-    // A da request (op already checked): to the extension, or to the Gecko driver for devtools ops.
+    // A da request (op already checked): to the extension, or to the Gecko driver for devtools ops and `device`.
     request(sock: S, req: { id?: unknown; op?: string; [k: string]: unknown }): void {
       const id = nextId++;
       const timer = setTimeout(() => settle(id, { ok: false, error: 'timeout: the extension did not answer' }), timeoutMs);
       pending.set(id, { sock, cliId: req.id, timer });
-      if (isChromium || !(DEVTOOLS_OPS as readonly string[]).includes(String(req.op))) send({ ...req, id });
+      if (isChromium || !([...DEVTOOLS_OPS, 'device'] as string[]).includes(String(req.op))) send({ ...req, id });
       else
         void driver()
           .then((d) => d!.handle(req as ExtensionRequest)) // only the op is checked here; the driver reads each field as data

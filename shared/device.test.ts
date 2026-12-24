@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { bothOn, BOTH_OFF, userAgentOverride } from './device.ts';
+import { bothOn, BOTH_OFF, geckoUserAgent, userAgentOverride } from './device.ts';
 
 const brands = [{ brand: 'Chromium', version: '159' }];
 const full = [{ brand: 'Chromium', version: '159.0.1.2' }];
@@ -15,6 +15,12 @@ test('user agent and client hints agree: Android, the real major version, Mobile
     assert.equal(o.userAgentMetadata.platform, 'Android');
     assert.deepEqual(o.userAgentMetadata.brands, brands);
   }
+});
+
+test('Firefox for Android user agent, with the real version', () => {
+  const ua = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:162.0) Gecko/20100101 Firefox/162.0';
+  assert.equal(geckoUserAgent('phone', ua), 'Mozilla/5.0 (Android 15; Mobile; rv:162.0) Gecko/162.0 Firefox/162.0');
+  assert.match(geckoUserAgent('tablet', ua), /; Tablet; rv:162\.0\)/);
 });
 
 test('the page code of `both` parses', () => {

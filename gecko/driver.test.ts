@@ -10,7 +10,7 @@ function setup(askErr?: string) {
   const asked: any[] = [];
   const f = fakeRdp([{ actor: 't1', url: 'http://a/', browsingContextID: 4, page: { setTimeout, location: { href: 'http://b/' }, document: { title: 't' } } }], fakeSessionStore(new Map([[4, 'n1']])) as any);
   const gecko = createGecko(async () => f.rdp);
-  const d = createDriver({ app: 'zen', gecko, askExtension: async (r) => (asked.push(r), askErr ? Promise.reject(new Error(askErr)) : R) });
+  const d = createDriver({ app: 'zen', gecko, askExtension: async (r): Promise<any> => (asked.push(r), askErr ? Promise.reject(new Error(askErr)) : R) });
   return { d, f, asked };
 }
 

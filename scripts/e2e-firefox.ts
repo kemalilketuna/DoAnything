@@ -228,14 +228,27 @@ try {
     return l.trim().split(/\s+/)[0]!;
   };
 
-  await check('1b. device: both and off work; phone is refused', async () => {
-    const e = await daFail('device', T, 'phone');
-    if (!e.includes('not supported on Zen/Firefox')) throw new Error(e);
+  await check('1b. device: phone and tablet emulate and outlive a navigation; both; off restores', async () => {
+    const LOOK = `[innerWidth, matchMedia('(pointer: coarse)').matches, 'ontouchstart' in window, /Android/.test(navigator.userAgent), navigator.webdriver]`;
+    const look = async () => JSON.stringify(JSON.parse(await da('eval', T, '--main', LOOK)));
+    const before = await look();
+    const w = JSON.parse(before)[0];
+    if (!/^phone 390x\d+$/.test(await da('device', T, 'phone'))) throw new Error('phone output');
+    await da('nav', T, tn + '?phone');
+    await until('phone after nav', async () => (await look()) === '[390,true,true,true,false]');
+    if (!(await da('click', T, '#btn')).includes('clicked')) throw new Error('click');
+    if (!/^tablet 768x\d+$/.test(await da('device', T, 'tablet'))) throw new Error('tablet output');
+    await until('tablet', async () => (await look()).startsWith('[768,true'));
     await da('device', T, 'both');
+    await until('no emulation under both', async () => (await look()).startsWith(`[${w},false`));
     const frames = `document.getElementById('da-device-both')?.shadowRoot.querySelectorAll('iframe').length ?? 0`;
     eq(await da('eval', T, frames), '2', 'frames');
     await da('device', T, 'off');
     eq(await da('eval', T, frames), '0', 'removed');
+    await da('device', T, 'phone');
+    await da('device', T, 'off');
+    await da('nav', T, tn);
+    await until('as before', async () => (await look()) === before);
   });
 
   await check('2. watch --reload captures the load GET; net default/--all/--grep/--json', async () => {

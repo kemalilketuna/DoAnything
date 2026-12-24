@@ -63,7 +63,7 @@ test('ask settles apart from cli ids, with its own errors', async () => {
   assert.equal(replies.length, 0);
   const q = relay.ask({ op: 'locate', tab: 4 });
   relay.onReply(sent[2].id, { ok: false });
-  await assert.rejects(q, /locate failed/);
+  await assert.rejects(q, /the extension failed/);
   await assert.rejects(relay.ask({ op: 'locate', tab: 5 }), /timeout: the extension did not answer/);
 });
 
@@ -75,10 +75,12 @@ test('gecko: devtools ops go to the driver, others to the extension', async () =
   assert.equal(sent.length, 1);
   relay.request('a', { id: 2, op: 'click' });
   relay.request('a', { id: 3, op: 'click', fail: true });
+  relay.request('b', { id: 4, op: 'device' });
   await tick();
   assert.equal(sent.length, 1);
-  assert.deepEqual(handled.map((h) => h.id), [2, 3]);
-  assert.deepEqual(replies, [['a', { ok: true, result: null, id: 2 }], ['a', { ok: false, error: 'boom', id: 3 }]]);
+  assert.deepEqual(handled.map((h) => h.id), [2, 3, 4]);
+  const byId = (x: [string, any], y: [string, any]) => x[1].id - y[1].id; // answers come in any order
+  assert.deepEqual(replies.sort(byId), [['a', { ok: true, result: null, id: 2 }], ['a', { ok: false, error: 'boom', id: 3 }], ['b', { ok: true, result: null, id: 4 }]]);
 });
 
 test('chromium: devtools ops still go to the extension', () => {

@@ -15,7 +15,7 @@ async function inPage(tabId: number, code: string): Promise<unknown> {
 }
 
 // Only one mode at a time: each switch ends the others first. `both` is page DOM alone (no debugger, so both browsers);
-// phone and tablet are debugger emulation.
+// phone and tablet are debugger emulation (on Zen/Firefox the host's, gecko/device.ts, which asks here for `both` and `off` only).
 export function handleDevice(req: Req, tab: chrome.tabs.Tab): Promise<string> {
   const { mode } = req;
   const tabId = tab.id!;
@@ -41,7 +41,7 @@ export function handleDevice(req: Req, tab: chrome.tabs.Tab): Promise<string> {
       if (before) await emulate(tabId, before);
       throw new Error(`${String(why ?? 'the frames could not be added')}; use "da device ${tabId} phone" or "tablet" instead`);
     }
-    if (import.meta.env.FIREFOX) throw new Error(`da device ${mode} is not supported on Zen/Firefox (no way to set the viewport size without marking the browser as automated); use "da device ${tabId} both", or Chrome, Brave or Edge`);
+    if (import.meta.env.FIREFOX) throw new Error(`da device ${mode} on Zen/Firefox is done by the da host, and this one is too old for it: update DoAnything (run its installer again)`);
     await removeFrames();
     const size = await emulate(tabId, mode);
     return `${mode} ${size.width}x${size.height}`;

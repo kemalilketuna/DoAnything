@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { FIREFOX_EXTENSION_ID } from '../shared/constants.ts';
 import { ONE_SHOT_MS, WATCH_MS } from '../shared/protocol.ts';
-import type { LocateResult } from '../shared/protocol.ts';
+import type { ExtensionRequest, LocateRequest, LocateResult, Without } from '../shared/protocol.ts';
 import { APPS, type App } from './apps.ts';
 import { readConfig, targetFor } from './config.ts';
 import { chromeConsole, evalIn, evalRaw, evalString, finite, EVAL_MS } from './eval.ts';
@@ -20,7 +20,7 @@ const SKEY = `extension:${FIREFOX_EXTENSION_ID}:doanything.locate`;
 // page can neither block nor see it. Chrome code reads it by browsing context; bcid is a number (finite), the key a constant.
 // Failures throw with chrome-side text only (no page data), so locate can show why nothing matched.
 // The <browser> of the context: its embedder, else the browser in any window whose context or browserId it is.
-const tabOf = (bcid: number) => `(() => { const id = ${finite(bcid)}; const bc = BrowsingContext.get(id); let el = bc?.top?.embedderElement ?? bc?.embedderElement;
+export const tabOf = (bcid: number) => `(() => { const id = ${finite(bcid)}; const bc = BrowsingContext.get(id); let el = bc?.top?.embedderElement ?? bc?.embedderElement;
   if (!el && typeof Services !== 'undefined') for (const w of Services.wm.getEnumerator('navigator:browser')) for (const b of w.gBrowser?.browsers ?? []) if (b.browsingContext?.id === id || (bc && b.browserId === bc.browserId)) el = b;
   let t = el?.ownerGlobal?.gBrowser?.getTabForBrowser(el);
   if (!t && typeof Services !== 'undefined') for (const w of Services.wm.getEnumerator(null)) for (const x of w.gBrowser?.tabs ?? []) if (x.linkedBrowser === el || x.linkedBrowser?.browsingContext?.id === id) t = x;
@@ -34,6 +34,11 @@ const clearNonce = (bcid: number) => `(() => { const t = ${tabOf(bcid)}; ${SS('t
 // the URL check stays: a descriptor must show the URL the extension saw (hash may change between the reads)
 const sameUrl = (a: unknown, b: string) => typeof a === 'string' && a.split('#')[0] === b.split('#')[0];
 const CLOSED = /connection closed/i;
+
+// A request of this host to the extension (the relay adds the id).
+export type Ask = <T = LocateResult>(req: Without<LocateRequest | Extract<ExtensionRequest, { op: 'device' }>, 'id'>) => Promise<T>;
+/** Nothing listens: the browser runs without remote control (as opposed to a listener that fails the checks). */
+export class RemoteOff extends Error {}
 
 // desc is the tab descriptor actor (stable for the connection); bcid its browsing context, which chrome code looks up.
 export type Located = LocateResult & { desc: string; bcid: number };
@@ -228,11 +233,11 @@ export const targetError = (target: string | number, app: App, bin: string | und
 export const geckoFor = (app: App): Gecko => createGecko(async () => {
   const name = APPS[app].name, cfg = readConfig(), target = targetFor(app, cfg), bin = cfg[app]?.bin;
   const e = targetError(target, app, bin);
-  if (e) throw new Error(e);
+  if (e) throw (typeof target === 'number' ? lsofListeners(target) : statSock(target)) ? new Error(e) : new RemoteOff(e);
   try {
     return await connectRdp(target);
   } catch (err) {
-    if (err instanceof RdpRefused) throw new Error(`${name} is not running with remote control: run "da start ${app} --restart"`);
+    if (err instanceof RdpRefused) throw new RemoteOff(`${name} is not running with remote control: run "da start ${app} --restart"`);
     throw err;
   }
 });

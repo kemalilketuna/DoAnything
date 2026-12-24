@@ -23,6 +23,12 @@ export function userAgentOverride(mode: Emulated, ua: string, brands: Brand[], f
   };
 }
 
+// Firefox for Android's, with this browser's own version. Runs in the browser too (gecko/device.ts sends its source): self-contained.
+export function geckoUserAgent(mode: Emulated, ua: string): string {
+  const v = /rv:([\d.]+)/.exec(ua)?.[1] ?? '0';
+  return `Mozilla/5.0 (Android 15; ${mode === 'phone' ? 'Mobile' : 'Tablet'}; rv:${v}) Gecko/${v} Firefox/${v}`;
+}
+
 const OVERLAY = 'da-device-both';
 
 // Removes the overlay, if there is one, and puts <html>'s own inline overflow back.

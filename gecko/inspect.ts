@@ -57,8 +57,9 @@ const snapshot = (bcid: number, w: number, h: number, scale: number) => `(async 
   return c.toDataURL('image/png');
 })()`;
 
+// The scale is under 1 when a phone or tablet view (da device) zooms a wide page out: the PNG is then the device's screen.
 async function shot(g: Gecko, s: Tab): Promise<string> {
-  const v = await g.evaluate(s, '({ w: innerWidth, h: innerHeight, dpr: devicePixelRatio })') as { w: number; h: number; dpr: number };
+  const v = await g.evaluate(s, '({ w: innerWidth, h: innerHeight, dpr: devicePixelRatio * Math.min(1, globalThis.visualViewport?.scale ?? 1) })') as { w: number; h: number; dpr: number };
   [v.w, v.h, v.dpr].forEach(finite);
   if (!(v.w > 0 && v.h > 0)) throw new Error('the tab has no visible area to capture');
   if (!(v.dpr > 0)) throw new Error('the page reports an invalid pixel ratio');
