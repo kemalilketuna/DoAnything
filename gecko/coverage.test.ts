@@ -16,6 +16,7 @@ function setup() {
     constructor(url: string, displayName: string, startLine: number, startColumn = 0, isFunction = true) { Object.assign(this, { url, displayName, startLine, startColumn, isFunction }); }
     getChildScripts() { return []; }
     getPossibleBreakpointOffsets() { return [4, 2]; }
+    getOffsetMetadata(off: number) { return { lineNumber: this.startLine, columnNumber: this.startColumn + off }; }
     setBreakpoint(off: number, h: any) { this.bps.push([off, h]); }
     clearBreakpoint(h: any) { this.bps = this.bps.filter((b) => b[1] !== h); }
   }
@@ -51,7 +52,7 @@ test('start arms the http(s) function scripts at their first offset, stop lists 
   assert.equal(timers[0]!.ms, 15 * 60_000);
   fire(scripts[0]!, 3); fire(scripts[1]!, 25);
   assert.equal(scripts[1]!.bps.length, 0); // cleared itself at the cap
-  assert.equal(await run('stop'), 'namedHandler http://a/app.js:1 3\n(anonymous) http://a/app.js:9 20+');
+  assert.equal(await run('stop'), 'namedHandler http://a/app.js:1:2 3\n(anonymous) http://a/app.js:9:5 20+');
   assert.equal(stats().removed, 1);
   assert.ok(scripts.every((s) => !s.bps.length));
   assert.equal(timers[0]!.cleared, true);
@@ -89,11 +90,11 @@ test('no function ran', async () => {
 });
 
 test('host side validation: types, lengths, list size; invalid entries are dropped and counted', () => {
-  const ok = { name: 'a', url: 'http://a/x.js', line: 3, n: 2 };
-  const r = validHits([ok, { ...ok, name: 5 }, { ...ok, url: 'javascript:1' }, { ...ok, line: 0 }, { ...ok, n: 21 }, { ...ok, line: 1.5 }, null, { ...ok, name: 'x'.repeat(1000) }]);
+  const ok = { name: 'a', url: 'http://a/x.js', line: 3, col: 1, n: 2 };
+  const r = validHits([ok, { ...ok, name: 5 }, { ...ok, url: 'javascript:1' }, { ...ok, line: 0 }, { ...ok, n: 21 }, { ...ok, line: 1.5 }, { ...ok, col: 0 }, null, { ...ok, name: 'x'.repeat(1000) }]);
   assert.equal(r.hits.length, 2);
   assert.equal(r.hits[1]!.name.length, 200);
-  assert.equal(r.dropped, 6);
+  assert.equal(r.dropped, 7);
   assert.throws(() => validHits('nope'), /unexpected result/);
   assert.equal(validHits(Array.from({ length: 20_005 }, () => ok)).hits.length, 20_000);
 });

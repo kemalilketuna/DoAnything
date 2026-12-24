@@ -745,7 +745,7 @@ GM_download({ url: '/redir', name: 'e2e-redir.json', onload: () => (document.bod
     await sleep(500);
     const c = await da('coverage', 'stop', tn);
     console.log(c);
-    for (const re of [/namedHandler \S+\/app\.js:\d+ 1\b/, /covClick /, /hotFn \S+\/cov\.js:\d+ 20\+/, /bigEnd \S+\/big\.js:2502 1\b/, /lazyLoad \S+\/lazy\.js:1 1\b/, /lazyTimer /, /frameFn \S+\/frame:2 1\b/]) {
+    for (const re of [/namedHandler \S+\/app\.js:1:27 1\b/, /covClick /, /hotFn \S+\/cov\.js:\d+:\d+ 20\+/, /bigEnd \S+\/big\.js:2502:20 1\b/, /lazyLoad \S+\/lazy\.js:1:22 1\b/, /lazyTimer /, /frameFn \S+\/frame:2:21 1\b/]) {
       if (!re.test(c)) throw new Error(`missing ${re}:\n${c}`);
     }
   });

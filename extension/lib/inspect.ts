@@ -120,7 +120,7 @@ async function coverage(s: CdpSession, action: 'start' | 'stop'): Promise<string
     type Parsed = { url: string; startLine: number; startColumn: number; length: number };
     const scripts = new Map<string, Parsed>();
     const contexts = new Set<number>(); // main-world execution contexts: each frame has its own global with its own counters
-    const meta = new Map<string, { name: string; url: string; line: number }>(); // counter key -> function
+    const meta = new Map<string, { name: string; url: string; line: number; col: number }>(); // counter key -> function
     const armed = new Set<string>();
     const notes: string[] = [];
     let skipped = 0;
@@ -148,7 +148,7 @@ async function coverage(s: CdpSession, action: 'start' | 'stop'): Promise<string
           const columnNumber = st.column + (st.line === 0 ? sc.startColumn : 0);
           const key = `${id}:${lineNumber}:${columnNumber}`;
           const condition = `((globalThis.${g} ||= {})[${JSON.stringify(key)}] = (globalThis.${g}[${JSON.stringify(key)}] | 0) + 1) >= ${HIT_CAP}`;
-          meta.set(key, { name: st.name, url: sc.url, line: lineNumber + 1 });
+          meta.set(key, { name: st.name, url: sc.url, line: lineNumber + 1, col: columnNumber + 1 });
           await s.send('Debugger.setBreakpoint', { location: { scriptId: id, lineNumber, columnNumber }, condition }).catch(() => meta.delete(key));
         }));
       }

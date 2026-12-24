@@ -27,9 +27,10 @@ const START = `
     if (nBp >= ${MAX_BREAKPOINTS}) { skipped++; continue; }
     let offs; try { offs = x.getPossibleBreakpointOffsets(); } catch { continue; }
     if (!offs.length) continue;
-    const h = { name: String(x.displayName || '').slice(0, ${MAX_NAME}), url: x.url, line: x.startLine, n: 0 }, key = x.url + ':' + x.startLine + ':' + x.startColumn;
+    const off = Math.min(...offs), at = x.getOffsetMetadata(off); // where the breakpoint is, as on Chrome
+    const h = { name: String(x.displayName || '').slice(0, ${MAX_NAME}), url: x.url, line: at.lineNumber, col: at.columnNumber, n: 0 }, key = x.url + ':' + x.startLine + ':' + x.startColumn;
     const bp = { hit() { if (++h.n === 1) hits.set(key, h); if (h.n >= ${HIT_CAP}) x.clearBreakpoint(bp); return undefined; } };
-    x.setBreakpoint(Math.min(...offs), bp); nBp++; } };
+    x.setBreakpoint(off, bp); nBp++; } };
   const addFrames = (d, depth) => { for (const f of d.querySelectorAll('iframe,frame')) { if (depth > 8 || dbg.getDebuggees().length > ${MAX_FRAMES}) return;
     try { const fw = f.contentWindow; if (fw) { dbg.addDebuggee(fw); addFrames(fw.document, depth + 1); } } catch {} } };
   const st = { doc: w.document, dbg, hits, nb: () => nBp, skipped: () => skipped, timer: 0, drop() { clearTimeout(st.timer); dbg.onNewScript = undefined; dbg.clearAllBreakpoints(); dbg.removeAllDebuggees(); if (all.get(id) === st) all.delete(id); } };
@@ -46,7 +47,7 @@ const STOP = `
   const st = Services.__daCov?.get(w.browsingContext.id);
   if (!st) return { state: 'none' };
   if (st.doc !== w.document) { st.drop(); return { state: 'navigated' }; }
-  const hits = [...st.hits.values()].slice(0, ${MAX_BREAKPOINTS}).map((h) => ({ name: h.name, url: h.url, line: h.line, n: h.n }));
+  const hits = [...st.hits.values()].slice(0, ${MAX_BREAKPOINTS}).map((h) => ({ name: h.name, url: h.url, line: h.line, col: h.col, n: h.n }));
   const out = { state: 'ok', hits, skipped: st.skipped() };
   st.drop();
   return out;`;
@@ -60,9 +61,9 @@ export function validHits(raw: unknown): { hits: CoverageHit[]; dropped: number 
   const hits: CoverageHit[] = [];
   let dropped = 0;
   for (const h of raw.slice(0, MAX_BREAKPOINTS)) {
-    const name = str(h?.name, MAX_NAME), url = str(h?.url, MAX_URL), line = int(h?.line, 1, MAX_LINE), n = int(h?.n, 1, HIT_CAP);
-    if (name === undefined || url === undefined || !/^https?:/.test(url) || line === undefined || n === undefined) dropped++;
-    else hits.push({ name, url, line, n });
+    const name = str(h?.name, MAX_NAME), url = str(h?.url, MAX_URL), line = int(h?.line, 1, MAX_LINE), col = int(h?.col, 1, MAX_LINE), n = int(h?.n, 1, HIT_CAP);
+    if (name === undefined || url === undefined || !/^https?:/.test(url) || line === undefined || col === undefined || n === undefined) dropped++;
+    else hits.push({ name, url, line, col, n });
   }
   return { hits, dropped: dropped + Math.max(0, raw.length - MAX_BREAKPOINTS) };
 }

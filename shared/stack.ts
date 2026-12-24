@@ -21,10 +21,10 @@ export function formatStack(stack: StackTrace | undefined, max = 10, raw = false
   return out;
 }
 
-// "fn url:line" for the one-line net summary.
+// "fn url:line:column" for the one-line net summary: in a minified bundle the line alone names nothing.
 export function topFrame(i: Initiator | undefined, raw = false): string | undefined {
   const f = i?.stack?.callFrames[0] ?? i?.stack?.parent?.callFrames[0];
-  if (f) return `${f.functionName || '(anonymous)'} ${redactUrl(f.url, raw) || '(inline)'}:${f.lineNumber + 1}`;
+  if (f) return frameText(f, raw);
   if (i?.url) return `${redactUrl(i.url, raw)}${i.lineNumber !== undefined ? `:${i.lineNumber + 1}` : ''}`;
   return undefined;
 }

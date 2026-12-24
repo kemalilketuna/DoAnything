@@ -15,7 +15,7 @@ test('max counts frames only', () => {
 });
 
 test('topFrame prefers stack, falls back to parser url', () => {
-  assert.equal(topFrame({ type: 'script', stack }), 'a https://a.com/a.js:1');
+  assert.equal(topFrame({ type: 'script', stack }), 'a https://a.com/a.js:1:1');
   assert.equal(topFrame({ type: 'parser', url: 'https://a.com/', lineNumber: 3 }), 'https://a.com/:4');
   assert.equal(topFrame({ type: 'other' }), undefined);
 });

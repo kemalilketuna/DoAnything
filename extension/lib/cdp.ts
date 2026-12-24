@@ -19,7 +19,7 @@ export type CdpSession = {
   device?: Held; // `da device`: the attach is held (no idle detach) until off, Cancel or the tab closes
   left?: () => void; // removes the listener that ends `both` with its page
   covering?: boolean; // coverage running: keep the session as long as a watch
-  cov?: { g: string; stop(): void; scripts: Map<string, unknown>; contexts: Set<number>; meta: Map<string, { name: string; url: string; line: number }>; notes: string[]; skipped(): number };
+  cov?: { g: string; stop(): void; scripts: Map<string, unknown>; contexts: Set<number>; meta: Map<string, { name: string; url: string; line: number; col: number }>; notes: string[]; skipped(): number };
   listeners: Set<(method: string, params: any) => void>; // temporary hooks for one-shot calls
   listen(fn: (method: string, params: any) => void): () => void; // returns the remover
   net: ReturnType<typeof createNetLog>;

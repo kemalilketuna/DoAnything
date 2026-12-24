@@ -22,7 +22,7 @@ test('builds an entry from requestWillBeSent/responseReceived/loadingFinished', 
   const e = log.get(1)!;
   assert.equal(e.status, 200);
   assert.equal(e.reqHeaders.Authorization, 'Bearer zzz');
-  assert.equal(netLines(log.entries()), '1  POST  200  XHR  250  321  https://a.com/api/x?id=1  ← load https://a.com/app.js:10');
+  assert.equal(netLines(log.entries()), '1  POST  200  XHR  250  321  https://a.com/api/x?id=1  ← load https://a.com/app.js:10:5');
   assert.deepEqual(JSON.parse(netJson(log.entries())), [summarize(e)]);
   const d = formatDetail(e, { body: '{"ok":true}' });
   assert.match(d, /Authorization: <redacted 10 chars>/);

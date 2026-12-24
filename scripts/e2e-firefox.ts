@@ -320,7 +320,7 @@ try {
     await da('coverage', 'start', T);
     await da('click', T, '#btn');
     const c = await da('coverage', 'stop', T);
-    if (!/namedHandler .*\/app\.js:\d+ /.test(c)) throw new Error(`coverage:\n${c}`);
+    if (!/namedHandler .*\/app\.js:\d+:\d+ /.test(c)) throw new Error(`coverage:\n${c}`);
   });
 
   await check('9. type returns value; key Enter submits; hidden element has no box', async () => {
