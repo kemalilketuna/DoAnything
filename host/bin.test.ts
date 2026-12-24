@@ -15,7 +15,8 @@ const execP = promisify(execFile);
 
 // The release's binary, end to end: it installs itself, its launcher speaks native messaging, the CLI reaches the host.
 test('the compiled da installs, hosts and uninstalls without Node or the .ts files', { skip: noBun, timeout: 120_000 }, async (t) => {
-  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'dab-')));
+  // native: also spells out a short Windows name (RUNNER~1), as the binary's own path is
+  const tmp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'dab-')));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
   const bin = compiledApp(path.join(tmp, 'app'));
   const home = path.join(tmp, 'h');

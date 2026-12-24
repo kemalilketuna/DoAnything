@@ -577,7 +577,7 @@ test('win32: a compiled install launches da.exe everywhere, and a Node run can u
 });
 
 test('install.sh and install.ps1 look for the same Gecko browsers as gecko/apps.ts', () => {
-  const read = (f: string) => fs.readFileSync(path.join(import.meta.dirname, '..', f), 'utf8');
+  const read = (f: string) => fs.readFileSync(path.join(import.meta.dirname, '..', f), 'utf8').replaceAll('\r\n', '\n'); // Git on Windows
   const base = { ProgramFiles: '$Pf', 'ProgramFiles(x86)': '$Pf86', LOCALAPPDATA: '$LocalApp' };
   for (const [app, a] of Object.entries(APPS)) {
     assert.ok(read('install.sh').includes(`\n${app}|${a.mac.app}|${a.linux.bin}\n`), `install.sh: ${app}`);
