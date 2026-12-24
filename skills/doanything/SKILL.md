@@ -73,7 +73,7 @@ da record stop <tab>
 +  2.24  console  error  Uncaught TypeError: Cannot read properties of undefined (reading 'id')  (https://…/app.js:1)
 ```
 
-- Ask the user to reproduce it once and to write when they are done. Tell them that clicks, the names of fields and keys such as Enter are recorded, never the text they type.
+- Ask the user to reproduce it once and to write when they are done. Tell them that clicks, the names of fields and keys such as Enter are recorded and the text they type is not, but that a site can put it in an address, a request or a console message itself (a search does), where it shows: no real passwords or private data if it can be avoided.
 - Read it from the failure upwards: the error, the request before it, the click before that. Then `da req <tab> <n>` for a request, `da trace` at a place of its chain.
 - It goes on over page loads and other sites in the same tab. A tab the page opens is listed with its id (`new tab`; on Chrome only when the recorded tab is in front) and is not recorded itself.
 - It lasts 15 minutes at most. If the capture ends earlier (Cancel on the yellow bar, tab closed) `stop` still prints what there is, with a `note:` that says what is missing: tell the user, do not read it as "nothing happened".

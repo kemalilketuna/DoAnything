@@ -36,7 +36,7 @@ const HELP = `da - DoAnything CLI
   da net-diff <a.json> <b.json>  compare two "da net --json" captures: + added, - removed, ~ changed (no host needed)
   da console <tab> [--clear] [--raw] console output and uncaught errors since watch (secret key=value pairs masked)
   da record start <tab> [--reload]  record what is done on the page (clicks, typing, keys, submits, page changes), its requests and its console
-  da record stop <tab> [--raw] end it and print all of it in one list by time (typed text is never recorded; secrets masked)
+  da record stop <tab> [--raw] end it and print all of it in one list by time (typed text is left out unless the site puts it in a URL or message; secrets masked)
   da inspect <tab>             page summary: frames, scripts, storage keys, cookie names, service workers, resources
   da listeners <tab> <selector> [--ancestors]  event listeners of an element (and ancestors, window)
   da ax <tab> [selector]       accessibility tree (compact)
