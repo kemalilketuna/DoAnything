@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import vm from 'node:vm';
 import { DEVICE_MODES } from '../shared/device.ts';
 import { diffCaptures, formatDiff } from '../shared/netdiff.ts';
 import * as endpoint from './endpoint.ts';
@@ -13,6 +14,7 @@ import { clean } from '../shared/clean.ts';
 import { errMsg, isBug } from '../shared/error.ts';
 import { createLineDecoder } from '../shared/framing.ts';
 import { MAX_FILE } from '../shared/store.ts';
+import { parsePoint, splitExprs, type TraceOn } from '../shared/trace.ts';
 import { isLocalRequire } from '../shared/userscript.ts';
 import { MAX_NATIVE_MESSAGE } from './assets.ts';
 import type { ExtensionRequest, LsEntry, Versions, Without } from '../shared/protocol.ts';
@@ -38,6 +40,11 @@ const HELP = `da - DoAnything CLI
   da sources <tab>             scripts: id url length sourceMap
   da source <tab> <id|url> [--grep <re>] [--lines a:b]  script text (default first 200 lines) or grep hits
   da coverage start|stop <tab> functions that ran between start and stop
+  da trace start <tab> --at <script>:<line>:<col> <expr>[, <expr>]
+                               the values there each time that code runs, without pausing the page (copy the place from coverage or net)
+  da trace start <tab> --xhr <url part> | --event <type>
+                               who sends a fetch/XHR or handles an event: call chain and local variables
+  da trace stop <tab> [--raw]  end it and print the records (secrets masked)
   da click <tab> <selector>    trusted mouse click at the element's center (scrolls into view; errors if hidden or covered)
   da type <tab> <selector> <text|->  focus the element and insert text (- reads stdin); prints the element value
   da key <tab> <key>           press a key: Enter, Escape, Tab, Backspace, Delete, Arrow*, Home, End, PageUp, PageDown, Space, or a char
@@ -375,6 +382,23 @@ async function main(a: string[]): Promise<void> {
         : { op: cmd, tab: t },
       );
       if (r) say(r);
+      return;
+    }
+    case 'trace': {
+      const { pos, f } = flags(a, ['--raw'], ['--at', '--xhr', '--event']);
+      const t = tab(arg(pos, 1, 'trace start|stop <tab>'));
+      if (pos[0] === 'stop') return say(await call({ op: 'trace', tab: t, action: 'stop', raw: f['--raw'] }));
+      const u = 'usage: da trace start <tab> --at <script>:<line>:<col> <expr> | --xhr <url part> | --event <type>';
+      if (pos[0] !== 'start' || [f['--at'], f['--xhr'], f['--event']].filter(Boolean).length !== 1 || (f['--at'] ? pos.length !== 3 : pos.length !== 2)) fail(u);
+      let on: TraceOn;
+      if (f['--at']) {
+        parsePoint(f['--at']);
+        const exprs = splitExprs(pos[2]!);
+        // compiled only: a broken expression would make the breakpoint silently never record
+        for (const e of exprs) try { new vm.Script(`(${e}\n)`); } catch (err) { fail(`not a JavaScript expression: ${e} (${errMsg(err)})`); }
+        on = { at: f['--at'], exprs };
+      } else on = f['--xhr'] ? { xhr: f['--xhr'] } : { event: f['--event']! };
+      say(await call({ op: 'trace', tab: t, action: 'start', on }));
       return;
     }
     case 'click':

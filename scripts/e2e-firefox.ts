@@ -15,7 +15,7 @@ import { geckoManifestDir } from '../host/layout.ts';
 import { click } from '../gecko/input.ts';
 import { connectRdp } from '../gecko/rdp.ts';
 import { createGecko, type Tab } from '../gecko/session.ts';
-import { check, eq, results, until } from './harness.ts';
+import { check, eq, results, sleep, until } from './harness.ts';
 
 const repo = path.resolve(import.meta.dirname, '..');
 const mac = process.platform === 'darwin';
@@ -96,7 +96,7 @@ const APP_JS = `function namedHandler(e) {
 }
 document.getElementById('btn').addEventListener('click', namedHandler);
 `;
-const MIN_JS = `(function(){var a=1,b=2;window.__min="MARKER_XYZ_12345";${'a=a+b;'.repeat(60)}})();`;
+const MIN_JS = `window.__minSign=function(p,k){var s=p.id+k;return s};(function(){var a=1,b=2;window.__min="MARKER_XYZ_12345";${'a=a+b;'.repeat(60)}})();`;
 
 let server: http.Server | undefined;
 let failedSetup = false;
@@ -321,6 +321,21 @@ try {
     await da('click', T, '#btn');
     const c = await da('coverage', 'stop', T);
     if (!/namedHandler .*\/app\.js:\d+:\d+ /.test(c)) throw new Error(`coverage:\n${c}`);
+  });
+
+  await check('8b. trace: the values at a place in a minified line, who sends a request, who handles a click; secrets masked', async () => {
+    const during = async (...on: string[]) => { await da('trace', 'start', T, ...on); await da('click', T, '#btn'); await sleep(500); return da('trace', 'stop', T); };
+    const has = (s: string, ...res: RegExp[]) => { for (const re of res) if (!re.test(s)) throw new Error(`missing ${re}:\n${s}`); };
+    const place = /\/min\.js:(\d+:\d+)/.exec((await da('coverage', 'start', T), await da('eval', T, '--main', 'void __minSign({ id: 42, token: "S3CR3T" }, 7)'), await da('coverage', 'stop', T)))?.[1];
+    if (!place) throw new Error('coverage does not show the minified function');
+    await da('trace', 'start', T, '--at', `min.js:${place}`, 'p, k, p.token');
+    await da('eval', T, '--main', 'void __minSign({ id: 42, token: "S3CR3T" }, 7)');
+    const t = await da('trace', 'stop', T);
+    has(t, /p = \{"id": 42, "token": "<redacted/, /k = 7/, /p\.token = <redacted/, /at \S+ \S+\/min\.js:1:\d+/);
+    if (t.includes('S3CR3T')) throw new Error(`a secret is shown:\n${t}`);
+    has(await during('--xhr', '/api/post'), /^#1 .*\/api\/post/, /e = PointerEvent|e = MouseEvent/, /at namedHandler \S+\/app\.js:\d+:\d+/);
+    has(await during('--event', 'click'), /^#1 .* click/, /at namedHandler \S+\/app\.js:\d+:\d+/);
+    has(await during('--event', 'keyup'), /^\(no records/);
   });
 
   await check('9. type returns value; key Enter submits; hidden element has no box', async () => {

@@ -7,7 +7,7 @@
 - **It stays done.** Browser agents like Claude in Chrome do the task again each time you ask. DoAnything does it once: the result is a script that runs on every visit, instantly, with no agent and no tokens.
 - **You own the whole frontend.** Restyle any site, remove what you hate, add the button it is missing, rewrite how it behaves. If the page can do it, your script can.
 - **Automate anything.** Auto-click, fill forms, skip, sort, download: write the automation you want, in plain JavaScript, for any site.
-- **Your agent sees what DevTools sees.** Network requests and HAR, the API calls behind a button, event listeners, page sources, coverage, console, the accessibility tree. It reads how the site works before it changes it, so the script works the first time.
+- **Your agent sees what DevTools sees.** Network requests and HAR, the API calls behind a button, event listeners, page sources, coverage, the values inside a running function, console, the accessibility tree. It reads how the site works before it changes it, so the script works the first time.
 - **Any agent, your browser.** Claude Code, Codex, Cursor, OpenCode. Chrome, Brave, Edge, Zen or Firefox, with your own logins.
 - **Your scripts, your files.** Kept in your browser's extension, versioned, optionally synced across your computers through a server you own. Tampermonkey scripts run too.
 

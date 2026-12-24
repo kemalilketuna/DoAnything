@@ -40,7 +40,7 @@ DoAnything exists to put custom JS straight into the user's browser, so the runn
 - page: `da tabs | open <url> | close <tab> | eval <tab> <js> | shot <tab> <out.png> | inspect <tab> | ax <tab> [selector]`
 - device view: `da device <tab> phone|tablet|both|off`: see the tab as a phone (390 px) or tablet (768 px), portrait; see "Phone and tablet view"
 - network: `da watch <tab> [--reload] | unwatch <tab> | net <tab> [--all] [--grep re] [--json] [--raw] | req <tab> <n> [--raw] | har <tab> <out.har> [--raw] | console <tab> [--clear] [--raw] | net-diff <a.json> <b.json>`
-- code: `da listeners <tab> <selector> [--ancestors] | sources <tab> | source <tab> <id|url> [--grep re] [--lines a:b] | coverage start|stop <tab>`
+- code: `da listeners <tab> <selector> [--ancestors] | sources <tab> | source <tab> <id|url> [--grep re] [--lines a:b] | coverage start|stop <tab> | trace start <tab> --at <script>:<line>:<col> '<expr>, …' | trace start <tab> --xhr <url part> | trace start <tab> --event <type> | trace stop <tab> [--raw]`
 - actions (trusted input): `da click <tab> <selector> | type <tab> <selector> <text|-> | key <tab> <key> | nav <tab> <url> | wait <tab> <selector> [ms]`
 - scripts: `da ls | cat <id> | write <id> <file|-> | enable|disable|rm <id> | review <id> safe|caution|risky <note>`
 - versions: `da version <id> | version <id> new <file|-> [note] --by <you> | version <id> use <n>`. Only when the user asks for a new version of a script ("v2", "yeni versiyon", "keep the old one"): `new` keeps the current code as version 1 and runs the new one; the note is one short line saying what this version does differently, shown in the manager's version picker. `--by` is your own name as the user knows you (`--by Claude`, `--by Codex`), shown beside it. Otherwise `da write` as usual: it edits the version that runs. `use` switches back.
@@ -52,8 +52,26 @@ DoAnything exists to put custom JS straight into the user's browser, so the runn
 2. Perform the action yourself with `da click` / `type` / `key`. Ask the user only when it truly needs them (login, captcha, payment).
 3. `da net <tab> --grep <re>` then `da req <tab> <n>` for the interesting call.
 4. Find the code: `da listeners`, `da coverage start|stop`, `da source <tab> <id> --grep <re>`. Coverage (lazy scripts included) uses breakpoints and slows each function's first 20 calls: start it right before the action, stop it right after. Counts stop at 20 (`20+`); cross-site iframes are not covered (on Zen/Firefox also iframes added after start).
-5. Write the script the way the frontend does it (see "Do it the way the site's own frontend does"); verify it.
-6. ALWAYS `da unwatch <tab>` when done: while attached the user sees a yellow "debugging" infobar.
+5. Read the values instead of guessing them from the code: `da trace` (see "Trace" below).
+6. Write the script the way the frontend does it (see "Do it the way the site's own frontend does"); verify it.
+7. ALWAYS `da unwatch <tab>` when done: while attached the user sees a yellow "debugging" infobar.
+
+### Trace
+
+`coverage` says which functions ran, `trace` says with what values and who called them. Start, act and stop in one Bash call:
+
+```sh
+da trace start <tab> --xhr '/api/cart' && da click <tab> '#add' && sleep 1 && da trace stop <tab>          # who builds this request, with which variables
+da trace start <tab> --event click && da click <tab> '#add' && da trace stop <tab>                          # which listeners handle it
+da trace start <tab> --at 'app.js:1:48213' 'userId, payload' && da click <tab> '#add' && da trace stop <tab>  # the values there, each time it runs
+```
+
+- Copy the place for `--at` as `net`, `req`, `coverage` or another trace prints it (`url:line:column`; a part of the URL that matches one script is enough). It moves to the next place the browser can stop at; the answer to `start` says where. Usual path: `--xhr` first, then `--at` a frame of its chain with the names you saw in the source.
+- An expression sees that function's variables, `this` and `arguments`. It runs inside the page: only read (`payload.id`, `{ id, n: list.length }`), never assign or call something that changes state.
+- `--at` never pauses the page. `--xhr` and `--event` show the local variables; on Chrome the page stands still a few ms for each record. A trace stops recording after 100 records and ends after 15 minutes.
+- One of `coverage` or `trace` per tab at a time; on Chrome `source`, `sources` and `listeners` also wait for `stop`.
+- Not covered: workers and cross-site iframes. A navigation loses the records so far (on Chrome `--at` goes on in the new page, on Zen/Firefox start again).
+- Values under secret names (`token`, `password`, `sig`...) are masked; `--raw` on `stop` shows them, only when the value itself is needed.
 
 ## Phone and tablet view
 
@@ -98,7 +116,7 @@ signal.addEventListener('abort', () => { window.fetch = of; XMLHttpRequest.proto
 
 ## Privacy and output
 
-- Credential headers, secret URL params (token, code, key, signature...), URL userinfo, URLs nested in param values, redirect/referer headers and initiator frame URLs are redacted by default (`da net --grep` matches the redacted URL); so are values of secret keys (`token`, `password`, `accessKey`...) in JSON and form bodies, WebSocket frames and console text. Use `--raw` only when the value itself is needed; never paste tokens or cookies into scripts or chat.
+- Credential headers, secret URL params (token, code, key, signature...), URL userinfo, URLs nested in param values, redirect/referer headers and initiator frame URLs are redacted by default (`da net --grep` matches the redacted URL); so are values of secret keys (`token`, `password`, `accessKey`...) in JSON and form bodies, WebSocket frames, console text and `da trace` values. Use `--raw` only when the value itself is needed; never paste tokens or cookies into scripts or chat.
 - Prefer `da net --grep` and `da source --grep` over dumping whole bodies or bundles.
 
 ## Script format

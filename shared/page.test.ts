@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { MAX_SOURCE, readSource, grepSource, keyList, opened, sourceLine, waitExpression } from './page.ts';
+import { MAX_SOURCE, readSource, grepSource, keyList, opened, sourceLine, waitExpression, pickScript } from './page.ts';
 
 test('grepSource: short lines are numbered whole', () => {
   assert.equal(grepSource('a\nfoo bar\nc', /foo/), '2: foo bar');
@@ -67,4 +67,12 @@ test('readSource bounds a huge script before splitting', () => {
   assert.equal(out, '1: a\n2: a\n... source truncated at 16 MB');
   assert.match(readSource('a\n'.repeat(MAX_SOURCE), 'a'), /\n\.\.\. source truncated at 16 MB$/);
   assert.equal(readSource('a\nb', undefined, '1:2'), '1: a\n2: b');
+});
+
+test('pickScript: a whole URL beats a longer one, a URL printed with its secret masked still names its script', () => {
+  const all = [{ id: '1', url: 'https://a.com/x.js?token=abc', endLine: 0 }, { id: '2', url: 'https://a.com/x.js', endLine: 0 }];
+  assert.equal(pickScript(all, 'https://a.com/x.js').id, '2');
+  assert.equal(pickScript(all, 'https://a.com/x.js?token=<redacted 3 chars>').id, '1');
+  assert.equal(pickScript(all, '1').id, '1');
+  assert.throws(() => pickScript(all, 'x.js'), /ambiguous/);
 });

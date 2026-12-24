@@ -123,7 +123,8 @@ test('source: external, inline (its own text, not the whole document), long stri
 test('source: a missing id, an ambiguous url and a bad range fail like Chrome', async () => {
   const g = createGecko(async () => fake().rdp);
   await assert.rejects(run(g, 'source', { query: '99' }), /no script matches "99" \(run "da sources"\)/);
-  await assert.rejects(run(g, 'source', { query: 'http://h/' }), /is ambiguous/);
+  await assert.rejects(run(g, 'source', { query: 'http://h' }), /is ambiguous/);
+  assert.doesNotMatch(await run(g, 'source', { query: 'http://h/' }) as string, /ambiguous/); // a whole URL is not a part of the longer ones
   await assert.rejects(run(g, 'source', { query: '1', lines: 'x' }), /--lines must look like a:b/);
   await g.shutdown();
 });

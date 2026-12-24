@@ -1,4 +1,5 @@
 import type { DeviceMode } from './device.ts';
+import type { TraceOn } from './trace.ts';
 export const EVAL_RESULT_CAP = 100_000;
 // An eval result as sent back: JSON-able values over the cap become a truncated string.
 export function capResult(value: unknown, cap = EVAL_RESULT_CAP): unknown {
@@ -47,6 +48,8 @@ export type ExtensionRequest =
   | { id: number; op: 'sources'; tab: Tab }
   | { id: number; op: 'source'; tab: Tab; query: string; grep?: string; lines?: string }
   | { id: number; op: 'coverage'; tab: Tab; action: 'start' | 'stop' }
+  | { id: number; op: 'trace'; tab: Tab; action: 'start'; on: TraceOn }
+  | { id: number; op: 'trace'; tab: Tab; action: 'stop'; raw?: boolean }
   | { id: number; op: 'click'; tab: Tab; selector: string }
   | { id: number; op: 'type'; tab: Tab; selector: string; text: string }
   | { id: number; op: 'key'; tab: Tab; key: string }
@@ -72,7 +75,7 @@ export type StatusResult = { browser: 'chrome' | 'firefox'; version: string; use
 
 // Ops that need a debugging session on a tab, split by the module that handles them.
 export const CDP_OPS = ['watch', 'unwatch', 'net', 'req', 'har', 'console'] as const;
-export const INSPECT_OPS = ['inspect', 'listeners', 'ax', 'sources', 'source', 'coverage', 'shot'] as const;
+export const INSPECT_OPS = ['inspect', 'listeners', 'ax', 'sources', 'source', 'coverage', 'trace', 'shot'] as const;
 export const ACTION_OPS = ['click', 'type', 'key', 'nav', 'wait'] as const;
 export const DEVTOOLS_OPS = [...CDP_OPS, ...INSPECT_OPS, ...ACTION_OPS] as const;
 

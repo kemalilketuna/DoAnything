@@ -5,9 +5,10 @@ import { ax } from './ax.ts';
 import { coverage } from './coverage.ts';
 import { listeners } from './listeners.ts';
 import { source, sources } from './sources.ts';
+import { trace } from './trace.ts';
 import type { Gecko, Located, Tab } from './session.ts';
 
-type Req = Extract<ExtensionRequest, { op: 'inspect' | 'shot' | 'listeners' | 'ax' | 'sources' | 'source' | 'coverage' }>;
+type Req = Extract<ExtensionRequest, { op: 'inspect' | 'shot' | 'listeners' | 'ax' | 'sources' | 'source' | 'coverage' | 'trace' }>;
 
 // Script count of the top document: <script> elements plus scripts the resource timing saw that no element names.
 const PAGE = `(() => {
@@ -79,6 +80,7 @@ export function handleInspect(g: Gecko, req: Req, loc: Located): Promise<unknown
       case 'sources': return sources(g, s);
       case 'source': return source(g, s, req.query, req.grep, req.lines);
       case 'coverage': return coverage(g, s, req.action);
+      case 'trace': return trace(g, s, req);
       default: return unknownOp(req);
     }
   });

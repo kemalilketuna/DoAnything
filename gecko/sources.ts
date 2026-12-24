@@ -106,6 +106,9 @@ async function withSources<T>(g: Gecko, s: Tab, fn: (scripts: Src[]) => Promise<
   }
 }
 
+// The script `da trace --at` names; its breakpoint goes by URL, so a script without one cannot be traced here.
+export const findSource = (g: Gecko, s: Tab, query: string): Promise<Script> => withSources(g, s, async (all) => pickScript(all, query));
+
 export const sources = (g: Gecko, s: Tab) => withSources(g, s, async (all) => cap(all.map(sourceLine).join('\n') || '(no scripts)'));
 
 export const source = (g: Gecko, s: Tab, query: string, grep?: string, range?: string) => withSources(g, s, async (all) => {

@@ -118,7 +118,7 @@ document.getElementById('cvg').addEventListener('click', function covClick() {
 const BIG_JS = `var x = 0;\n${Array.from({ length: 2500 }, (_, i) => `x += ${i};`).join('\n')}\nfunction bigEnd() { return x; }\n`;
 const LAZY_JS = `function lazyLoad() { return 1; }\nlazyLoad();\nsetTimeout(function lazyTimer() { return 2; }, 100);\n`;
 const FRAME = `<!doctype html><title>F</title><script>\nfunction frameFn() { return 3; }\nframeFn();\n</script>`;
-const MIN_JS = `(function(){var a=1,b=2;window.__min="MARKER_XYZ_12345";${'a=a+b;'.repeat(60)}})();`;
+const MIN_JS = `window.__minSign=function(p,k){var s=p.id+k;return s};(function(){var a=1,b=2;window.__min="MARKER_XYZ_12345";${'a=a+b;'.repeat(60)}})();`;
 const TPAGE = `<!doctype html><title>T Page</title><meta charset=utf-8>
 <style>#ov { position: fixed; left: 0; top: 200px; width: 400px; height: 80px; background: rgba(0,0,0,.2); }</style>
 <button id="btn">Press me</button>
@@ -748,6 +748,21 @@ GM_download({ url: '/redir', name: 'e2e-redir.json', onload: () => (document.bod
     for (const re of [/namedHandler \S+\/app\.js:1:27 1\b/, /covClick /, /hotFn \S+\/cov\.js:\d+:\d+ 20\+/, /bigEnd \S+\/big\.js:2502:20 1\b/, /lazyLoad \S+\/lazy\.js:1:22 1\b/, /lazyTimer /, /frameFn \S+\/frame:2:21 1\b/]) {
       if (!re.test(c)) throw new Error(`missing ${re}:\n${c}`);
     }
+  });
+
+  await check('18b. trace: the values at a place in a minified line, who sends a request, who handles a click; secrets masked', async () => {
+    const during = async (...on: string[]) => { await da('trace', 'start', tn, ...on); await da('click', tn, '#btn'); await sleep(500); return da('trace', 'stop', tn); };
+    const has = (s: string, ...res: RegExp[]) => { for (const re of res) if (!re.test(s)) throw new Error(`missing ${re}:\n${s}`); };
+    const place = /\/min\.js:(\d+:\d+)/.exec((await da('coverage', 'start', tn), await da('eval', tn, '--main', 'void __minSign({ id: 42, token: "S3CR3T" }, 7)'), await da('coverage', 'stop', tn)))?.[1];
+    if (!place) throw new Error('coverage does not show the minified function');
+    await da('trace', 'start', tn, '--at', `min.js:${place}`, 'p, k, p.token');
+    await da('eval', tn, '--main', 'void __minSign({ id: 42, token: "S3CR3T" }, 7)');
+    const t = await da('trace', 'stop', tn);
+    has(t, /p = \{"id": 42, "token": "<redacted/, /k = 7/, /p\.token = <redacted/, /at \S+ \S+\/min\.js:1:\d+/);
+    if (t.includes('S3CR3T')) throw new Error(`a secret is shown:\n${t}`);
+    has(await during('--xhr', '/api/post'), /^#1 .*\/api\/post/, /e = PointerEvent|e = MouseEvent/, /at namedHandler \S+\/app\.js:\d+:\d+/);
+    has(await during('--event', 'click'), /^#1 .* click/, /at namedHandler \S+\/app\.js:\d+:\d+/);
+    has(await during('--event', 'keyup'), /^\(no records/);
   });
 
   await check('19. inspect: cookie name + httpOnly, storage key, no values', async () => {

@@ -125,6 +125,6 @@ Ongoing, alongside the phases: what makes the repo easy to work on, for people a
 | When | Item |
 |---|---|
 | Soon | Windows: the Gecko DevTools server is a TCP port any local user can reach; look for a per-user transport (see DECISIONS). |
-| If needed | Firefox: initiator stacks in `req` and WebSocket frames (the rest of the Firefox gaps are closed by the DevTools protocol, RDP). |
+| If needed | Firefox: WebSocket frames (the rest of the Firefox gaps are closed by the DevTools protocol, RDP). |
 | Only on request | The skipped Tampermonkey items (`@connect` prompt, redirects, streaming/long downloads). |
 | Only on request | Windows. |

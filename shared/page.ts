@@ -1,4 +1,5 @@
 import { EVAL_RESULT_CAP, REQUEST_TIMEOUT_MS } from './protocol.ts';
+import { redactUrl } from './redact.ts';
 
 export const PAGE_INFO = `(async () => {
   const keys = (st) => { try { return Object.keys(st); } catch { return null; } };
@@ -47,6 +48,8 @@ export function grepSource(src: string, re: RegExp): string {
 
 export function pickScript<T extends Script>(all: T[], query: string): T {
   const hits = all.filter((x) => x.id === query);
+  // a URL as `da net` prints it (secret params masked) names its script too; a whole URL beats a longer one that contains it
+  if (!hits.length) hits.push(...all.filter((x) => x.url && (x.url === query || redactUrl(x.url) === query)));
   if (!hits.length) hits.push(...all.filter((x) => x.url.includes(query)));
   if (!hits.length) throw new Error(`no script matches "${query}" (run "da sources")`);
   if (hits.length > 1 && !hits.every((h) => h.url === hits[0]!.url)) throw new Error(`"${query}" is ambiguous:\n${hits.slice(0, 20).map(sourceLine).join('\n')}`);

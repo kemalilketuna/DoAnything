@@ -10,6 +10,7 @@ import { debuggerOff, evaluate, nodeOf, withSession } from './cdp.ts';
 import type { CdpSession } from './cdp.ts';
 import { functionStarts } from './functions.ts';
 import { startRecording, stopRecording, type Recording } from './recording.ts';
+import { trace } from './trace.ts';
 
 type Req = Extract<ExtensionRequest, { op: (typeof INSPECT_OPS)[number] }>;
 
@@ -193,6 +194,7 @@ export async function handleInspect(req: Req, tab: chrome.tabs.Tab): Promise<unk
       case 'sources': return withDebugger(s, async (sc) => cap(sc.map(sourceLine).join('\n') || '(no scripts)'));
       case 'source': return source(s, req.query, req.grep, req.lines);
       case 'coverage': return coverage(s, req.action);
+      case 'trace': return trace(s, req).then(cap);
       default: return unknownOp(req);
     }
   });
