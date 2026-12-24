@@ -89,6 +89,9 @@ export const NAV_TIMEOUT_ERROR = 'timeout: the page did not finish loading';
 const WAIT_DEFAULT_MS = 5000;
 export const waitLimit = (ms?: number) => Math.min(Math.max(Number(ms) || WAIT_DEFAULT_MS, 1), NAV_TIMEOUT_MS);
 
+// Is the tab opened for `url` there yet? Zen/Firefox can report the blank page a new tab starts on as complete first.
+export const opened = (t: { status?: string; url?: string }, url: string) => t.status === 'complete' && (t.url !== 'about:blank' || url === 'about:blank');
+
 export function checkNavUrl(url: string): void {
   let u: URL;
   try {

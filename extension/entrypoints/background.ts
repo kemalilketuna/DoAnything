@@ -16,7 +16,7 @@ import type { Reg, Status } from '../../shared/registry.ts';
 import { abortSnippet, gateCode, headerVersion, isLocalRequire, isNewer, isValidId, parseHeader, updateSource, writeHeader } from '../../shared/userscript.ts';
 import { errMsg } from '../../shared/error.ts';
 import { RAN_CHECK, unwrapEval, wrapEval } from '../../shared/evalcode.ts';
-import { checkNavUrl, NAV_TIMEOUT_ERROR, NAV_TIMEOUT_MS } from '../../shared/page.ts';
+import { checkNavUrl, NAV_TIMEOUT_ERROR, NAV_TIMEOUT_MS, opened } from '../../shared/page.ts';
 import { makeStore } from '../../shared/store.ts';
 import { checkUrl, fetchChecked, makeAssets } from '../lib/assets.ts';
 import { importFromHost, importSync } from '../lib/import.ts';
@@ -239,14 +239,15 @@ export default defineBackground(() => {
       checkNavUrl(req.url);
       const created = await chrome.tabs.create({ url: req.url, active: false });
       const id = created.id!;
-      let onUpd: ((i: number, c: { status?: string }) => void) | undefined;
+      let onUpd: ((i: number) => void) | undefined;
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
         await new Promise<void>((resolve, reject) => {
-          onUpd = (i, c) => i === id && c.status === 'complete' && resolve();
+          const check = () => chrome.tabs.get(id).then((t) => opened(t, req.url) && resolve(), reject);
+          onUpd = (i) => i === id && void check();
           chrome.tabs.onUpdated.addListener(onUpd);
           timer = setTimeout(() => reject(new Error(NAV_TIMEOUT_ERROR)), NAV_TIMEOUT_MS);
-          chrome.tabs.get(id).then((t) => t.status === 'complete' && resolve(), reject);
+          void check();
         });
       } catch (e) {
         await chrome.tabs.remove(id).catch(() => {});

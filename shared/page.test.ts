@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { MAX_SOURCE, readSource, grepSource, keyList, sourceLine, waitExpression } from './page.ts';
+import { MAX_SOURCE, readSource, grepSource, keyList, opened, sourceLine, waitExpression } from './page.ts';
 
 test('grepSource: short lines are numbered whole', () => {
   assert.equal(grepSource('a\nfoo bar\nc', /foo/), '2: foo bar');
@@ -15,6 +15,13 @@ test('grepSource: minified lines give a window with line:col', () => {
 test('grepSource: capped at 50 hits, none gives a message', () => {
   assert.equal(grepSource('a\n'.repeat(80), /a/).split('\n').length, 50);
   assert.equal(grepSource('abc', /zzz/), '(no matches)');
+});
+
+test('opened: a complete blank page is not the page asked for', () => {
+  assert.equal(opened({ status: 'complete', url: 'about:blank' }, 'https://a/'), false);
+  assert.equal(opened({ status: 'loading', url: 'https://a/' }, 'https://a/'), false);
+  assert.equal(opened({ status: 'complete', url: 'https://b/' }, 'https://a/'), true); // redirected
+  assert.equal(opened({ status: 'complete', url: 'about:blank' }, 'about:blank'), true);
 });
 
 test('sourceLine and keyList', () => {
