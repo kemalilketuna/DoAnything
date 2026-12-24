@@ -84,7 +84,7 @@ async function nav(s: CdpSession, url: string): Promise<{ url: string; title: st
   } finally {
     clearTimeout(timer);
     stop?.();
-    await s.send('Page.disable').catch(() => {});
+    if (s.device !== 'both') await s.send('Page.disable').catch(() => {}); // `both` listens for the page going away
   }
 }
 

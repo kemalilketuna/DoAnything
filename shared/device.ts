@@ -2,6 +2,7 @@
 export const DEVICE_MODES = ['phone', 'tablet', 'both', 'off'] as const;
 export type DeviceMode = (typeof DEVICE_MODES)[number];
 export type Emulated = 'phone' | 'tablet';
+export type Held = Emulated | 'both'; // what the browser is told until off; for `both` the phone's identity only, no size
 
 // CSS px, portrait: a current iPhone and an iPad mini.
 export const DEVICES = {
@@ -13,8 +14,8 @@ type Brand = { brand: string; version: string };
 
 // Emulation.setUserAgentOverride params. Android Chrome, as the engine is Chromium (an iPhone or iPad user agent would
 // promise a WebKit that is not there, and Safari sends no client hints). The brands and versions are this browser's own.
-export function userAgentOverride(mode: Emulated, ua: string, brands: Brand[], fullVersionList: Brand[]) {
-  const mobile = mode === 'phone'; // Android tablets send no "Mobile"
+export function userAgentOverride(mode: Held, ua: string, brands: Brand[], fullVersionList: Brand[]) {
+  const mobile = mode !== 'tablet'; // Android tablets send no "Mobile"
   const major = /Chrome\/(\d+)/.exec(ua)?.[1] ?? '0';
   return {
     userAgent: `Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 ${mobile ? 'Mobile ' : ''}Safari/537.36`,
@@ -24,9 +25,9 @@ export function userAgentOverride(mode: Emulated, ua: string, brands: Brand[], f
 }
 
 // Firefox for Android's, with this browser's own version. Runs in the browser too (gecko/device.ts sends its source): self-contained.
-export function geckoUserAgent(mode: Emulated, ua: string): string {
+export function geckoUserAgent(mode: Held, ua: string): string {
   const v = /rv:([\d.]+)/.exec(ua)?.[1] ?? '0';
-  return `Mozilla/5.0 (Android 15; ${mode === 'phone' ? 'Mobile' : 'Tablet'}; rv:${v}) Gecko/${v} Firefox/${v}`;
+  return `Mozilla/5.0 (Android 15; ${mode === 'tablet' ? 'Tablet' : 'Mobile'}; rv:${v}) Gecko/${v} Firefox/${v}`;
 }
 
 const OVERLAY = 'da-device-both';

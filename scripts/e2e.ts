@@ -956,7 +956,7 @@ GM_download({ url: '/redir', name: 'e2e-redir.json', onload: () => (document.bod
   const FRAMES = `[...(document.getElementById('da-device-both')?.shadowRoot.querySelectorAll('iframe') ?? [])]`;
   const overlay = `!!document.getElementById('da-device-both')`;
 
-  await check('33. device both: two same-URL frames, no debugger; off restores; switching; userscripts', async () => {
+  await check('33. device both: two same-URL frames that say phone; off restores; switching; userscripts', async () => {
     await put('e2e-frames', `// ==UserScript==
 // @name        e2e frames
 // @match       http://127.0.0.1/*
@@ -972,7 +972,8 @@ document.documentElement.dataset.runs = String(1 + Number(document.documentEleme
     eq(await da('device', id, 'both'), 'both', 'output');
     eq(await ev(id, `${FRAMES}.map(f => [f.contentWindow.innerWidth, f.contentWindow.location.href === location.href])`), [[390, true], [768, true]], 'frames');
     eq(await ev(id, `[...document.getElementById('da-device-both').shadowRoot.querySelectorAll('iframe')].map(f => f.previousSibling.textContent)`), ['Phone · 390px', 'Tablet · 768px'], 'labels');
-    eq(await attached(n), false, 'no debugger');
+    eq(await ev(id, `${FRAMES}.map(f => { const n = f.contentWindow.navigator; return [/Android.* Mobile /.test(n.userAgent), n.userAgentData.mobile, n.userAgentData.platform, n.maxTouchPoints, f.contentWindow.matchMedia('(pointer: coarse)').matches]; })`), [[true, true, 'Android', 5, true], [true, true, 'Android', 5, true]], 'identity');
+    eq([await attached(n), await stored(id)], [true, 'both'], 'held');
     eq(await ev(id, 'document.documentElement.style.overflow'), 'hidden', 'page does not scroll behind');
     await until('userscript ran in the frames', async () => (await ev(id, `${FRAMES}.map(f => f.contentDocument.documentElement.dataset.runs ?? '')`)).join() === '1,1');
     eq(await ev(id, `[document.documentElement.dataset.runs, ${FRAMES}.some(f => f.contentDocument.getElementById('da-device-both'))]`), ['1', false], 'once on top, no overlay inside');
@@ -987,7 +988,7 @@ document.documentElement.dataset.runs = String(1 + Number(document.documentEleme
     await da('device', id, 'phone');
     eq([await ev(id, overlay), await ev(id, 'innerWidth'), await ev(id, styleOf)], [false, 390, was], 'both -> phone');
     await da('device', id, 'both');
-    eq(await ev(id, `[navigator.maxTouchPoints, ${FRAMES}.map(f => f.contentWindow.innerWidth), / Mobile /.test(${FRAMES}[0].contentWindow.navigator.userAgent)]`), [0, [390, 768], false], 'phone -> both');
+    eq(await ev(id, `[navigator.maxTouchPoints, ${FRAMES}.map(f => f.contentWindow.innerWidth), / Mobile /.test(${FRAMES}[0].contentWindow.navigator.userAgent)]`), [5, [390, 768], true], 'phone -> both');
     await da('device', id, 'tablet');
     eq([await ev(id, overlay), await ev(id, 'innerWidth')], [false, 768], 'both -> tablet');
     await da('device', id, 'both');
@@ -996,7 +997,8 @@ document.documentElement.dataset.runs = String(1 + Number(document.documentEleme
     console.log(`     attached after shot: ${shot1}`);
     await da('device', id, 'both');
     await da('eval', id, 'location.reload()');
-    await until('a reload ends it', async () => (await ev(id, `document.readyState === 'complete' && !${overlay}`)) === true);
+    await until('a reload ends it', async () => (await ev(id, `document.readyState === 'complete' && !${overlay} && navigator.maxTouchPoints === 0 && !/Android/.test(navigator.userAgent)`)) === true);
+    await until('let go', async () => !(await attached(n)) && (await stored(id)) === null);
     await da('rm', 'e2e-frames');
     await da('close', id);
   });
@@ -1010,6 +1012,7 @@ document.documentElement.dataset.runs = String(1 + Number(document.documentEleme
       if (!/phone" or "tablet/.test(e)) throw new Error(`${p}: ${e}`);
       await sleep(500);
       eq(await ev(id, state), was, `${p}: untouched`);
+      eq([await ev(id, 'navigator.maxTouchPoints'), await stored(id)], [0, null], `${p}: desktop`);
       if (p === 'xfo') {
         await da('device', id, 'phone');
         await daFail('device', id, 'both');

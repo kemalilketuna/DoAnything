@@ -23,6 +23,11 @@ test('Firefox for Android user agent, with the real version', () => {
   assert.match(geckoUserAgent('tablet', ua), /; Tablet; rv:162\.0\)/);
 });
 
+test('`both` is the phone to the site', () => {
+  assert.deepEqual(userAgentOverride('both', UA, brands, full), userAgentOverride('phone', UA, brands, full));
+  assert.equal(geckoUserAgent('both', 'rv:162.0'), geckoUserAgent('phone', 'rv:162.0'));
+});
+
 test('the page code of `both` parses', () => {
   for (const code of [bothOn(100), BOTH_OFF]) assert.doesNotThrow(() => new Function(code));
 });

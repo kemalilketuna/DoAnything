@@ -12,17 +12,20 @@ function setup({ bothFails = false, rdm = false, open }: { bothFails?: boolean; 
   const observers = new Set<any>();
   const target = () => { const on = new Map<string, () => void>(); return { on, addEventListener: (t: string, f: () => void) => on.set(t, f), removeEventListener: (t: string) => on.delete(t) }; };
   const css = new Map<string, string>();
+  const progress = new Set<any>();
   const browser: any = {
     ...target(), browserId: 9, get browsingContext() { return bc; },
+    addProgressListener: (l: any) => progress.add(l), removeProgressListener: (l: any) => progress.delete(l),
     style: { setProperty: (k: string, v: string) => css.set(k, v) },
     getAttribute: () => null, removeAttribute: () => css.clear(),
-    getBoundingClientRect: () => ({ width: parseFloat(css.get('width')!), height: Math.min(700, parseFloat(css.get('height')!)) }),
+    getBoundingClientRect: () => ({ width: parseFloat(css.get('width') ?? '1200'), height: Math.min(700, parseFloat(css.get('height') ?? '700')) }),
   };
   const tab: any = { ...target(), linkedBrowser: browser, ownerDocument: { defaultView: { navigator: { userAgent: 'Mozilla/5.0 (X11; rv:162.0) Gecko/20100101 Firefox/162.0' } } } };
   browser.ownerGlobal = { gBrowser: { getTabForBrowser: () => tab } };
   tab.ownerGlobal = { SessionStore: { getCustomTabValue: () => '"n1"', deleteCustomTabValue() {} } };
   const f = fakeRdp([{ actor: 't1', url: 'http://a/', browsingContextID: 4, page: {} }], {
     BrowsingContext: { get: () => ({ embedderElement: browser }), getCurrentTopByBrowserId: () => bc },
+    ChromeUtils: { generateQI: () => () => {} }, Ci: { nsIWebProgress: { NOTIFY_LOCATION: 64 } },
     Services: { obs: { addObserver: (o: any) => observers.add(o), removeObserver: (o: any) => observers.delete(o) } },
   });
   const asked: string[] = [];
@@ -33,7 +36,7 @@ function setup({ bothFails = false, rdm = false, open }: { bothFails?: boolean; 
     return r.mode;
   } });
   return {
-    asked, css, observers, tab, browser, bc: () => bc,
+    asked, css, observers, progress, tab, browser, bc: () => bc,
     device: (mode: any) => d.handle({ id: 1, op: 'device', tab: 'a', mode }),
     navigate: (other = {}) => { bc = { ...context(), ...other }; for (const o of observers) o.observe(bc); },
     shutdown: () => d.shutdown(),
@@ -65,6 +68,22 @@ test('phone: size capped to the tab, touch and a mobile user agent; a navigation
   await s.shutdown();
 });
 
+test('both: the phone identity without its size; it goes with the page, not with a hash change', async () => {
+  const s = setup();
+  assert.equal(await s.device('phone'), 'phone 390x700');
+  assert.equal(await s.device('both'), 'both');
+  const look = () => { const b = s.bc(); return [b.touchEventsOverride, b.overrideDPPX, /Android.*Mobile/.test(b.customUserAgent), b.customPlatform, s.css.size]; };
+  assert.deepEqual(look(), ['enabled', 0, true, 'Linux armv81', 0]);
+  const [l] = s.progress;
+  l.onLocationChange({ isTopLevel: false }, null, null, 0); // a frame
+  l.onLocationChange({ isTopLevel: true }, null, null, 1); // same document
+  assert.equal(look()[0], 'enabled');
+  l.onLocationChange({ isTopLevel: true }, null, null, 0);
+  assert.deepEqual(look(), ['none', 0, false, '', 0]);
+  assert.deepEqual([s.progress.size, s.observers.size], [0, 0]);
+  await s.shutdown();
+});
+
 test('one mode at a time; a failed both puts the emulation back', async () => {
   const s = setup({ bothFails: true });
   await Promise.all([s.device('phone'), s.device('tablet')]);
@@ -87,12 +106,11 @@ test("the user's own Responsive Design Mode is left alone", async () => {
   await s.shutdown();
 });
 
-test('without remote control both and off still work, phone says what is missing; a failed check is never skipped', async () => {
+test('without remote control off still works, the rest says what is missing; a failed check is never skipped', async () => {
   const s = setup({ open: () => { throw new RemoteOff('run da start'); } });
-  assert.equal(await s.device('both'), 'both');
   assert.equal(await s.device('off'), 'off');
-  await assert.rejects(s.device('phone'), /run da start/);
-  assert.deepEqual(s.asked, ['both a', 'off a']);
+  for (const m of ['phone', 'both']) await assert.rejects(s.device(m), /run da start/);
+  assert.deepEqual(s.asked, ['off a']);
   const bad = setup({ open: () => { throw new Error('held by another program'); } });
   await assert.rejects(bad.device('off'), /held by another program/);
 });

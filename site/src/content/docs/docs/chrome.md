@@ -25,7 +25,7 @@ Where Brave looks for the host: on Windows the `HKCU\Software\Chromium\NativeMes
 
 `da device <tab> phone` or `tablet` shows the tab 390 px or 768 px wide in portrait (the height is capped to the tab's), with touch (`pointer: coarse`, `hover: none`) and an Android Chrome user agent. It stays, with the debugging bar, until `da device <tab> off`, **Cancel** on the bar, or closing the tab. Reload the page for sites that pick their version on load.
 
-`da device <tab> both` puts the two widths side by side in two frames of the current page, with no debugging bar. It emulates the width only, not touch or the user agent, and a reload ends it. A site that refuses to be framed gets an error; use `phone` or `tablet` there. On a narrow window the two scroll sideways.
+`da device <tab> both` puts the two widths side by side in two frames of the current page. Both frames tell the site they are a phone (user agent and touch), so a site that picks its version by user agent shows the phone one in the tablet frame too; use `tablet` for that. A reload ends it. A site that refuses to be framed gets an error; use `phone` or `tablet` there. On a narrow window the two scroll sideways.
 
 ## Other Chrome profiles
 

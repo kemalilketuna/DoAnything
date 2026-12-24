@@ -1,4 +1,5 @@
 import { bothOn, BOTH_OFF, DEVICE_MODES } from '../../shared/device.ts';
+import { errMsg } from '../../shared/error.ts';
 import type { ExtensionRequest } from '../../shared/protocol.ts';
 import { emulate, endEmulation } from './cdp.ts';
 import { makeSerial } from './serial.ts';
@@ -14,8 +15,8 @@ async function inPage(tabId: number, code: string): Promise<unknown> {
   return r?.result;
 }
 
-// Only one mode at a time: each switch ends the others first. `both` is page DOM alone (no debugger, so both browsers);
-// phone and tablet are debugger emulation (on Zen/Firefox the host's, gecko/device.ts, which asks here for `both` and `off` only).
+// Only one mode at a time: each switch ends the others first. The frames of `both` are page DOM; the rest is debugger emulation
+// (on Zen/Firefox the host's, gecko/device.ts, which asks here for the frames only: `both` and `off`).
 export function handleDevice(req: Req, tab: chrome.tabs.Tab): Promise<string> {
   const { mode } = req;
   const tabId = tab.id!;
@@ -34,16 +35,16 @@ export function handleDevice(req: Req, tab: chrome.tabs.Tab): Promise<string> {
     if (mode === 'both') {
       if (!web) throw new Error('both needs an http(s) page');
       if (!chrome.userScripts?.execute) throw new Error('user scripts are off (see da doctor)');
-      // Ended first: the frames must load without the emulated user agent.
       const before = import.meta.env.FIREFOX ? undefined : await endEmulation(tabId);
-      const why = await inPage(tabId, bothOn(LOAD_MS));
+      if (!import.meta.env.FIREFOX) await emulate(tabId, 'both'); // before the frames: they must load as a phone's
+      const why = await inPage(tabId, bothOn(LOAD_MS)).catch(errMsg);
       if (why === '') return 'both';
-      if (before) await emulate(tabId, before);
+      if (!import.meta.env.FIREFOX) await endEmulation(tabId);
+      if (before && before !== 'both') await emulate(tabId, before);
       throw new Error(`${String(why ?? 'the frames could not be added')}; use "da device ${tabId} phone" or "tablet" instead`);
     }
     if (import.meta.env.FIREFOX) throw new Error(`da device ${mode} on Zen/Firefox is done by the da host, and this one is too old for it: update DoAnything (run its installer again)`);
     await removeFrames();
-    const size = await emulate(tabId, mode);
-    return `${mode} ${size.width}x${size.height}`;
+    return emulate(tabId, mode);
   });
 }

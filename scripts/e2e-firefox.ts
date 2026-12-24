@@ -240,7 +240,7 @@ try {
     if (!/^tablet 768x\d+$/.test(await da('device', T, 'tablet'))) throw new Error('tablet output');
     await until('tablet', async () => (await look()).startsWith('[768,true'));
     await da('device', T, 'both');
-    await until('no emulation under both', async () => (await look()).startsWith(`[${w},false`));
+    await until('phone identity, own size', async () => (await look()).startsWith(`[${w},true,`) && (await look()).endsWith('true,false]'));
     const frames = `document.getElementById('da-device-both')?.shadowRoot.querySelectorAll('iframe').length ?? 0`;
     eq(await da('eval', T, frames), '2', 'frames');
     await da('device', T, 'off');

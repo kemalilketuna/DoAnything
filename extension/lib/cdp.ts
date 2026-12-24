@@ -1,6 +1,6 @@
 import { createConsoleLog } from '../../shared/consolelog.ts';
 import { DEVICES, userAgentOverride } from '../../shared/device.ts';
-import type { Emulated } from '../../shared/device.ts';
+import type { Held } from '../../shared/device.ts';
 import { errMsg } from '../../shared/error.ts';
 import { buildHar, harBodies } from '../../shared/har.ts';
 import { createNetLog, describeBody, formatDetail } from '../../shared/netlog.ts';
@@ -16,7 +16,8 @@ const BAR_MS = 500;
 export type CdpSession = {
   tabId: number;
   watching: boolean;
-  device?: Emulated; // `da device`: the attach is held (no idle detach) until off, Cancel or the tab closes
+  device?: Held; // `da device`: the attach is held (no idle detach) until off, Cancel or the tab closes
+  left?: () => void; // removes the listener that ends `both` with its page
   covering?: boolean; // coverage running: keep the session as long as a watch
   cov?: { g: string; stop(): void; scripts: Map<string, unknown>; contexts: Set<number>; meta: Map<string, { name: string; url: string; line: number }>; notes: string[]; skipped(): number };
   listeners: Set<(method: string, params: any) => void>; // temporary hooks for one-shot calls
@@ -30,7 +31,7 @@ export type CdpSession = {
 
 // The device mode of a tab outlives the service worker (not the browser or an extension reload, which drop the attach too).
 const deviceKey = (tabId: number) => `device:${tabId}`;
-const storedDevice = async (tabId: number) => (await chrome.storage.session.get(deviceKey(tabId)))[deviceKey(tabId)] as Emulated | undefined;
+const storedDevice = async (tabId: number) => (await chrome.storage.session.get(deviceKey(tabId)))[deviceKey(tabId)] as Held | undefined;
 const forgetDevice = (tabId: number) => chrome.storage.session.remove(deviceKey(tabId));
 
 const sessions = new Map<number, CdpSession>(); // bounded by open tabs; entries removed on every detach
@@ -160,23 +161,36 @@ export async function withSession<T>(tabId: number, fn: (s: CdpSession) => Promi
 
 // Width media queries, pointer/hover, maxTouchPoints, meta viewport, user agent and client hints of a phone or tablet.
 // The height is capped to the tab's, so the whole screen of the device is in view.
-async function applyDevice(s: CdpSession, device: Emulated): Promise<{ width: number; height: number }> {
-  const { width, height, scale } = DEVICES[device];
-  // shortcut: a fixed wait for the debugging bar of a fresh attach to take its height off the tab; Chrome sends no event for it.
-  await new Promise((r) => setTimeout(r, BAR_MS));
-  const size = { width, height: Math.min(height, (await chrome.tabs.get(s.tabId)).height || height) };
+// `both` keeps the tab's own size (its frames have the widths) and ends when the page, and the frames with it, goes away.
+async function applyDevice(s: CdpSession, device: Held): Promise<string> {
+  let out: string = device;
+  if (device === 'both') {
+    s.left?.();
+    s.left = s.listen((method, params) => {
+      if (method === 'Page.frameNavigated' && !params.frame.parentId && s.device === 'both') void endEmulation(s.tabId);
+    });
+    await s.send('Page.enable');
+  } else {
+    const { width, height, scale } = DEVICES[device];
+    // shortcut: a fixed wait for the debugging bar of a fresh attach to take its height off the tab; Chrome sends no event for it.
+    await new Promise((r) => setTimeout(r, BAR_MS));
+    const size = { width, height: Math.min(height, (await chrome.tabs.get(s.tabId)).height || height) };
+    await s.send('Emulation.setDeviceMetricsOverride', { ...size, deviceScaleFactor: scale, mobile: true, screenWidth: width, screenHeight: height, screenOrientation: { type: 'portraitPrimary', angle: 0 } });
+    out = `${device} ${size.width}x${size.height}`;
+  }
   const ua = (navigator as Navigator & { userAgentData: { brands: []; getHighEntropyValues(h: string[]): Promise<{ fullVersionList: [] }> } }).userAgentData;
   const { fullVersionList } = await ua.getHighEntropyValues(['fullVersionList']);
-  await s.send('Emulation.setDeviceMetricsOverride', { ...size, deviceScaleFactor: scale, mobile: true, screenWidth: width, screenHeight: height, screenOrientation: { type: 'portraitPrimary', angle: 0 } });
   await s.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
   await s.send('Emulation.setUserAgentOverride', userAgentOverride(device, navigator.userAgent, ua.brands, fullVersionList));
   s.device = device;
-  return size;
+  return out;
 }
 
 // Every override gone; detaches unless watch or coverage holds the session.
 async function clearDevice(s: CdpSession): Promise<void> {
   s.device = undefined;
+  s.left?.();
+  s.left = undefined;
   try {
     await s.send('Emulation.clearDeviceMetricsOverride');
     await s.send('Emulation.setTouchEmulationEnabled', { enabled: false });
@@ -191,13 +205,13 @@ async function clearDevice(s: CdpSession): Promise<void> {
   if (!s.watching && !s.covering) await detach(s.tabId);
 }
 
-export async function emulate(tabId: number, device: Emulated): Promise<{ width: number; height: number }> {
+export async function emulate(tabId: number, device: Held): Promise<string> {
   await forgetDevice(tabId); // a new attach must not apply the old mode first
   return withSession(tabId, async (s) => {
     try {
-      const size = await applyDevice(s, device);
+      const out = await applyDevice(s, device);
       await chrome.storage.session.set({ [deviceKey(tabId)]: device });
-      return size;
+      return out;
     } catch (e) {
       await clearDevice(s); // no half-emulated tab
       throw e;
@@ -206,7 +220,7 @@ export async function emulate(tabId: number, device: Emulated): Promise<{ width:
 }
 
 // Back to the real screen; returns the mode that was on.
-export async function endEmulation(tabId: number): Promise<Emulated | undefined> {
+export async function endEmulation(tabId: number): Promise<Held | undefined> {
   const was = await storedDevice(tabId);
   await forgetDevice(tabId);
   await attaching.get(tabId)?.catch(() => {});

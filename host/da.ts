@@ -45,7 +45,7 @@ const HELP = `da - DoAnything CLI
   da wait <tab> <selector> [ms]  wait for an element to exist (default 5000 ms): found|timeout <ms>
   da device <tab> phone|tablet|both|off  see the tab as a phone (390 px) or tablet (768 px): touch and mobile user agent,
                                until off (Chrome attaches the debugger, Zen/Firefox needs da start); both: the two side by side in
-                               frames, width only (no touch or user agent), no debugger, a reload ends it
+                               frames that both say phone to the site, a reload ends it
   da start [zen|firefox|firefox-developer-edition|nightly] [--restart] [--install <xpi>] [--port n] [--bin path]
                                start the browser with remote control (needed for nav, shot... on Zen/Firefox); --port is for Windows only
   da ls                        list scripts: id<TAB>enabled|disabled<TAB>name
