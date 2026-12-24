@@ -32,6 +32,15 @@ test('uncaught exception and Log.entryAdded', () => {
   assert.equal(toConsoleEntry('Network.x', {}), null);
 });
 
+test('console.error keeps its call chain (5 frames, async parents too), other levels do not', () => {
+  const at = (functionName: string, columnNumber: number) => ({ ...frame, functionName, columnNumber });
+  const stackTrace = { callFrames: [at('inner', 1), at('', 2)], parent: { description: 'setTimeout', callFrames: [at('a', 3), at('b', 4), at('c', 5), at('d', 6)] } };
+  const args = [{ type: 'string', value: 'bad' }];
+  const e = toConsoleEntry('Runtime.consoleAPICalled', { type: 'error', args, stackTrace })!;
+  assert.equal(formatConsoleEntry(e), ['error  bad  (https://a.com/app.js:42)', ...['inner https://a.com/app.js:42:2', '(anonymous) https://a.com/app.js:42:3', '-- setTimeout --', 'a https://a.com/app.js:42:4', 'b https://a.com/app.js:42:5', 'c https://a.com/app.js:42:6'].map((l) => `    ${l}`)].join('\n'));
+  assert.equal(formatConsoleEntry(toConsoleEntry('Runtime.consoleAPICalled', { type: 'log', args, stackTrace })!), 'log  bad  (https://a.com/app.js:42)');
+});
+
 test('console ring evicts oldest and clears', () => {
   const c = createConsoleLog(2);
   for (const v of ['a', 'b', 'c']) c.handle('Runtime.consoleAPICalled', { type: 'log', args: [{ type: 'string', value: v }] });

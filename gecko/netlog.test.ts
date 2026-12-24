@@ -4,7 +4,7 @@ import { formatConsoleEntry } from '../shared/consolelog.ts';
 import { buildHar } from '../shared/har.ts';
 import { durationMs, formatDetail, isApi, netLines } from '../shared/netlog.ts';
 import { createRdpConsole } from './console.ts';
-import { createRdpNetLog, headerRecord } from './netlog.ts';
+import { createRdpNetLog, headerRecord, toStack } from './netlog.ts';
 
 // Resources as the DevTools server sends them (packets recorded against Zen 1.26b, rdp-notes.md section b).
 const doc = { actor: 'c.netEvent26', resourceId: 23622320131, resourceType: 'network-event', browsingContextID: 23, cause: { loadingDocumentUri: null, type: 'document' }, isXHR: false, method: 'GET', startedDateTime: '2026-12-19T21:41:48.479Z', timeStamp: 1797716508479, timings: {}, url: 'http://127.0.0.1:8801/' };
@@ -133,4 +133,37 @@ test('console is bounded', () => {
   const c = createRdpConsole(2);
   for (const i of [1, 2, 3]) c.handle('console-message', { arguments: [i], level: 'log' });
   assert.deepEqual(c.entries().map((e) => e.text), ['2', '3']);
+});
+
+test('a request stack may come before or after its request; stacks without a request are bounded', () => {
+  const lastFrame = { filename: 'http://a/a.js', lineNumber: 2, columnNumber: 9, functionName: 'send', asyncCause: null };
+  const stack = (resourceId: number) => ({ resourceId, stacktraceAvailable: true, lastFrame, actor: 'nc' });
+  const l = createRdpNetLog(3);
+  l.handle('stack', stack(34));
+  l.handle('available', post);
+  assert.match(netLines(l.entries()), /← send http:\/\/a\/a\.js:2:9$/);
+  assert.deepEqual(l.get(1)!.stackRef, { actor: 'nc', id: 34 });
+  l.handle('available', { ...post, resourceId: 35 });
+  l.handle('stack', { ...stack(35), stacktraceAvailable: false, lastFrame: undefined });
+  assert.equal(l.get(2)!.initiator, undefined);
+  l.handle('stack', stack(35));
+  assert.equal(l.get(2)!.initiator!.stack!.callFrames[0]!.columnNumber, 8);
+  for (let i = 100; i < 110; i++) l.handle('stack', stack(i));
+  l.handle('available', { ...post, resourceId: 100 }); // evicted
+  assert.equal(l.get(3)!.initiator, undefined);
+});
+
+test('toStack: browser frames are left out, junk is ignored', () => {
+  assert.equal(toStack(undefined), undefined);
+  assert.equal(toStack([null, 3, { filename: 'resource://devtools/x.js', lineNumber: 1 }]), undefined);
+  assert.deepEqual(toStack([{ filename: 'http://a/a.js', functionName: null }]), { callFrames: [{ functionName: '', url: 'http://a/a.js', lineNumber: 0, columnNumber: 0 }] });
+});
+
+test('console.error and uncaught errors keep their chain, console.log does not', () => {
+  const stacktrace = [{ filename: 'http://a/a.js', lineNumber: 1, columnNumber: 7, functionName: 'f' }];
+  const c = createRdpConsole();
+  c.handle('console-message', { arguments: ['bad'], level: 'error', stacktrace });
+  c.handle('console-message', { arguments: ['ok'], level: 'log', stacktrace });
+  c.handle('error-message', { pageError: { errorMessage: 'Error: x', error: true, hasException: true, stacktrace } });
+  assert.deepEqual(c.entries().map((e) => formatConsoleEntry(e)), ['error  bad\n    f http://a/a.js:1:7', 'log  ok', 'error  Uncaught Error: x\n    f http://a/a.js:1:7']);
 });

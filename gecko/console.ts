@@ -1,4 +1,5 @@
-import { CONSOLE_MAX, createConsoleLog, type ConsoleEntry } from '../shared/consolelog.ts';
+import { CONSOLE_MAX, createConsoleLog, errorStack, type ConsoleEntry } from '../shared/consolelog.ts';
+import { toStack } from './netlog.ts';
 
 type P = any;
 const LEVEL: Record<string, string> = { warn: 'warn', error: 'error', debug: 'debug', info: 'info', assert: 'error' };
@@ -38,15 +39,18 @@ export function toConsoleEntry(method: string, p: P): ConsoleEntry | null {
   if (!p || typeof p !== 'object') return null;
   if (method === 'console-message') {
     const args = Array.isArray(p.arguments) ? p.arguments : [];
-    return { level: LEVEL[String(p.level)] ?? 'log', text: args.map(formatGrip).join(' '), ...(typeof p.filename === 'string' && p.filename ? { url: p.filename, line: Number(p.lineNumber) || 0 } : {}) };
+    const level = LEVEL[String(p.level)] ?? 'log';
+    return { level, text: args.map(formatGrip).join(' '), ...(typeof p.filename === 'string' && p.filename ? { url: p.filename, line: Number(p.lineNumber) || 0 } : {}), ...errorStack(level, toStack(p.stacktrace)) };
   }
   if (method === 'error-message') {
     const e = p.pageError;
     if (!e || typeof e !== 'object') return null;
     const text = String(e.errorMessage ?? 'exception');
+    const level = e.error ? 'error' : e.warning ? 'warn' : 'info';
     return {
-      level: e.error ? 'error' : e.warning ? 'warn' : 'info', text: e.hasException ? `Uncaught ${text}` : text,
+      level, text: e.hasException ? `Uncaught ${text}` : text,
       ...(typeof e.sourceName === 'string' && e.sourceName ? { url: e.sourceName, line: Number(e.lineNumber) || 0 } : {}),
+      ...errorStack(level, toStack(e.stacktrace)),
     };
   }
   return null;

@@ -1,10 +1,24 @@
 import { redactPairs, redactUrl } from './redact.ts';
-import type { CallFrame } from './stack.ts';
+import { formatStack } from './stack.ts';
+import type { CallFrame, StackTrace } from './stack.ts';
 import { capUrl } from './netlog.ts';
 
 export const CONSOLE_MAX = 500;
 export const CONSOLE_TEXT_MAX = 10_000; // per entry: 500 entries of a page logging megabytes would stay in the worker
-export type ConsoleEntry = { level: string; text: string; url?: string; line?: number };
+const STACK_MAX = 5; // frames kept and shown under a console.error
+export type ConsoleEntry = { level: string; text: string; url?: string; line?: number; stack?: StackTrace };
+
+// Only errors keep their call chain. A chain is at most a few async parents deep, but page code names its functions.
+export function errorStack(level: string, stack: StackTrace | undefined): { stack?: StackTrace } {
+  if (level !== 'error' || !stack) return {};
+  let left = STACK_MAX;
+  const cut = (s: StackTrace): StackTrace => {
+    const callFrames = s.callFrames.slice(0, left).map((f) => ({ functionName: String(f.functionName).slice(0, 200), url: capUrl(String(f.url)), lineNumber: f.lineNumber, columnNumber: f.columnNumber }));
+    left -= callFrames.length;
+    return { ...(s.description ? { description: String(s.description).slice(0, 100) } : {}), callFrames, ...(s.parent && left > 0 ? { parent: cut(s.parent) } : {}) };
+  };
+  return { stack: cut(stack) };
+}
 
 type P = any;
 
@@ -40,7 +54,8 @@ const LEVEL: Record<string, string> = { warning: 'warn', assert: 'error', verbos
 // Returns null for events that are not console output.
 export function toConsoleEntry(method: string, p: P): ConsoleEntry | null {
   if (method === 'Runtime.consoleAPICalled') {
-    return { level: LEVEL[p.type] ?? 'log', text: (p.args ?? []).map(formatRemote).join(' '), ...frameLoc(p.stackTrace?.callFrames?.[0]) };
+    const level = LEVEL[p.type] ?? 'log';
+    return { level, text: (p.args ?? []).map(formatRemote).join(' '), ...frameLoc(p.stackTrace?.callFrames?.[0]), ...errorStack(level, p.stackTrace) };
   }
   if (method === 'Runtime.exceptionThrown') {
     const d = p.exceptionDetails ?? {};
@@ -58,7 +73,7 @@ export function toConsoleEntry(method: string, p: P): ConsoleEntry | null {
 // URLs inside free text (messages, stack lines); trailing punctuation stays outside the URL.
 export const redactText = (t: string, raw = false): string => raw ? t : redactPairs(t.replace(/(?<![\w:/])(?:[a-z][a-z0-9+.-]*:)?\/\/[^\s"'`<>]+/gi, (u) => { const tail = /[)\]}.,;:!?]*$/.exec(u)![0]; return redactUrl(u.slice(0, u.length - tail.length)) + tail; }));
 
-export const formatConsoleEntry = (e: ConsoleEntry, raw = false): string => `${e.level}  ${redactText(e.text, raw)}${e.url ? `  (${redactUrl(e.url, raw)}:${e.line})` : ''}`;
+export const formatConsoleEntry = (e: ConsoleEntry, raw = false): string => `${e.level}  ${redactText(e.text, raw)}${e.url ? `  (${redactUrl(e.url, raw)}:${e.line})` : ''}${formatStack(e.stack, STACK_MAX, raw).map((l) => `\n    ${l}`).join('')}`;
 
 // `parse` maps a browser event to an entry (CDP by default; Firefox passes its own mapping).
 export function createConsoleLog(max = CONSOLE_MAX, parse: (method: string, params: P) => ConsoleEntry | null = toConsoleEntry) {
