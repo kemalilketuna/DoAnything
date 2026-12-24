@@ -46,10 +46,10 @@ async function inspect(g: Gecko, s: Tab): Promise<string> {
 // Same 1:1 PNG data URL as Chrome's. The parent process draws the tab's window global (what Marionette does): it needs no
 // visible window, and sees the page as laid out. The canvas is the hidden window's, so nothing flashes on screen.
 const MAX_PIXELS = 50_000_000;
-const snapshot = (bcid: number, w: number, h: number, scale: number) => `(async () => {
+const snapshot = (bcid: number, x: number, y: number, w: number, h: number, scale: number) => `(async () => {
   const wg = BrowsingContext.get(${finite(bcid)})?.currentWindowGlobal;
   if (!wg) throw new Error('the tab has no page to capture');
-  const bmp = await wg.drawSnapshot(new DOMRect(0, 0, ${finite(w)}, ${finite(h)}), ${finite(scale)}, 'rgb(255,255,255)');
+  const bmp = await wg.drawSnapshot(new DOMRect(${finite(x)}, ${finite(y)}, ${finite(w)}, ${finite(h)}), ${finite(scale)}, 'rgb(255,255,255)');
   const c = Services.appShell.hiddenDOMWindow.document.createElementNS('http://www.w3.org/1999/xhtml', 'canvas');
   c.width = bmp.width; c.height = bmp.height;
   c.getContext('2d').drawImage(bmp, 0, 0);
@@ -58,14 +58,15 @@ const snapshot = (bcid: number, w: number, h: number, scale: number) => `(async 
 })()`;
 
 // The scale is under 1 when a phone or tablet view (da device) zooms a wide page out: the PNG is then the device's screen.
+// The rect is in document coordinates, so it starts where the page is scrolled to.
 async function shot(g: Gecko, s: Tab): Promise<string> {
-  const v = await g.evaluate(s, '({ w: innerWidth, h: innerHeight, dpr: devicePixelRatio * Math.min(1, globalThis.visualViewport?.scale ?? 1) })') as { w: number; h: number; dpr: number };
-  [v.w, v.h, v.dpr].forEach(finite);
+  const v = await g.evaluate(s, '({ x: scrollX, y: scrollY, w: innerWidth, h: innerHeight, dpr: devicePixelRatio * Math.min(1, globalThis.visualViewport?.scale ?? 1) })') as { x: number; y: number; w: number; h: number; dpr: number };
+  [v.x, v.y, v.w, v.h, v.dpr].forEach(finite);
   if (!(v.w > 0 && v.h > 0)) throw new Error('the tab has no visible area to capture');
   if (!(v.dpr > 0)) throw new Error('the page reports an invalid pixel ratio');
   const scale = v.w * v.h * v.dpr * v.dpr <= MAX_PIXELS ? v.dpr : 1;
   if (v.w * v.h * scale * scale > MAX_PIXELS) throw new Error(`the page is too large to capture (${v.w}x${v.h})`);
-  return await g.chrome(snapshot(s.bcid, v.w, v.h, scale), 30_000) as string;
+  return await g.chrome(snapshot(s.bcid, v.x, v.y, v.w, v.h, scale), 30_000) as string;
 }
 
 export function handleInspect(g: Gecko, req: Req, loc: Located): Promise<unknown> {
