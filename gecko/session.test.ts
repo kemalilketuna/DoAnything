@@ -147,3 +147,10 @@ test('locate: an extension from v0.3.4 (nonce in the page, no session value) sti
   assert.equal((s.f.ctxOf(a) as any)[LOC], undefined);
   await s.g.shutdown();
 });
+
+test('a tab whose navigation replaced its browsing context is used by the new one', async () => {
+  const g = createGecko(async () => { throw new Error('not needed'); });
+  const at = (bcid: number) => g.withTab({ tabId: 1, url: 'http://a/', active: true, windowId: 1, nonce: '', desc: 't1', bcid }, async (s) => s.bcid);
+  assert.deepEqual([await at(4), await at(5)], [4, 5]);
+  await g.shutdown();
+});

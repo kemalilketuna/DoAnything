@@ -170,6 +170,7 @@ export function createGecko(open: () => Promise<Rdp>) {
       tabs.set(l.tabId, s);
       clearTimeout(endTimer);
     }
+    s.bcid = l.bcid; // a navigation can replace the browsing context and keep the descriptor
     touch(s);
     return s;
   }
