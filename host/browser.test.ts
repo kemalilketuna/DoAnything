@@ -180,13 +180,13 @@ function startHost(home: string, env: Record<string, string>) {
 const sockFor = (home: string, name: endpoint.Browser) => inHome(home, () => endpoint.sockPath(name));
 
 // A fake host that answers da's handshake with `key` (the home's host key by default) and every request with its name.
-function fake(home: string, name: endpoint.Browser, key = inHome(home, () => endpoint.hostKey(true)!), seen: string[] = []): Promise<net.Server> {
+function fake(home: string, name: endpoint.Browser, key = inHome(home, () => endpoint.hostKey(true)!), seen: string[] = [], tabId = 1): Promise<net.Server> {
   const srv = net.createServer((s) =>
     s.on('data', (d) => {
       for (const line of String(d).split('\n').filter(Boolean)) {
         const m = JSON.parse(line);
         if (m.hello) s.write(JSON.stringify({ proof: endpoint.proof(key, m.hello) }) + '\n');
-        else (seen.push(m.op), s.write(JSON.stringify({ id: m.id, ok: true, result: [{ id: 1, url: name, title: name }] }) + '\n'));
+        else (seen.push(m.op), s.write(JSON.stringify({ id: m.id, ok: true, result: [{ id: tabId, url: name, title: name }] }) + '\n'));
       }
     }),
   );
@@ -235,6 +235,25 @@ test('da picks the browser that is connected', { timeout: TEST_MS }, async () =>
   chrome.close();
   brave.close();
   fs.rmSync(home, { recursive: true, force: true });
+});
+
+test('a tab id open in one browser only is enough when several are connected', { timeout: TEST_MS }, async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'da-'));
+  const chromeOps: string[] = [], zenOps: string[] = [];
+  const servers = [await fake(home, 'chrome', undefined, chromeOps, 700), await fake(home, 'zen', undefined, zenOps, 3)];
+  try {
+    assert.equal((await da(home, ['close', '700'])).code, 0);
+    assert.deepEqual([chromeOps, zenOps], [['tabs', 'close'], ['tabs']]);
+    assert.equal((await da(home, ['close', '3'])).code, 0);
+    assert.equal(zenOps.at(-1), 'close');
+    assert.match((await da(home, ['close', '9'])).err, /several browsers are connected/); // in none
+    servers.push(await fake(home, 'edge', undefined, [], 700));
+    assert.match((await da(home, ['close', '700'])).err, /several browsers are connected/); // in two
+    assert.equal(chromeOps.filter((o) => o === 'close').length, 1);
+  } finally {
+    for (const s of servers) s.close();
+    fs.rmSync(home, { recursive: true, force: true });
+  }
 });
 
 test('da picks Brave when only Brave is connected', { timeout: TEST_MS }, async () => {

@@ -70,7 +70,7 @@ const HELP = `da - DoAnything CLI
   da sync setup <url>          configure the server in the browser (token read from stdin or prompted, never argv), then sync
   da sync status               last sync time/result/error and open <id>-conflict scripts
   da doctor [--home <dir>]     check every link (read-only): ✓/✗ per browser, with the fix command
-  --browser chrome|edge|brave|zen|firefox  (anywhere, or env DA_BROWSER) pick the browser when several are connected`;
+  --browser chrome|edge|brave|zen|firefox  (anywhere, or env DA_BROWSER) pick the browser when several are connected (a tab id finds its own)`;
 
 class Fail extends Error {}
 const fail = (m: string): never => {
@@ -86,9 +86,15 @@ const alive = (b: endpoint.Browser) =>
   });
 const notConnected = (b?: string) => `DoAnything is not connected to ${b ?? 'a browser'}: run "da doctor"`;
 
-async function pickBrowser(want: endpoint.Browser | undefined): Promise<endpoint.Browser> {
+// A tab id open in one browser only names the browser too: a second browser that connects must not break work under way.
+async function pickBrowser(want: endpoint.Browser | undefined, tab?: unknown): Promise<endpoint.Browser> {
   if (want) return (await alive(want)) ? want : fail(notConnected(want));
   const up = (await Promise.all(endpoint.BROWSERS.map(async (b) => ((await alive(b)) ? b : null)))).filter((b) => b !== null);
+  if (up.length > 1 && typeof tab === 'number') {
+    const lists = await Promise.all(up.map((b) => call({ op: 'tabs' }, b).catch(() => null))) as ({ id: number }[] | null)[];
+    const has = up.filter((_, i) => lists[i]?.some((t) => t.id === tab));
+    if (has.length === 1 && lists.every(Boolean)) return has[0]!; // one that did not answer may have the same id
+  }
   if (up.length > 1) fail(`several browsers are connected (${up.join(', ')}): pass --browser <name>`);
   return up[0] ?? fail(notConnected());
 }
@@ -96,7 +102,7 @@ async function pickBrowser(want: endpoint.Browser | undefined): Promise<endpoint
 const timeoutMs = endpoint.requestTimeoutMs() + 2000;
 
 async function call(req: Without<ExtensionRequest, 'id'>, browser = wanted): Promise<unknown> {
-  const b = await pickBrowser(browser);
+  const b = await pickBrowser(browser, 'tab' in req ? req.tab : undefined);
   const path = endpoint.sockPath(b);
   const key = endpoint.hostKey() ?? fail(notConnected(b));
   const nonce = crypto.randomBytes(16).toString('hex');
