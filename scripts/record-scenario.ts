@@ -27,6 +27,8 @@ export async function recordScenario(name: string, da: (...a: string[]) => Promi
     q.resume();
     if (u === '/api/cart') return send(500, 'application/json', '{"error":"no stock"}');
     if (u === '/api/slow') return void setTimeout(() => send(200, 'application/json', '{}'), 1200);
+    if (u === '/late') return void setTimeout(() => send(200, 'text/html', '<!doctype html><title>Late</title><input id="q"><script>let z; q.oninput = () => { clearTimeout(z); z = setTimeout(() => fetch("/api/found"), 300); }</script>'), 700);
+    if (u === '/api/found') return send(200, 'application/json', '{}');
     if (u === '/frame') return send(200, 'text/html', '<!doctype html><body style="margin:0"><button id="deep" style="width:200px;height:80px">Deep</button>');
     if (u === '/second') return send(200, 'text/html', '<!doctype html><title>Second</title><button id="b2">Go</button><script>document.getElementById("b2").onclick = () => { open("/popup"); setTimeout(async () => { await fetch("/api/slow"); console.log("second-log"); }, 200); }</script>');
     if (u === '/popup') return send(200, 'text/html', '<!doctype html><title>Popup</title>');
@@ -40,6 +42,22 @@ export async function recordScenario(name: string, da: (...a: string[]) => Promi
   const has = (s: string, ...res: RegExp[]) => { for (const re of res) if (!re.test(s)) throw new Error(`missing ${re} in:\n${s}`); };
   const hasNot = (s: string, ...res: RegExp[]) => { for (const re of res) if (re.test(s)) throw new Error(`${re} must not be in:\n${s}`); };
   try {
+    await check(`${name} record: --reload returns in the new page; in a background tab, where timers wait a second, stop still has the request that typing starts`, async () => {
+      const T = await open('/late');
+      await da('wait', T, '#q');
+      const born = () => da('eval', T, 'performance.timeOrigin');
+      let was = await born();
+      for (const start of [['watch', T, '--reload'], ['record', 'start', T, '--reload']]) {
+        await da(...start);
+        const now = await born();
+        if (now === was) throw new Error(`da ${start[0]} --reload returned while the old page was still there`);
+        was = now;
+      }
+      await da('wait', T, '#q');
+      await da('type', T, '#q', 'mug');
+      has(await da('record', 'stop', T), / type {2}input#q/, / GET {2}200 .*\/api\/found/);
+      await da('close', T);
+    });
     await check(`${name} record: one list by time of what is done, requests and console, over pages of two sites; nothing typed is in it`, async () => {
       const T = await open('/rec');
       const before = await daFail('record', 'stop', T);

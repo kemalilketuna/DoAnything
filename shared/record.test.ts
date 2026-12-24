@@ -29,7 +29,7 @@ test('a page load is one line whichever of the browser and the page tells it fir
 });
 
 test('stop waits for the answer of a request that is still running, not for a socket or an old one', async () => {
-  const s = Date.now() / 1000, took = async (list: any[], ms = 600) => { const t = Date.now(); await settle(logs(list), ms, 60); return Date.now() - t; };
+  const s = Date.now() / 1000, took = async (list: any[], ms = 600) => { const t = Date.now(); await settle(logs(list), ms, 60, 60); return Date.now() - t; };
   const running = net(1, s, { end: undefined });
   setTimeout(() => Object.assign(running, { end: 1.2 }), 200);
   const waited = await took([running]);

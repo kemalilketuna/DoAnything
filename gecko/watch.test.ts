@@ -55,7 +55,7 @@ test('watch: watcher of the tab, targets then resources, the thread is never att
   const f = fake();
   const g = createGecko(async () => f.rdp);
   assert.deepEqual(await run(g, 'watch', { reload: true }), { tabId: 7, watching: true });
-  assert.deepEqual(f.types(), ['getWatcher', 'watchTargets', 'watchResources', 'reloadDescriptor']);
+  assert.deepEqual(f.types().filter((t) => t !== 'getProcess'), ['getWatcher', 'watchTargets', 'watchResources', 'reloadDescriptor']); // getProcess: which document it shows
   assert.deepEqual(f.calls[2]![2].resourceTypes, ['network-event', 'network-event-stacktrace', 'console-message', 'error-message']);
   assert.equal(f.calls.some((c) => /thread/i.test(c[0] + c[1])), false);
   await run(g, 'watch'); // already watching: nothing more is sent

@@ -20,6 +20,19 @@ export function limitOpResult(value: unknown, max = OP_RESULT_MAX): unknown {
 export const REQUEST_TIMEOUT_MS = 10_000;
 // How long a debugger/session stays attached when idle: after a one-shot command, and while watching (net, console).
 export const ONE_SHOT_MS = 2 * 60_000;
+// After asking for a reload: until the tab shows another document, so the next command does not act on the old one. `doc` names the
+// document; it may fail while the tab changes. A slower server is not waited for: the request itself ends at REQUEST_TIMEOUT_MS.
+const RELOAD_MS = 6000;
+export async function reloaded(doc: () => Promise<unknown>, reload: () => Promise<unknown>, ms = RELOAD_MS): Promise<void> {
+  const now = async () => { try { return await doc(); } catch { return undefined; } };
+  const old = await now();
+  await reload();
+  for (const until = Date.now() + ms; old !== undefined && Date.now() < until; await new Promise((ok) => setTimeout(ok, 50))) {
+    const d = await now();
+    if (d !== undefined && d !== old) return;
+  }
+}
+
 export const WATCH_MS = 15 * 60_000;
 
 // `requires` and `resources` are the downloaded @require/@resource files; `error` is set while they cannot be had.

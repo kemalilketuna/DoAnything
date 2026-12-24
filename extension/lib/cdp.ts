@@ -6,7 +6,7 @@ import { buildHar, harBodies } from '../../shared/har.ts';
 import { createNetLog, describeBody, formatDetail, isApi } from '../../shared/netlog.ts';
 import type { BodyData } from '../../shared/netlog.ts';
 import { noMatch } from '../../shared/page.ts';
-import { CDP_OPS, ONE_SHOT_MS, WATCH_MS } from '../../shared/protocol.ts';
+import { CDP_OPS, ONE_SHOT_MS, reloaded, WATCH_MS } from '../../shared/protocol.ts';
 import type { ExtensionRequest } from '../../shared/protocol.ts';
 import { notWatched, readLog, requestEntry } from '../../shared/watchlog.ts';
 import type { Recording } from './recording.ts';
@@ -332,7 +332,7 @@ export async function handleCdp(req: CdpReq, tabId: number): Promise<unknown> {
         }
         ended.delete(tabId);
       }
-      if (req.reload) await s.send('Page.reload');
+      if (req.reload) await reloaded(async () => (await s.send('Page.getFrameTree')).frameTree.frame.loaderId, () => s.send('Page.reload'));
       return { tabId, watching: true };
     });
   }

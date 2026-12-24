@@ -1,11 +1,11 @@
 import { errMsg } from '../shared/error.ts';
 import { buildHar, harBodies } from '../shared/har.ts';
 import { describeBody, formatDetail, type BodyData, type NetEntry } from '../shared/netlog.ts';
-import { EVAL_RESULT_CAP, type CDP_OPS, type ExtensionRequest } from '../shared/protocol.ts';
+import { EVAL_RESULT_CAP, reloaded, type CDP_OPS, type ExtensionRequest } from '../shared/protocol.ts';
 import { notWatched, readLog, requestEntry } from '../shared/watchlog.ts';
 import { gripText } from './eval.ts';
 import { headerRecord, scriptInitiator } from './netlog.ts';
-import { WATCHED, type Gecko, type Located, type Tab } from './session.ts';
+import { tabOf, WATCHED, type Gecko, type Located, type Tab } from './session.ts';
 import type { RdpPacket } from './rdp.ts';
 
 type Req = Extract<ExtensionRequest, { op: (typeof CDP_OPS)[number] }>;
@@ -119,7 +119,7 @@ export async function handleWatch(g: Gecko, req: Req, loc: Located): Promise<unk
   if (req.op === 'watch') {
     return g.withTab(loc, async (s) => {
       await startWatch(g, s);
-      if (req.reload) await g.request(s.desc, 'reloadDescriptor', {});
+      if (req.reload) await reloaded(() => g.chrome(`${tabOf(s.bcid)}.linkedBrowser.browsingContext.currentWindowGlobal.innerWindowId`, 3000), () => g.request(s.desc, 'reloadDescriptor', {}));
       return { tabId, watching: true };
     });
   }

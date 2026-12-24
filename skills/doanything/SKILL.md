@@ -93,14 +93,14 @@ Limits: it follows the tab over page loads and other sites, for 15 minutes; a `n
 `coverage` says which functions ran, `trace` says with what values and who called them. Start, act and stop in one Bash call:
 
 ```sh
-da trace start <tab> --xhr '/api/cart'; da click <tab> '#add'; sleep 1; da trace stop <tab>          # who builds this request, with which variables
+da trace start <tab> --xhr '/api/cart'; da click <tab> '#add'; sleep 2; da trace stop <tab>          # who builds this request, with which variables
 da trace start <tab> --event click; da click <tab> '#add'; da trace stop <tab>                          # which listeners handle it
 da trace start <tab> --at 'app.js:1:48213' 'userId, payload'; da click <tab> '#add'; da trace stop <tab>  # the values there, each time it runs
 ```
 
 - Copy the place for `--at` as `net`, `req`, `coverage` or another trace prints it (`url:line:column`; a part of the URL that matches one script is enough). It moves to the next place the browser can stop at; the answer to `start` says where. Usual path: `--xhr` first, then `--at` a frame of its chain with the names you saw in the source.
 - An expression sees that function's variables, `this` and `arguments`. It runs inside the page: only read (`payload.id`, `{ id, n: list.length }`), never assign or call something that changes state.
-- `--at` never pauses the page. `--xhr` and `--event` show the local variables; on Chrome the page stands still a few ms for each record. A trace stops recording after 100 records and ends after 15 minutes.
+- `--at` never pauses the page. `--xhr` and `--event` show the local variables; on Chrome the page stands still a few ms for each record. `trace stop` does not wait as `record stop` does: `sleep 2` first when the code runs after a timer or an answer (in a background tab timers run once a second). A trace stops recording after 100 records and ends after 15 minutes.
 - `coverage` (lazy scripts included) slows each function's first 20 calls and stops counting there (`20+`): start it right before the action, stop it right after.
 - One of `coverage` or `trace` per tab at a time; on Chrome `source`, `sources` and `listeners` also wait for `stop`.
 - Not covered: workers and cross-site iframes. A navigation loses the records so far (on Chrome `--at` goes on in the new page, on Zen/Firefox start again).

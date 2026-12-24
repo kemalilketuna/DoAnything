@@ -84,13 +84,15 @@ function consoleLines(e: ConsoleEntry, raw: boolean): string {
 
 // `stop` right after the action must not miss its answer: waits until what started lately has ended and nothing new has come for
 // a moment. A socket, a stream or a long poll never ends, so the wait has an end too.
-const QUIET_MS = 500, SETTLE_MS = 5000;
-export async function settle(r: Pick<Logs, 'net' | 'con'>, ms = SETTLE_MS, quiet = QUIET_MS): Promise<void> {
+// The first wait is longer: a handler may send its request later (typing is often waited out), and in a background tab, where
+// `da open` puts it, browsers run timers once a second.
+const FIRST_MS = 1300, QUIET_MS = 500, SETTLE_MS = 5000;
+export async function settle(r: Pick<Logs, 'net' | 'con'>, ms = SETTLE_MS, quiet = QUIET_MS, first = FIRST_MS): Promise<void> {
   const open = (e: NetEntry) => e.end === undefined && !e.error && e.type !== 'WebSocket' && e.type !== 'EventSource';
   const from = Date.now();
   for (; Date.now() < from + ms; await new Promise((ok) => setTimeout(ok, 50))) {
     const now = Date.now();
-    if (now - from < quiet) continue; // a handler may send its request a little later (typing is often waited out)
+    if (now - from < first) continue;
     const age = (t?: number) => now - (t ?? 0);
     const net = r.net.entries().slice(-50);
     if (net.some((e) => open(e) && age((e.wallTime ?? 0) * 1000) < ms)) continue;
