@@ -9,6 +9,7 @@ import { noMatch } from '../../shared/page.ts';
 import { CDP_OPS, ONE_SHOT_MS, WATCH_MS } from '../../shared/protocol.ts';
 import type { ExtensionRequest } from '../../shared/protocol.ts';
 import { notWatched, readLog, requestEntry } from '../../shared/watchlog.ts';
+import type { Recording } from './recording.ts';
 
 const CDP_TIMEOUT_MS = 8000;
 const BAR_MS = 500;
@@ -19,8 +20,7 @@ export type CdpSession = {
   watching: boolean;
   device?: Held; // `da device`: the attach is held (no idle detach) until off, Cancel or the tab closes
   left?: () => void; // removes the listener that ends `both` with its page
-  covering?: boolean; // coverage running: keep the session as long as a watch
-  cov?: { g: string; stop(): void; scripts: Map<string, unknown>; contexts: Set<number>; meta: Map<string, { name: string; url: string; line: number; col: number }>; notes: string[]; skipped(): number };
+  rec?: Recording; // coverage or trace running: keeps the Debugger on and the session as long as a watch
   listeners: Set<(method: string, params: any) => void>; // temporary hooks for one-shot calls
   listen(fn: (method: string, params: any) => void): () => void; // returns the remover
   net: ReturnType<typeof createNetLog>;
@@ -65,24 +65,23 @@ const asyncStacks = (s: CdpSession) => s.send('Runtime.setAsyncCallStackDepth', 
 
 async function touch(s: CdpSession): Promise<void> {
   clearTimeout(s.timer);
-  const ms = await idleMs(s.watching || !!s.covering);
+  const ms = await idleMs(s.watching || !!s.rec);
   if (sessions.get(s.tabId) !== s) return; // detached meanwhile
   clearTimeout(s.timer);
-  if (s.device && !s.watching && !s.covering) return;
+  if (s.device && !s.watching && !s.rec) return;
   s.timer = setTimeout(() => void release(s.tabId), ms);
 }
 
-// Ends watching and coverage (unwatch, or their idle time). The debugger is detached unless device mode still needs it.
+// Ends watching and a recording (unwatch, or their idle time). The debugger is detached unless device mode still needs it.
 async function release(tabId: number): Promise<void> {
   const s = sessions.get(tabId);
   if (!s?.device) return detach(tabId);
   clearTimeout(s.timer);
-  const off = [...(s.watching ? ['Network', 'Runtime', 'Log'] : []), ...(s.cov ? ['Debugger'] : [])];
+  const off = [...(s.watching ? ['Network', 'Runtime', 'Log'] : []), ...(s.rec ? ['Debugger'] : [])];
   s.watching = false;
-  s.covering = false;
   for (const domain of off) await s.send(`${domain}.disable`).catch(() => {});
-  s.cov?.stop();
-  s.cov = undefined;
+  s.rec?.stop();
+  s.rec = undefined;
   s.net.clear();
   s.con.clear();
 }
@@ -210,7 +209,7 @@ async function clearDevice(s: CdpSession): Promise<void> {
   } catch {
     return detach(s.tabId); // detaching drops every override
   }
-  if (!s.watching && !s.covering) await detach(s.tabId);
+  if (!s.watching && !s.rec) await detach(s.tabId);
 }
 
 export async function emulate(tabId: number, device: Held): Promise<string> {
