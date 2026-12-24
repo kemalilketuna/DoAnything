@@ -35,6 +35,7 @@ export type NetEntry = {
   size?: number;
   error?: string;
   redirectTo?: number; // n of the entry this one redirected into
+  stackRef?: { actor: string; id: number }; // Gecko: where the full initiator stack is read, on demand
 };
 
 export type WsFrame = { n: number; dir: 'sent' | 'received'; t: number; opcode: number; payload: string; truncated?: boolean };

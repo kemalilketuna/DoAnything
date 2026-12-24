@@ -4,7 +4,7 @@ import { describeBody, formatDetail, type BodyData, type NetEntry } from '../sha
 import { EVAL_RESULT_CAP, type CDP_OPS, type ExtensionRequest } from '../shared/protocol.ts';
 import { notWatched, readLog, requestEntry } from '../shared/watchlog.ts';
 import { gripText } from './eval.ts';
-import { headerRecord } from './netlog.ts';
+import { headerRecord, scriptInitiator } from './netlog.ts';
 import { WATCHED, type Gecko, type Located, type Tab } from './session.ts';
 import type { RdpPacket } from './rdp.ts';
 
@@ -20,6 +20,7 @@ function feed(s: Tab, p: RdpPacket, kind: 'available' | 'updated') {
     if (!Array.isArray(list)) continue;
     for (const r of list) {
       if (type === 'network-event') s.net.handle(kind, r);
+      else if (type === 'network-event-stacktrace') { if (kind === 'available') s.net.handle('stack', { ...r, actor: s.stackActors.get(p.from as string) }); }
       else if (kind === 'available' && (type === 'console-message' || type === 'error-message')) s.con.handle(type, r);
     }
   }
@@ -39,8 +40,9 @@ async function startWatch(g: Gecko, s: Tab): Promise<void> {
         if (p.from !== actor || typeof p.target?.actor !== 'string') return;
         if (targets.size >= TARGETS_MAX) return; // a page opening frames must not push the top-level target out: later ones are dropped
         targets.set(p.target.actor, p.target.threadActor);
+        if (typeof p.target.networkContentActor === 'string') s.stackActors.set(p.target.actor, p.target.networkContentActor);
       }),
-      await g.on('target-destroyed-form', (p) => void (p.from === actor && targets.delete(p.target?.actor))),
+      await g.on('target-destroyed-form', (p) => void (p.from === actor && targets.delete(p.target?.actor) && s.stackActors.delete(p.target?.actor))),
       await g.on('resources-available-array', (p) => mine(p) && feed(s, p, 'available')),
       await g.on('resources-updated-array', (p) => mine(p) && feed(s, p, 'updated')),
       await g.on('descriptor-destroyed', (p) => p.from === s.desc && void g.detach(s.tabId)),
@@ -56,9 +58,9 @@ async function startWatch(g: Gecko, s: Tab): Promise<void> {
 }
 
 // The reply of a netEvent actor request, or null when the actor is gone (evicted, tab navigated away).
-async function ask(g: Gecko, e: NetEntry, type: string): Promise<RdpPacket | null> {
+async function ask(g: Gecko, e: NetEntry, type: string, to = e.requestId, params?: object): Promise<RdpPacket | null> {
   try {
-    return await g.request(e.requestId, type);
+    return await g.request(to, type, params);
   } catch (err) {
     if (GONE.test(errMsg(err))) return null;
     throw err;
@@ -86,6 +88,12 @@ async function hydrate(g: Gecko, e: NetEntry): Promise<void> {
     }));
   }
   await Promise.allSettled(tasks);
+}
+// `net` shows the first frame, which comes with the request; `req` reads the rest (gone with the page: the first frame stays).
+async function fullStack(g: Gecko, e: NetEntry): Promise<void> {
+  if (!e.stackRef) return;
+  const r = await ask(g, e, 'getStackTrace', e.stackRef.actor, { resourceId: e.stackRef.id }).catch(() => null);
+  e.initiator = scriptInitiator(r?.stacktrace) ?? e.initiator;
 }
 // A redirect response points (Location) at a later request for that URL; concurrent requests make "the next one" a wrong guess.
 export function linkRedirects(entries: NetEntry[]): void {
@@ -125,7 +133,7 @@ export async function handleWatch(g: Gecko, req: Req, loc: Located): Promise<unk
     if (req.op === 'net' || req.op === 'console') return readLog(req, s);
     if (req.op === 'req') {
       const e = requestEntry(s.net, req.n, tabId);
-      await hydrate(g, e);
+      await Promise.all([hydrate(g, e), fullStack(g, e)]);
       await redirects(g, s.net.entries());
       let body: string | undefined;
       if (hasResponse(e)) {

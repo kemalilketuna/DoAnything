@@ -13,7 +13,7 @@ import type { NetLog } from '../shared/netlog.ts';
 import { createRdpConsole } from './console.ts';
 import { createRdpNetLog } from './netlog.ts';
 
-export const WATCHED = ['network-event', 'console-message', 'error-message'];
+export const WATCHED = ['network-event', 'network-event-stacktrace', 'console-message', 'error-message'];
 // The sessions API stores the value under `extension:<id>:<key>` as JSON (ext-sessions.js getEncodedKey / setTabValue).
 const SKEY = `extension:${FIREFOX_EXTENSION_ID}:doanything.locate`;
 // The extension leaves the nonce in the tab's session state (sessions.setTabValue), which page script cannot reach, so a
@@ -47,6 +47,7 @@ export type Tab = {
   tabId: number; desc: string; bcid: number; timer?: ReturnType<typeof setTimeout>;
   procs: Map<number, string>; // pid -> chrome console of that content process; dropped with the tab
   watching: boolean; targets: Map<string, string | undefined>; // frame/worker target actor -> its thread actor, kept by `watch`
+  stackActors: Map<string, string>; // frame target actor -> its networkContent actor, which holds request stacks
   net: NetLog; con: ReturnType<typeof createConsoleLog>; watcher?: string; off?: () => void;
 };
 
@@ -166,7 +167,7 @@ export function createGecko(open: () => Promise<Rdp>) {
       s = undefined;
     }
     if (!s) {
-      s = { tabId: l.tabId, desc: l.desc, bcid: l.bcid, procs: new Map(), watching: false, targets: new Map(), net: createRdpNetLog(), con: createRdpConsole() };
+      s = { tabId: l.tabId, desc: l.desc, bcid: l.bcid, procs: new Map(), watching: false, targets: new Map(), stackActors: new Map(), net: createRdpNetLog(), con: createRdpConsole() };
       tabs.set(l.tabId, s);
       clearTimeout(endTimer);
     }

@@ -1,4 +1,5 @@
 import { NET_MAX, capUrl, type NetEntry, type NetLog } from '../shared/netlog.ts';
+import type { CallFrame, Initiator, StackTrace } from '../shared/stack.ts';
 
 type P = any; // RDP resources are untrusted JSON; every field is read defensively
 
@@ -22,12 +23,38 @@ export function headerRecord(list: unknown): Record<string, string> {
   return out;
 }
 
-// Fed with `network-event` resources: handle('available', resource) and handle('updated', { resourceId, resourceUpdates }).
+const STACK_FRAMES = 50; // frames of one stack taken from the browser
+
+// Gecko stack frames (positions are 1-based; `asyncCause` opens an async parent) -> the CDP shape shared/stack.ts prints.
+export function toStack(frames: unknown): StackTrace | undefined {
+  if (!Array.isArray(frames) || !frames.length) return undefined;
+  const root: StackTrace = { callFrames: [] };
+  let at = root;
+  for (const f of frames.slice(0, STACK_FRAMES)) {
+    if (!f || typeof f !== 'object' || /^(resource|chrome|moz-src):/.test(str(f.filename) ?? '')) continue; // the browser's own code
+    if (str(f.asyncCause) && (at.callFrames.length || at !== root)) at = at.parent = { description: f.asyncCause.slice(0, 100), callFrames: [] };
+    const frame: CallFrame = { functionName: (str(f.functionName) ?? '').slice(0, 200), url: capUrl(str(f.filename) ?? ''), lineNumber: (num(f.lineNumber) ?? 1) - 1, columnNumber: (num(f.columnNumber) ?? 1) - 1 };
+    at.callFrames.push(frame);
+  }
+  return root.callFrames.length ? root : undefined;
+}
+export const scriptInitiator = (frames: unknown): Initiator | undefined => {
+  const stack = toStack(frames);
+  return stack && { type: 'script', stack };
+};
+
+// Fed with `network-event` resources: handle('available', resource), handle('updated', { resourceId, resourceUpdates })
+// and handle('stack', { ...network-event-stacktrace resource, actor }), which may come before its request.
 // requestId is the netEvent actor, which serves headers and bodies on demand.
 export function createRdpNetLog(max = NET_MAX): NetLog {
   let list: NetEntry[] = [];
   let byId = new Map<string, NetEntry>(); // resourceId
   let counter = 0;
+  let early = new Map<string, P>(); // stacks whose request has not been announced yet
+  const setStack = (e: NetEntry, p: P) => {
+    e.initiator = scriptInitiator([p.lastFrame]);
+    if (typeof p.actor === 'string' && Number.isSafeInteger(p.resourceId)) e.stackRef = { actor: p.actor, id: p.resourceId };
+  };
 
   const handlers: Record<string, (p: P) => void> = {
     available(p) {
@@ -39,10 +66,19 @@ export function createRdpNetLog(max = NET_MAX): NetLog {
       };
       list.push(entry);
       byId.set(String(p.resourceId), entry);
+      const id = String(p.stacktraceResourceId ?? p.resourceId), stack = early.get(id);
+      if (stack) (early.delete(id), setStack(entry, stack));
       while (list.length > max) {
         const old = list.shift()!;
         for (const [k, v] of byId) if (v === old) byId.delete(k);
       }
+    },
+    stack(p) {
+      if (p.resourceId === undefined || !p.stacktraceAvailable) return;
+      const id = String(p.resourceId), e = byId.get(id);
+      if (e) return setStack(e, p);
+      early.set(id, p);
+      if (early.size > max) early.delete(early.keys().next().value!);
     },
     updated(p) {
       const e = byId.get(String(p.resourceId));
@@ -75,6 +111,7 @@ export function createRdpNetLog(max = NET_MAX): NetLog {
     clear() {
       list = [];
       byId = new Map();
+      early = new Map();
     },
   };
 }

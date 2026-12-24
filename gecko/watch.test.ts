@@ -56,7 +56,7 @@ test('watch: watcher of the tab, targets then resources, the thread is never att
   const g = createGecko(async () => f.rdp);
   assert.deepEqual(await run(g, 'watch', { reload: true }), { tabId: 7, watching: true });
   assert.deepEqual(f.types(), ['getWatcher', 'watchTargets', 'watchResources', 'reloadDescriptor']);
-  assert.deepEqual(f.calls[2]![2].resourceTypes, ['network-event', 'console-message', 'error-message']);
+  assert.deepEqual(f.calls[2]![2].resourceTypes, ['network-event', 'network-event-stacktrace', 'console-message', 'error-message']);
   assert.equal(f.calls.some((c) => /thread/i.test(c[0] + c[1])), false);
   await run(g, 'watch'); // already watching: nothing more is sent
   assert.equal(f.types().filter((t) => t === 'getWatcher').length, 1);
@@ -79,6 +79,30 @@ test('watch: events of other actors are ignored; unwatch is oneway and drops the
   assert.equal(f.subs.length, 0);
   await assert.rejects(run(g, 'net'), /tab 7 is not watched: run "da watch 7" first/);
   await assert.rejects(run(g, 'console'), /not watched/);
+  await g.shutdown();
+});
+
+test('the code that sent a request: the first frame in net, the whole chain with async parents in req', async () => {
+  const f = fake();
+  const orig = f.rdp.request;
+  const frame = (functionName: string, columnNumber: number, asyncCause: string | null = null) => ({ filename: 'http://h/a.js', lineNumber: 1, columnNumber, functionName, asyncCause });
+  let gone = false;
+  f.rdp.request = async (to, type, p: any, ms) => {
+    if (type !== 'getStackTrace') return orig(to, type, p, ms);
+    assert.deepEqual([to, p], ['nc1', { resourceId: 1 }]);
+    if (gone) throw new Error('noSuchActor: gone');
+    return { from: to, stacktrace: [frame('later', 169), frame('go', 146, 'setTimeout handler')] };
+  };
+  const g = createGecko(async () => f.rdp);
+  await run(g, 'watch');
+  await logged(g);
+  const target = 'x.process9//windowGlobalTarget2';
+  f.emit({ from: 'w1', type: 'target-available-form', target: { actor: target, networkContentActor: 'nc1' } });
+  f.emit({ from: target, type: 'resources-available-array', array: [['network-event-stacktrace', [{ resourceId: 1, stacktraceAvailable: true, lastFrame: frame('later', 169) }]]] });
+  assert.match(await run(g, 'net', { all: true }) as string, /← later http:\/\/h\/a\.js:1:169$/);
+  assert.match(await run(g, 'req', { n: 1 }) as string, /initiator:\n {2}later http:\/\/h\/a\.js:1:169\n {2}-- setTimeout handler --\n {2}go http:\/\/h\/a\.js:1:146$/);
+  gone = true;
+  assert.match(await run(g, 'req', { n: 1 }) as string, /later http:/); // the page is gone: what is known stays
   await g.shutdown();
 });
 
