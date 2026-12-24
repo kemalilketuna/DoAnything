@@ -17,6 +17,7 @@ import { MAX_FILE } from '../shared/store.ts';
 import { parsePoint, splitExprs, type TraceOn } from '../shared/trace.ts';
 import { isLocalRequire } from '../shared/userscript.ts';
 import { MAX_NATIVE_MESSAGE } from './assets.ts';
+import { compiled, root } from './layout.ts';
 import type { ExtensionRequest, LsEntry, Versions, Without } from '../shared/protocol.ts';
 
 const HELP = `da - DoAnything CLI
@@ -281,9 +282,9 @@ async function runDoctor(a: string[]): Promise<void> {
     sock: alive,
     status: async (b) => { try { return (await call({ op: 'status' }, b)) as never; } catch { return undefined; } },
     remote: (await import('../gecko/launch.ts')).defaultDeps().remote,
-    node: process.versions.node,
+    node: compiled ? undefined : process.versions.node,
     daOnPath: !!onPath('da'),
-    repoVersion: JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '..', 'extension', 'package.json'), 'utf8')).version,
+    repoVersion: JSON.parse(fs.readFileSync(path.join(root, 'extension', 'package.json'), 'utf8')).version,
     syncConfigured: await (call({ op: 'sync', action: 'status' }).then((r) => (r as SyncReply).configured, () => undefined)), // undefined: no single connected browser to ask
     regRead,
     env: process.env,

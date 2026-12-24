@@ -6,10 +6,10 @@ Only the decisions taken and why. The phase plans behind them are in git history
 
 ### Core (phase 1)
 - **The agent writes userscripts with no approval step.** They run right away in open tabs and on every later visit.
-- **Scripts live in the extension (`chrome.storage.local`), and each browser has its own.** Running a script needs only the extension; the host (Node) is optional, the bridge for `da`. `da ls/cat/write/rm/enable/disable/version/review` are relayed to the extension, `--browser` picks one, and an agent copies between browsers with `da cat --browser a x | da write --browser b x -`. A script carries its own `lib/` files (`da write <id> <file>` sends `<dir>/lib/<path>` for each `@require lib/<path>`). The first time a browser connects it imports `~/.doanything/scripts` once; the disk is left untouched. Uninstalling the extension deletes its scripts (sync covers it; `da export` is a follow-up).
-- **The `da` CLI talks to a Node host over a unix socket (a named pipe on Windows), and the host talks to the extension over native messaging; this is only for `da` (agents), not for running scripts.** Before `da` sends a request the host proves it holds `host.key` from the data dir. There is no `externally_connectable`, no `web_accessible_resources` and no remote code.
+- **Scripts live in the extension (`chrome.storage.local`), and each browser has its own.** Running a script needs only the extension; the host is optional, the bridge for `da`. `da ls/cat/write/rm/enable/disable/version/review` are relayed to the extension, `--browser` picks one, and an agent copies between browsers with `da cat --browser a x | da write --browser b x -`. A script carries its own `lib/` files (`da write <id> <file>` sends `<dir>/lib/<path>` for each `@require lib/<path>`). The first time a browser connects it imports `~/.doanything/scripts` once; the disk is left untouched. Uninstalling the extension deletes its scripts (sync covers it; `da export` is a follow-up).
+- **The `da` CLI talks to a native host over a unix socket (a named pipe on Windows), and the host talks to the extension over native messaging; this is only for `da` (agents), not for running scripts.** Before `da` sends a request the host proves it holds `host.key` from the data dir. There is no `externally_connectable`, no `web_accessible_resources` and no remote code.
 - **A wrapper `AbortController` runs each script.** Re-running a script aborts the old copy, so listeners do not pile up.
-- **Node runs `.ts` directly**, so the host and CLI need no build step. The extension uses WXT, React and Tailwind.
+- **Node runs `.ts` directly**, so in a clone the host and CLI need no build step. The extension uses WXT, React and Tailwind.
 
 ### Inspection (phase 2)
 - **Chrome uses `chrome.debugger` (CDP), attached per tab for a short time.** Attachment ends after 2 min idle, or 15 min while watching (device mode holds it, below).
@@ -74,6 +74,8 @@ Only the decisions taken and why. The phase plans behind them are in git history
 ### Release
 - **A `v*` tag triggers CI**, which builds, signs (AMO) and publishes. The AMO keys live only in GitHub secrets.
 - **With a release, `install.sh` downloads the prebuilt build**, so users need no pnpm.
+- **Release installs need no Node: `da`, the host and the installer are one binary**, the same TypeScript compiled by Bun (`host/compile.ts`, entry `host/bin.ts`). Not Rust or Go: the extension stays TypeScript, so the code in `shared/` would live twice. The price is size (about 40-55 MB to download per platform). A clone keeps running the `.ts` files with Node; so does a system the binary cannot run on (musl).
+- **The binary is compiled with Bun's `.env` and `bunfig.toml` loading off.** By default it reads both from the current folder, and a `bunfig.toml` preload is code: `da` called inside a hostile clone would run it. `host/bin.test.ts` checks it.
 
 ## Roadmap
 

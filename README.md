@@ -21,7 +21,7 @@ Install DoAnything by following https://raw.githubusercontent.com/kemalilketuna/
 
 It runs the steps and tells you which browser clicks are yours. Claude Code can also take the skill as a plugin: `/plugin install doanything --marketplace kemalilketuna/DoAnything` (it still needs `install.sh` for the `da` CLI).
 
-By hand: Node 22.18+ is needed only for `da` (the agent bridge), not to run scripts. Requires macOS, Linux, or Windows 10/11, with Chrome, Brave, Edge, Zen or Firefox. No git, pnpm or build.
+By hand: requires macOS, Linux, or Windows 10/11, with Chrome, Brave, Edge, Zen or Firefox. No Node, git, pnpm or build.
 
 macOS / Linux:
 

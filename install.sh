@@ -13,10 +13,13 @@ NODE_MIN="22.18"
 
 die() { echo "error: $*" >&2; exit 1; }
 
-command -v node >/dev/null 2>&1 || die "Node.js $NODE_MIN+ is required. Get it from https://nodejs.org or: brew install node / nvm install 22"
-# Node runs the TypeScript host directly (type stripping) without flags from 22.18.
-node -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a>22||(a===22&&b>=18)?0:1)' \
-  || die "Node $(node -v) is too old, need $NODE_MIN+ (nvm install 22, or brew install node)"
+# Only for a clone, or where the release's da binary does not run.
+need_node() {
+  command -v node >/dev/null 2>&1 || die "Node.js $NODE_MIN+ is required $1. Get it from https://nodejs.org or: brew install node / nvm install 22"
+  # Node runs the TypeScript host directly (type stripping) without flags from 22.18.
+  node -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a>22||(a===22&&b>=18)?0:1)' \
+    || die "Node $(node -v) is too old, need $NODE_MIN+ $1 (nvm install 22, or brew install node)"
+}
 
 # SHA-256 of a file, whichever tool exists; verify FILE NAME SUMS aborts unless SUMS lists NAME with FILE's hash.
 if command -v sha256sum >/dev/null 2>&1; then HASH="sha256sum"; elif command -v shasum >/dev/null 2>&1; then HASH="shasum -a 256"; else HASH=""; fi
@@ -67,12 +70,15 @@ fi
 ORIG=$(pwd)
 cd "$(dirname "$0")"
 ROOT=$(pwd)
-install_ts() { (cd "$ORIG" && node "$ROOT/host/install.ts" "$@"); }
+DA="$ROOT/dist/da" # the release's compiled da: CLI, host and installer in one; a clone has none and runs its .ts files
+da() { if [ -x "$DA" ]; then "$DA" "$@"; else node "$ROOT/host/da.ts" "$@"; fi; }
+install_ts() { (cd "$ORIG" && if [ -x "$DA" ]; then "$DA" __install "$@"; else node "$ROOT/host/install.ts" "$@"; fi); }
 
 # corepack is not bundled with Node 25+, so fall back to npx.
 pnpm() { if command -v pnpm >/dev/null 2>&1; then command pnpm "$@"; else npx -y "pnpm@$PNPM_VERSION" "$@"; fi; }
 
 case " $* " in *" --uninstall "*)
+  [ -x "$DA" ] || need_node "to uninstall"
   install_ts "$@"
   [ "$ROOT" != "$APP" ] || { rm -rf "$APP"; echo "removed $APP"; }
   exit ;;
@@ -81,13 +87,36 @@ esac
 # Checked up front: under set -e a missing tool would stop the install halfway.
 command -v unzip >/dev/null 2>&1 || die "unzip is required (apt install unzip)"
 
-VERSION=$(node -p 'require("./extension/package.json").version')
+VERSION=$(sed -n 's/^  "version": "\(.*\)".*/\1/p' extension/package.json)
 URL=$(git remote get-url origin 2>/dev/null | sed -E 's#^git@github.com:#https://github.com/#; s#\.git$##') || URL=""
 [ -n "$URL" ] || URL=$REPO_URL
 REL="$URL/releases/download/v$VERSION"
 # Tests (--home) download nothing and open nothing.
 HOME_GIVEN=""
 case " $* " in *" --home "*) HOME_GIVEN=1; NO_OPEN=1 ;; esac
+
+# Puts the release's da binary at $DA. Leaves none when the release has none for this system or it does not run here.
+fetch_da() {
+  case "$(uname -s)-$(uname -m)" in
+    Darwin-arm64) T=darwin-arm64 ;;
+    Darwin-x86_64) T=darwin-x64 ;;
+    Linux-x86_64) T=linux-x64 ;;
+    Linux-aarch64|Linux-arm64) T=linux-arm64 ;;
+    *) return 0 ;;
+  esac
+  N="doanything-$VERSION-da-$T.zip"
+  DAZIP="$ROOT/extension/.output/da.zip"
+  grep -q "[ *]$N\$" "$SUMS" || { rm -f "$DA"; return 0; }
+  curl -fsSL -o "$DAZIP" "$REL/$N" || die "could not download $REL/$N; run the installer again"
+  verify "$DAZIP" "$N" "$SUMS"
+  attest "$DAZIP" "$N"
+  mkdir -p dist
+  rm -f "$DA" # unlinked, never written over: the browser may be running it
+  unzip -q "$DAZIP" -d dist
+  rm -f "$DAZIP"
+  chmod 755 "$DA"
+  "$DA" help >/dev/null 2>&1 || { rm -f "$DA"; echo "warning: the da binary does not run on this system; using Node instead" >&2; }
+}
 
 # The release's prebuilt extension when the extension sources match tag v$VERSION (a release tarball, no .git, always does);
 # otherwise (local changes) build here.
@@ -104,16 +133,30 @@ if [ -z "$HOME_GIVEN" ] && { [ ! -e .git ] || git diff --quiet "v$VERSION" -- ex
   unzip -q "$ZIP" -d extension/.output/chrome-mv3
   PREBUILT=1
   echo "Using the prebuilt v$VERSION release."
+  # A clone keeps running its own .ts files, so edits to the host take effect.
+  if [ ! -e .git ]; then fetch_da; fi
 else
+  need_node "to build the extension"
   # Server deps (workerd etc., ~350 MB) are only needed to test/deploy the sync server.
   pnpm install --frozen-lockfile --filter '!@doanything/server'
   pnpm build
 fi
 rm -f "$ZIP" "$SUMS"
+[ -x "$DA" ] || need_node "for da here"
 
-# Browsers found (same detection as host/install.ts): chrome via its data dir, gecko via gecko/apps.ts.
-has() { echo "$GECKO" | grep -qx "$1"; }
-GECKO=$(node -e 'import("./gecko/apps.ts").then(m=>{for(const a of m.installed())console.log(a.app)})')
+# Gecko browsers found: the same places as gecko/apps.ts (a test compares them).
+has() { case "$GECKO" in *" $1 "*) return 0 ;; esac; return 1; }
+GECKO=""
+while IFS='|' read -r NAME MACAPP BIN; do
+  if [ "$(uname -s)" = Darwin ]; then
+    if [ -d "$MACAPP" ]; then GECKO="$GECKO $NAME "; fi
+  elif command -v "$BIN" >/dev/null 2>&1; then GECKO="$GECKO $NAME "; fi
+done <<LIST
+zen|/Applications/Zen.app|zen
+firefox|/Applications/Firefox.app|firefox
+firefox-developer-edition|/Applications/Firefox Developer Edition.app|firefox-developer-edition
+nightly|/Applications/Firefox Nightly.app|firefox-nightly
+LIST
 [ -z "$GECKO" ] || [ -n "$PREBUILT" ] || command -v zip >/dev/null 2>&1 || die "zip is required to package the Zen/Firefox build (apt install zip)"
 UNSIGNED=""
 case " $* " in *" --allow-unsigned "*) UNSIGNED=1 ;; esac
@@ -187,7 +230,7 @@ MSG
 # Convenience only; skipped in tests (--home) or with NO_OPEN=1, and never fatal.
 if has zen && [ -z "$HOME_GIVEN" ] && [ -t 0 ] && [ -t 1 ]; then
   echo
-  node host/da.ts start zen --restart --install "$XPI" || echo "Retry: da start zen --restart --install \"$XPI\""
+  da start zen --restart --install "$XPI" || echo "Retry: da start zen --restart --install \"$XPI\""
 elif has zen; then
   cat <<MSG
 

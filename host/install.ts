@@ -9,7 +9,7 @@ import { defaultProfile, removeUserJs, userPrefs, writeUserJs } from '../gecko/p
 import { errMsg } from '../shared/error.ts';
 import { assertPrivateHome, dataDirIn } from '../shared/home.ts';
 import { chmodIfPosix } from './store.ts';
-import { braveSharedChromeDir, chromiumBrowserBins, chromiumBrowserDirs, geckoManifestDir, launcherPath } from './layout.ts';
+import { braveSharedChromeDir, chromiumBrowserBins, chromiumBrowserDirs, compiled, geckoManifestDir, launcherPath, root } from './layout.ts';
 import { POWERSHELL_EXE } from '../shared/winexe.ts';
 import {
   BRAVE_OWN_REG_KEY,
@@ -22,7 +22,6 @@ import {
   type Registry,
 } from './winreg.ts';
 
-const defaultRepo = path.resolve(import.meta.dirname, '..');
 // Older installs pointed Codex at the skill through a block in ~/.codex/AGENTS.md; the skill dir replaced it.
 const blockRe = /<!-- doanything:start -->[\s\S]*?<!-- doanything:end -->\n?/;
 const CMD_SHIM_MARKER = 'rem DoAnything CLI shim';
@@ -50,17 +49,20 @@ function defaultNodeBin(platform: NodeJS.Platform): string {
   }
 }
 
-function cmdLauncher(nodeBin: string, hostTs: string, vars: [string, string][]): string {
+// A program and its fixed arguments, each double-quoted (install() refuses paths that could break out).
+const quoted = (cmd: string[]) => cmd.map((a) => `"${a}"`).join(' ');
+
+function cmdLauncher(cmd: string[], vars: [string, string][]): string {
   const lines = ['@echo off', 'setlocal'];
   for (const [k, v] of vars) lines.push(`set "${k}=${v}"`);
-  lines.push(`"${nodeBin}" "${hostTs}"`);
+  lines.push(quoted(cmd));
   return lines.join('\r\n') + '\r\n';
 }
 
-function shLauncher(nodeBin: string, hostTs: string, vars: [string, string][]): string {
+function shLauncher(cmd: string[], vars: [string, string][]): string {
   const lines = ['#!/bin/sh'];
   for (const [k, v] of vars) lines.push(k === 'DOANYTHING_BROWSER' ? `export ${k}=${v}` : `export ${k}="${v}"`);
-  lines.push(`exec "${nodeBin}" "${hostTs}"`);
+  lines.push(`exec ${quoted(cmd)}`);
   return lines.join('\n') + '\n';
 }
 
@@ -84,6 +86,7 @@ export interface InstallOptions {
   env?: NodeJS.ProcessEnv;
   registry?: Registry;
   nodeBin?: string;
+  compiled?: boolean; // launch <repo>/dist/da instead of the .ts files with Node
   repo?: string;
   log?: (msg: string) => void;
   createShortcut?: (target: string, args: string, out: string) => { ok: boolean; err?: string };
@@ -96,10 +99,14 @@ function resolveCtx(opts: InstallOptions) {
   const env = opts.env ?? process.env;
   const home = opts.home;
   const homeOpt = !!opts.homeOpt;
-  const repo = opts.repo ?? defaultRepo;
+  const repo = opts.repo ?? root;
   const nodeBin = opts.nodeBin ?? defaultNodeBin(platform);
   const daTs = p.join(repo, 'host', 'da.ts');
-  const hostTs = p.join(repo, 'host', 'host.ts');
+  const daBin = p.join(repo, 'dist', isWin ? 'da.exe' : 'da');
+  const useBin = opts.compiled ?? compiled;
+  const daFile = useBin ? daBin : daTs;
+  const daCmd = useBin ? [daBin] : [nodeBin, daTs];
+  const hostCmd = useBin ? [daBin, '__host'] : [nodeBin, p.join(repo, 'host', 'host.ts')];
   const skillSrc = path.join(repo, 'skills', 'doanything', 'SKILL.md');
   const dataDir = dataDirIn(home, platform);
   const binDir = p.join(dataDir, 'bin');
@@ -109,7 +116,7 @@ function resolveCtx(opts: InstallOptions) {
   const braveLauncher = launcherPath(home, 'host-brave', platform);
   const geckoLauncher = launcherPath(home, 'host-gecko', platform);
   const daLink = p.join(home, '.local', 'bin', 'da');
-  const daCmd = p.join(binDir, 'da.cmd');
+  const daCmdShim = p.join(binDir, 'da.cmd');
   const daSh = p.join(binDir, 'da');
   const claudeSkill = p.join(home, '.claude', 'skills', 'doanything');
   // ~/.agents/skills is read by Codex, Cursor and OpenCode.
@@ -176,8 +183,8 @@ function resolveCtx(opts: InstallOptions) {
   const createShortcut = opts.createShortcut ?? defaultCreateShortcut;
 
   return {
-    platform, isWin, p, env, home, homeOpt, repo, nodeBin, daTs, hostTs, skillSrc, dataDir, binDir, manifestsDir,
-    launcher, edgeLauncher, braveLauncher, geckoLauncher, daLink, daCmd, daSh, claudeSkill, agentsSkill, claudePlugin, agentsMd, roaming, startMenu, apps, desktops,
+    platform, isWin, p, env, home, homeOpt, daTs, daBin, daFile, daCmd, hostCmd, skillSrc, dataDir, binDir, manifestsDir,
+    launcher, edgeLauncher, braveLauncher, geckoLauncher, daLink, daCmdShim, daSh, claudeSkill, agentsSkill, claudePlugin, agentsMd, roaming, startMenu, apps, desktops,
     launcherApp, chromeDirs, edgeDirs, chromeFound, edgeFound, braveFound, braveShared, nmDirs, edgeNmDirs, braveNmDirs, geckoNm, manifestPath,
     winManifests, geckoApps, registry, log,
     createShortcut, userDataDir: opts.userDataDir, allowUnsigned: !!opts.allowUnsigned,
@@ -189,12 +196,12 @@ export function install(opts: InstallOptions): void {
   // These land inside a double-quoted shell/.desktop/AppleScript string, or a .cmd line where % expands,
   // so refuse anything that could break out of it. (Windows paths cannot hold a double quote.)
   const unsafe = c.isWin ? /["%\n\r]/ : /["$`\\\n\r]/;
-  for (const [what, v] of [['node', c.nodeBin], ['da.ts', c.daTs], ['data dir', c.dataDir]] as const)
+  for (const [what, v] of [...c.daCmd.map((a) => ['da', a] as const), ['data dir', c.dataDir] as const])
     if (unsafe.test(v)) throw new Error(`the ${what} path contains one of ${c.isWin ? '" %' : '" $ ` \\'} or a newline; refusing to write it into a launcher: ${JSON.stringify(v)}`);
   const baseVars: [string, string][] = c.homeOpt ? [['DOANYTHING_HOME', c.dataDir]] : [];
   const writeLauncher = (dest: string, extraVars: [string, string][] = []) => {
     const vars = [...baseVars, ...extraVars];
-    const body = c.isWin ? cmdLauncher(c.nodeBin, c.hostTs, vars) : shLauncher(c.nodeBin, c.hostTs, vars);
+    const body = c.isWin ? cmdLauncher(c.hostCmd, vars) : shLauncher(c.hostCmd, vars);
     fs.writeFileSync(fsPath(dest), body);
     chmodIfPosix(fsPath(dest), 0o755, c.platform);
   };
@@ -202,10 +209,10 @@ export function install(opts: InstallOptions): void {
   // A click starts the app with remote control on (da start works whether it runs or not).
   const makeLauncher = (a: { app: App; name: string }) => {
     const out = c.launcherApp(a);
-    const cmd = `"${c.nodeBin}" "${c.daTs}" start ${a.app}`;
+    const cmd = `${quoted(c.daCmd)} start ${a.app}`;
     if (c.isWin) {
       fs.mkdirSync(fsPath(c.startMenu), { recursive: true });
-      const r = c.createShortcut(c.nodeBin, `"${c.daTs}" start ${a.app}`, out);
+      const r = c.createShortcut(c.daCmd[0]!, `${quoted(c.daCmd.slice(1))} start ${a.app}`.trim(), out);
       c.log(r.ok ? `launcher: ${out}` : `warning: shortcut creation failed, no launcher for ${a.name}: ${r.err ?? ''}`);
       return;
     }
@@ -313,31 +320,29 @@ export function install(opts: InstallOptions): void {
   if (c.isWin) {
     const isOurs = (file: string, marker: string) => {
       const text = fs.readFileSync(fsPath(file), 'utf8');
-      return text.includes(marker) || text.includes(c.daTs) || text.includes(c.daTs.replace(/\\/g, '/'));
+      return text.includes(marker) || text.includes(c.daTs) || text.includes(c.daTs.replace(/\\/g, '/')); // no marker: written by an old install, always .ts
     };
-    if (fs.existsSync(fsPath(c.daCmd)) && !isOurs(c.daCmd, CMD_SHIM_MARKER)) {
-      throw new Error(`${c.daCmd} exists and does not belong to DoAnything; refusing to overwrite`);
+    if (fs.existsSync(fsPath(c.daCmdShim)) && !isOurs(c.daCmdShim, CMD_SHIM_MARKER)) {
+      throw new Error(`${c.daCmdShim} exists and does not belong to DoAnything; refusing to overwrite`);
     }
     if (fs.existsSync(fsPath(c.daSh)) && !isOurs(c.daSh, SH_SHIM_MARKER)) {
       throw new Error(`${c.daSh} exists and does not belong to DoAnything; refusing to overwrite`);
     }
-    fs.writeFileSync(fsPath(c.daCmd), `@echo off\r\n${CMD_SHIM_MARKER}\r\n"${c.nodeBin}" "${c.daTs}" %*\r\n`);
+    fs.writeFileSync(fsPath(c.daCmdShim), `@echo off\r\n${CMD_SHIM_MARKER}\r\n${quoted(c.daCmd)} %*\r\n`);
     // For Git Bash: $ and backticks are legal in Windows paths, so the paths are single-quoted.
-    const nodePosix = c.nodeBin.replace(/\\/g, '/');
-    const daPosix = c.daTs.replace(/\\/g, '/');
-    fs.writeFileSync(fsPath(c.daSh), `#!/bin/sh\n${SH_SHIM_MARKER}\nexec ${shQuote(nodePosix)} ${shQuote(daPosix)} "$@"\n`);
-    c.log(`da: ${c.daCmd} -> ${c.daTs}`);
+    fs.writeFileSync(fsPath(c.daSh), `#!/bin/sh\n${SH_SHIM_MARKER}\nexec ${c.daCmd.map((a) => shQuote(a.replace(/\\/g, '/'))).join(' ')} "$@"\n`);
+    c.log(`da: ${c.daCmdShim} -> ${c.daFile}`);
     const rawPath = c.env.PATH ?? c.env.Path ?? '';
     const onUserPath = rawPath.split(';').some((d) => d.trim().toLowerCase() === c.binDir.toLowerCase());
     if (!onUserPath) c.log(`warning: ${c.binDir} is not on PATH; add it to your User PATH`);
   } else {
-    chmodIfPosix(fsPath(c.daTs), 0o755, c.platform);
+    chmodIfPosix(fsPath(c.daFile), 0o755, c.platform);
     const st = lstat(fsPath(c.daLink));
     if (st && !st.isSymbolicLink()) throw new Error(`${c.daLink} exists and is not a symlink; refusing to overwrite`);
     fs.mkdirSync(fsPath(c.p.dirname(c.daLink)), { recursive: true });
     if (st) fs.unlinkSync(fsPath(c.daLink));
-    fs.symlinkSync(c.daTs, fsPath(c.daLink));
-    c.log(`da: ${c.daLink} -> ${c.daTs}`);
+    fs.symlinkSync(c.daFile, fsPath(c.daLink));
+    c.log(`da: ${c.daLink} -> ${c.daFile}`);
     if (!(c.env.PATH ?? '').split(':').includes(c.p.dirname(c.daLink))) {
       c.log(`warning: ${c.p.dirname(c.daLink)} is not on PATH; add it to your shell profile`);
     }
@@ -398,15 +403,16 @@ export function remove(opts: InstallOptions): void {
   }
 
   if (c.isWin) {
-    const rmIfOurs = (file: string, needle: string) => {
-      const f = fsPath(file);
-      if (fs.existsSync(f) && fs.readFileSync(f, 'utf8').includes(needle)) fs.rmSync(f, { force: true });
-    };
-    rmIfOurs(c.daCmd, c.daTs);
-    rmIfOurs(c.daSh, c.daTs.replace(/\\/g, '/'));
+    // Either kind of install, whichever runs the uninstall.
+    const ours = [c.daTs, c.daBin].flatMap((f) => [f, f.replace(/\\/g, '/')]);
+    for (const f of [c.daCmdShim, c.daSh].map(fsPath)) {
+      if (!fs.existsSync(f)) continue;
+      const text = fs.readFileSync(f, 'utf8');
+      if (ours.some((o) => text.includes(o))) fs.rmSync(f, { force: true });
+    }
   } else {
     const st = lstat(fsPath(c.daLink));
-    if (st?.isSymbolicLink() && fs.readlinkSync(fsPath(c.daLink)) === c.daTs) fs.unlinkSync(fsPath(c.daLink));
+    if (st?.isSymbolicLink() && [c.daTs, c.daBin].includes(fs.readlinkSync(fsPath(c.daLink)))) fs.unlinkSync(fsPath(c.daLink));
   }
 
   for (const d of [c.claudeSkill, c.agentsSkill]) fs.rmSync(fsPath(d), { recursive: true, force: true });
@@ -435,7 +441,7 @@ function runCli(): void {
   uninstall ? remove(opts) : install(opts);
 }
 
-const isMain = (() => {
+const isMain = compiled || (() => { // compiled: bin.ts loads this file only for __install
   if (!process.argv[1]) return false;
   const a = path.resolve(process.argv[1]);
   const b = path.resolve(import.meta.filename);

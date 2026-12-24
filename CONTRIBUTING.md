@@ -10,7 +10,7 @@ Node 22.18+ and pnpm (the version in `package.json` under `packageManager`). The
 pnpm install
 ```
 
-Node runs the `.ts` files of the host, CLI and scripts directly; only the extension has a build (`pnpm build`, WXT).
+Node runs the `.ts` files of the host, CLI and scripts directly; only the extension has a build (`pnpm build`, WXT). Releases ship the CLI and host as one binary compiled with Bun (`node host/compile.ts darwin-arm64`); `pnpm test` compiles and runs it when `bun` is on your PATH, and skips that test otherwise.
 
 ## Checks
 
@@ -43,4 +43,4 @@ Plans and what comes next: [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Releasing
 
-Maintainers: bump `extension/package.json`, then push the tag `v<version>`; `.github/workflows/release.yml` tests, builds, signs the Firefox XPI and publishes the release (repo secrets `WEB_EXT_API_KEY` and `WEB_EXT_API_SECRET` from addons.mozilla.org). `pnpm firefox:sign` signs locally.
+Maintainers: bump `extension/package.json`, then push the tag `v<version>`; `.github/workflows/release.yml` tests, builds, signs the Firefox XPI, compiles the `da` binaries and publishes the release (repo secrets `WEB_EXT_API_KEY` and `WEB_EXT_API_SECRET` from addons.mozilla.org). `pnpm firefox:sign` signs locally.

@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { EXTENSION_ID, FIREFOX_EXTENSION_ID, HOST_NAME } from '../shared/constants.ts';
-import { onPath } from '../gecko/apps.ts';
+import { APPS, onPath } from '../gecko/apps.ts';
 import { install, psQuote, remove } from './install.ts';
 import { BRAVE_OWN_REG_KEY, BRAVE_REG_KEY, CHROME_REG_KEY, EDGE_REG_KEY, MOZILLA_REG_KEY, createMemoryRegistry } from './winreg.ts';
 
@@ -553,4 +553,35 @@ test('win32: the Git Bash da shim single-quotes paths ($ and backticks are legal
   const shim = fs.readFileSync(path.join(home, '.doanything', 'bin', 'da'), 'utf8');
   assert.match(shim, /\nexec 'C:\/a\$\(x\)`y`'\\''z\/node\.exe' '[^']*\/host\/da\.ts' "\$@"\n$/);
   fs.rmSync(home, { recursive: true, force: true });
+});
+
+test('win32: a compiled install launches da.exe everywhere, and a Node run can uninstall it', () => {
+  const home = tmp();
+  const zen = path.join(home, 'AppData', 'Roaming', 'zen');
+  fs.mkdirSync(zen, { recursive: true });
+  const shortcuts: string[][] = [];
+  const opts = {
+    home, homeOpt: true, platform: 'win32' as const, env: { PATH: '', DOANYTHING_APPS: 'zen' }, registry: createMemoryRegistry(),
+    nodeBin: 'C:\\node.exe', log: () => {}, createShortcut: (...a: string[]) => (shortcuts.push(a), { ok: true }),
+  };
+  install({ ...opts, compiled: true });
+  const bin = path.win32.join(path.join(import.meta.dirname, '..'), 'dist', 'da.exe');
+  const read = (f: string) => fs.readFileSync(path.join(home, '.doanything', 'bin', f), 'utf8');
+  for (const f of ['host.cmd', 'host-gecko.cmd']) assert.ok(read(f).endsWith(`\r\n"${bin}" "__host"\r\n`), read(f));
+  assert.ok(read('da.cmd').endsWith(`\r\n"${bin}" %*\r\n`), read('da.cmd'));
+  assert.ok(read('da').endsWith(`\nexec '${bin.replace(/\\/g, '/')}' "$@"\n`), read('da'));
+  assert.deepEqual(shortcuts.map((a) => a.slice(0, 2)), [[bin, 'start zen']]);
+  remove(opts);
+  for (const f of ['host.cmd', 'da.cmd', 'da']) assert.ok(!fs.existsSync(path.join(home, '.doanything', 'bin', f)), f);
+  fs.rmSync(home, { recursive: true, force: true });
+});
+
+test('install.sh and install.ps1 look for the same Gecko browsers as gecko/apps.ts', () => {
+  const read = (f: string) => fs.readFileSync(path.join(import.meta.dirname, '..', f), 'utf8');
+  const base = { ProgramFiles: '$Pf', 'ProgramFiles(x86)': '$Pf86', LOCALAPPDATA: '$LocalApp' };
+  for (const [app, a] of Object.entries(APPS)) {
+    assert.ok(read('install.sh').includes(`\n${app}|${a.mac.app}|${a.linux.bin}\n`), `install.sh: ${app}`);
+    const bins = a.win.bins.map((b) => `"${base[b.base]}\\${b.rel}"`).join(', ');
+    assert.ok(read('install.ps1').includes(`@('${app}', @(${bins}), '${a.win.pathBin ?? ''}')`), `install.ps1: ${app}`);
+  }
 });

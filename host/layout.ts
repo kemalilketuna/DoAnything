@@ -1,6 +1,12 @@
 import path from 'node:path';
 import { dataDirIn } from '../shared/home.ts';
 
+// Defined by host/compile.ts in the release's `da` binary; there the modules have no folder of their own on disk.
+declare const DA_COMPILED: true | undefined;
+export const compiled = typeof DA_COMPILED !== 'undefined';
+// The folder with install.sh, skills/ and extension/: the binary is <root>/dist/da, this file <root>/host/layout.ts.
+export const root = compiled ? path.resolve(process.execPath, '..', '..') : path.resolve(import.meta.dirname, '..');
+
 export type LauncherName = 'host' | 'host-edge' | 'host-brave' | 'host-gecko';
 // What `./install.sh` writes and `da doctor` checks: the native host launchers and Firefox's manifest folder.
 export const launcherPath = (home: string, name: LauncherName, platform: NodeJS.Platform = process.platform) => {

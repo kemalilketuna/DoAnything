@@ -35,6 +35,10 @@ jobs:
           node-version: 24
           cache: pnpm
 
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0; third-party, pinned like pnpm/action-setup
+        with:
+          bun-version: 1.4.5
+
       - name: Tag matches the extension version
         run: |
           V=$(node -p 'require("./extension/package.json").version')
@@ -52,12 +56,17 @@ jobs:
           WEB_EXT_API_SECRET: ${{ secrets.WEB_EXT_API_SECRET }}
         run: pnpm exec web-ext sign --channel unlisted --source-dir extension/.output/firefox-mv3 --artifacts-dir dist
 
-      # install.sh downloads the chrome zip, the source tarball and SHA256SUMS by these names.
+      # install.sh and install.ps1 download these by name. baseline: also runs on x64 CPUs without AVX2.
       - name: Package
         run: |
           mkdir out
           (cd extension/.output/chrome-mv3 && zip -qr "$GITHUB_WORKSPACE/out/doanything-$VERSION-chrome.zip" .)
           mv dist/*.xpi "out/doanything-$VERSION.xpi"
+          for T in darwin-arm64 darwin-x64 linux-arm64 linux-x64 windows-x64; do
+            case $T in *-x64) B=$T-baseline ;; *) B=$T ;; esac
+            node host/compile.ts "$B"
+            zip -qj "out/doanything-$VERSION-da-$T.zip" dist/bin/"$B"/da*
+          done
           # CI-built source (not GitHub's on-the-fly archive, whose bytes are not stable) for install.sh to verify.
           git archive --prefix="DoAnything-$VERSION/" -o "out/doanything-$VERSION-src.tar.gz" "refs/tags/$GITHUB_REF_NAME"
           (cd out && sha256sum -- * > ../SHA256SUMS) && mv SHA256SUMS out/

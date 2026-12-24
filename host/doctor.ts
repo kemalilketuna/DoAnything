@@ -4,7 +4,7 @@ import { dataDirIn } from '../shared/home.ts';
 import type { Found } from '../gecko/apps.ts';
 import { browserOf } from './endpoint.ts';
 import type { Browser } from './endpoint.ts';
-import { braveSharedChromeDir, chromiumBrowserBins, chromiumBrowserDirs, geckoManifestDir, launcherPath } from './layout.ts';
+import { braveSharedChromeDir, chromiumBrowserBins, chromiumBrowserDirs, geckoManifestDir, launcherPath, root } from './layout.ts';
 import type { LauncherName } from './layout.ts';
 import { BRAVE_REG_KEY, CHROME_REG_KEY, EDGE_REG_KEY, MOZILLA_REG_KEY } from './winreg.ts';
 
@@ -20,7 +20,7 @@ export interface Deps {
   sock: (b: Browser) => Promise<boolean>;
   status: (b: Browser) => Promise<Status | undefined>; // the extension's status op
   remote: (target: string | number) => Promise<boolean>; // the DevTools server answers: a socket path, or on Windows a port
-  node: string; // process.versions.node
+  node?: string; // process.versions.node; undefined in the compiled `da`, which needs no Node
   daOnPath: boolean;
   repoVersion: string; // extension/package.json
   syncConfigured?: boolean; // undefined: not asked or no single connected browser
@@ -38,8 +38,8 @@ const braveGrant = 'turn on "Allow User Scripts" (brave://extensions, DoAnything
 const extPage: Partial<Record<Browser, string>> = { chrome: 'chrome://extensions', edge: 'edge://extensions', brave: 'brave://extensions' };
 const atLeast = (v: string, min: number[]) => { const p = v.split('.').map(Number); for (let i = 0; i < 3; i++) if ((p[i] ?? 0) !== min[i]!) return (p[i] ?? 0) > min[i]!; return true; };
 // Absolute, so the fix works from any directory and in a curl/irm install (~/.doanything/app) too.
-const installSh = path.join(import.meta.dirname, '..', 'install.sh');
-const installPs1 = path.join(import.meta.dirname, '..', 'install.ps1');
+const installSh = path.join(root, 'install.sh');
+const installPs1 = path.join(root, 'install.ps1');
 
 export async function doctor(d: Deps): Promise<Report> {
   const lines: string[] = [];
@@ -53,14 +53,14 @@ export async function doctor(d: Deps): Promise<Report> {
   const installCmd = isWin ? `powershell -ExecutionPolicy Bypass -File "${installPs1}"` : installSh;
   const origin = `chrome-extension://${EXTENSION_ID}/`;
 
-  // The launcher execs a node by absolute path; an upgraded or removed node leaves it dangling.
+  // The launcher execs a node (or the compiled da) by absolute path; an upgraded or removed one leaves it dangling.
   const launcherOk = (lp: string) => {
     const text = d.read(lp);
     if (!text) return false;
     if (isWin) {
       const nonEmpty = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
       const last = nonEmpty[nonEmpty.length - 1] ?? '';
-      const node = /^"([^"]+)"\s+"[^"]*host\.ts"\s*$/.exec(last)?.[1];
+      const node = /^"([^"]+)"\s+"(?:[^"]*host\.ts|__host)"\s*$/.exec(last)?.[1];
       return !!node && d.exists(node);
     }
     const node = text.match(/^exec "([^"]+)"/m)?.[1];
@@ -96,7 +96,7 @@ export async function doctor(d: Deps): Promise<Report> {
     row(who, s.userScriptsAvailable, 'userScripts granted', grantFix);
   };
 
-  row('node', atLeast(d.node, [22, 18, 0]), `v${d.node} (need >= 22.18)`, 'install a newer Node (https://nodejs.org)');
+  if (d.node !== undefined) row('node', atLeast(d.node, [22, 18, 0]), `v${d.node} (need >= 22.18)`, 'install a newer Node (https://nodejs.org)');
   row(
     'da',
     d.daOnPath,

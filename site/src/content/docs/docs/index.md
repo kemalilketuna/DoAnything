@@ -17,11 +17,11 @@ The agent runs every command and tells you which browser clicks are yours. It is
 
 ## Only want to run scripts
 
-No Node and no `da`. Take `doanything-<version>-chrome.zip` or the `.xpi` from the [latest release](https://github.com/kemalilketuna/DoAnything/releases/latest). In Chrome, Brave or Edge, unzip it, open `chrome://extensions`, turn on Developer mode and choose Load unpacked. In Zen or Firefox, open the `.xpi`. Then open a link to a `.user.js` file and install it from the page that shows. Each browser keeps its own scripts.
+No `da` and no native host. Take `doanything-<version>-chrome.zip` or the `.xpi` from the [latest release](https://github.com/kemalilketuna/DoAnything/releases/latest). In Chrome, Brave or Edge, unzip it, open `chrome://extensions`, turn on Developer mode and choose Load unpacked. In Zen or Firefox, open the `.xpi`. Then open a link to a `.user.js` file and install it from the page that shows. Each browser keeps its own scripts.
 
 ## Install by hand
 
-`da` needs Node; running scripts does not. Requires macOS, Linux or Windows 10/11, Node 22.18 or newer, and Chrome, Brave, Edge, Zen or Firefox. No git, pnpm or build:
+Requires macOS, Linux or Windows 10/11, and Chrome, Brave, Edge, Zen or Firefox. No Node, git, pnpm or build (`da` is one self-contained binary; on Alpine and other musl Linux, where it does not run, the installer uses Node 22.18 or newer):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/kemalilketuna/DoAnything/main/install.sh | sh
@@ -37,7 +37,7 @@ da doctor
 
 The installer puts the latest release in `~/.doanything/app`, registers the native host for every browser it finds, links `da` into `~/.local/bin` (Windows: `%USERPROFILE%\.doanything\bin`, added to the User PATH), and installs the skill into `~/.claude/skills` and `~/.agents/skills`. The release files are checked against the release's `SHA256SUMS` before anything is unpacked (`sha256sum` or `shasum`, `Get-FileHash` on Windows); a mismatch, or a release without `SHA256SUMS`, aborts. If the GitHub CLI (`gh`) is installed and logged in, it also runs `gh attestation verify`, which proves the release workflow built the files (the checksums alone cannot, since they sit in the same release). A failed attestation aborts; if `gh` is not logged in, the installer warns and continues with the checksum only.
 
-From a clone (`git clone https://github.com/kemalilketuna/DoAnything.git && cd DoAnything && ./install.sh`, or `powershell -ExecutionPolicy Bypass -File .\install.ps1` on Windows) it uses the release too, and builds only when your extension sources differ from it (for example unreleased changes on main; it then fetches pnpm if missing).
+From a clone (`git clone https://github.com/kemalilketuna/DoAnything.git && cd DoAnything && ./install.sh`, or `powershell -ExecutionPolicy Bypass -File .\install.ps1` on Windows) it uses the release too, and builds only when your extension sources differ from it (for example unreleased changes on main; it then fetches pnpm if missing). A clone runs `da` and the host from its own `.ts` files, so it needs Node 22.18 or newer.
 
 Options are passed through: `--user-data-dir <dir>` also registers the host for a custom Chrome profile dir, `--home <dir>` installs into another home. `NO_OPEN=1` (`$env:NO_OPEN = 1` in PowerShell) skips opening the browser and file manager.
 

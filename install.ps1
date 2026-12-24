@@ -118,14 +118,25 @@ for ($i = 0; $i -lt $OriginalArgs.Count; $i++) {
 $NoOpen = $HomeGiven -or (-not [string]::IsNullOrEmpty($env:NO_OPEN))
 $App = Join-Path $HomeDir '.doanything\app'
 
-if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
-  Die "Node.js $NodeMin+ is required. Get it from https://nodejs.org or: winget install OpenJS.NodeJS.LTS"
+# Only for a clone, or where the release's da.exe does not run.
+function Assert-Node([string]$Why) {
+  if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
+    Die "Node.js $NodeMin+ is required $Why. Get it from https://nodejs.org or: winget install OpenJS.NodeJS.LTS"
+  }
+  # Node runs the TypeScript host directly (type stripping) without flags from 22.18.
+  & node -e "const [a,b]=process.versions.node.split('.').map(Number);process.exit(a>22||(a===22&&b>=18)?0:1)"
+  if ($LASTEXITCODE -ne 0) { Die "Node $(& node -v) is too old, need $NodeMin+ $Why (https://nodejs.org or: winget install OpenJS.NodeJS.LTS)" }
 }
-# Node runs the TypeScript host directly (type stripping) without flags from 22.18.
-& node -e "const [a,b]=process.versions.node.split('.').map(Number);process.exit(a>22||(a===22&&b>=18)?0:1)"
-if ($LASTEXITCODE -ne 0) {
-  $nodeV = (& node -v)
-  Die "Node $nodeV is too old, need $NodeMin+ (https://nodejs.org or: winget install OpenJS.NodeJS.LTS)"
+
+# Windows locks a running .exe (the browser keeps the host alive) but lets it be renamed: the old da.exe steps aside, and
+# is deleted now, or by the next run once the browser has let go of it.
+function Move-OldDa([string]$AppDir) {
+  $data = Join-Path $HomeDir '.doanything'
+  $exe = Join-Path $AppDir 'dist\da.exe'
+  if (Test-Path -LiteralPath $exe) {
+    Move-Item -LiteralPath $exe -Destination (Join-Path $data ("da-old-" + [System.Guid]::NewGuid().ToString('N') + '.exe'))
+  }
+  Get-ChildItem -Path $data -Filter 'da-old-*.exe' -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
 }
 
 # One-liner (irm ... | iex) mode: no checkout next to us, so fetch the latest release into $App and run its install.ps1.
@@ -157,6 +168,7 @@ if (-not $ScriptDir -or -not (Test-Path -LiteralPath $ExtPkg)) {
     # tar.exe (bsdtar) ships with Windows 10 1803+.
     & tar.exe -xzf $TmpSrc -C $TmpOut --strip-components=1
     if ($LASTEXITCODE -ne 0) { Die "unpacking $Src failed" }
+    Move-OldDa $App
     if (Test-Path -LiteralPath $App) { Remove-Item -LiteralPath $App -Recurse -Force }
     $AppParent = Split-Path -Parent $App
     if (-not (Test-Path -LiteralPath $AppParent)) { New-Item -ItemType Directory -Path $AppParent -Force | Out-Null }
@@ -173,10 +185,12 @@ if (-not $ScriptDir -or -not (Test-Path -LiteralPath $ExtPkg)) {
 
 $Root = (Resolve-Path -LiteralPath $ScriptDir).Path
 
+$Da = Join-Path $Root 'dist\da.exe' # the release's compiled da: CLI, host and installer in one; a clone has none and runs its .ts files
+
 function Invoke-InstallTs([string[]]$TsArgs) {
   Push-Location $OrigDir
   try {
-    & node (Join-Path $Root 'host\install.ts') @TsArgs
+    if (Test-Path -LiteralPath $Da) { & $Da __install @TsArgs } else { & node (Join-Path $Root 'host\install.ts') @TsArgs }
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   } finally {
     Pop-Location
@@ -184,10 +198,12 @@ function Invoke-InstallTs([string[]]$TsArgs) {
 }
 
 if ($Uninstall) {
+  if (-not (Test-Path -LiteralPath $Da)) { Assert-Node 'to uninstall' }
   Invoke-InstallTs $OriginalArgs
   $normRoot = [System.IO.Path]::GetFullPath($Root).TrimEnd('\')
   $normApp = [System.IO.Path]::GetFullPath($App).TrimEnd('\')
   if ($normRoot.Equals($normApp, [System.StringComparison]::OrdinalIgnoreCase)) {
+    Move-OldDa $App
     Remove-Item -LiteralPath $App -Recurse -Force -ErrorAction SilentlyContinue
     Write-Host "removed $App"
   }
@@ -196,8 +212,7 @@ if ($Uninstall) {
 
 Push-Location $Root
 try {
-  $PnpmVersion = (& node -p "const pm=require('./package.json').packageManager||''; pm.startsWith('pnpm@')?pm.slice(5):'12.23.0'").Trim()
-  if (-not $PnpmVersion) { $PnpmVersion = '12.23.0' }
+  $PnpmVersion = (Get-Content -Raw -LiteralPath 'package.json' | ConvertFrom-Json).packageManager -replace '^pnpm@', ''
 
   $UseGlobalPnpm = $false
   if (Get-Command pnpm -ErrorAction SilentlyContinue) {
@@ -220,7 +235,7 @@ try {
     if ($LASTEXITCODE -ne 0) { Die "pnpm $($PnpmArgs -join ' ') failed" }
   }
 
-  $Version = (& node -p "require('./extension/package.json').version").Trim()
+  $Version = (Get-Content -Raw -LiteralPath 'extension\package.json' | ConvertFrom-Json).version
   $Url = ''
   if ((Test-Path -LiteralPath (Join-Path $Root '.git')) -and (Get-Command git -ErrorAction SilentlyContinue)) {
     $prevEap = $ErrorActionPreference
@@ -268,16 +283,45 @@ try {
     Expand-Archive -LiteralPath $Zip -DestinationPath $ChromeOut -Force
     $Prebuilt = $true
     Write-Host "Using the prebuilt v$Version release."
+    # A clone keeps running its own .ts files, so edits to the host take effect. (Windows on ARM runs the x64 build.)
+    $DaName = "doanything-$Version-da-windows-x64.zip"
+    if (-not (Test-Path -LiteralPath (Join-Path $Root '.git')) -and (Select-String -LiteralPath $Sums -SimpleMatch $DaName -Quiet)) {
+      $DaZip = Join-Path $OutDir 'da.zip'
+      if (-not (Download-File "$Rel/$DaName" $DaZip)) { Die "could not download $Rel/$DaName; run the installer again" }
+      Assert-Sum $DaZip $DaName $Sums
+      Test-Attestation $DaZip $DaName | Out-Null
+      Move-OldDa $Root
+      Expand-Archive -LiteralPath $DaZip -DestinationPath (Join-Path $Root 'dist') -Force
+      Remove-Item -LiteralPath $DaZip -Force
+      $runs = $false
+      try { & $Da help | Out-Null; $runs = $LASTEXITCODE -eq 0 } catch {}
+      if (-not $runs) {
+        Remove-Item -LiteralPath $Da -Force
+        Write-Warning 'da.exe does not run on this system (blocked by antivirus or policy?); using Node instead'
+      }
+    }
   } else {
+    Assert-Node 'to build the extension'
     # Server deps (workerd etc., ~350 MB) are only needed to test/deploy the sync server.
     Invoke-Pnpm @('install', '--frozen-lockfile', '--filter', '!@doanything/server')
     Invoke-Pnpm @('build')
   }
   foreach ($f in @($Zip, $Sums)) { if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue } }
+  if (-not (Test-Path -LiteralPath $Da)) { Assert-Node 'for da here' }
 
-  # Detect installed Gecko browsers via gecko/apps.ts.
-  $GeckoLines = & node -e "import('./gecko/apps.ts').then(m=>{for(const a of m.installed())console.log(a.app)})"
-  $Gecko = @($GeckoLines | ForEach-Object { "$_".Trim() } | Where-Object { $_ -ne '' })
+  $LocalApp = if ($HomeGiven) { Join-Path $HomeDir 'AppData\Local' } elseif ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { Join-Path $HomeDir 'AppData\Local' }
+  $Pf = if ($env:ProgramFiles) { $env:ProgramFiles } else { 'C:\Program Files' }
+  $Pf86 = if (${env:ProgramFiles(x86)}) { ${env:ProgramFiles(x86)} } else { 'C:\Program Files (x86)' }
+
+  # Gecko browsers found: the same places as gecko/apps.ts (a test compares them).
+  $Gecko = @(@(
+    @('zen', @("$Pf\Zen Browser\zen.exe", "$LocalApp\Zen Browser\zen.exe", "$Pf\Zen\zen.exe"), 'zen.exe'),
+    @('firefox', @("$Pf\Mozilla Firefox\firefox.exe", "$Pf86\Mozilla Firefox\firefox.exe", "$LocalApp\Mozilla Firefox\firefox.exe"), 'firefox.exe'),
+    @('firefox-developer-edition', @("$Pf\Firefox Developer Edition\firefox.exe", "$LocalApp\Firefox Developer Edition\firefox.exe"), ''),
+    @('nightly', @("$Pf\Firefox Nightly\firefox.exe", "$LocalApp\Firefox Nightly\firefox.exe"), '')
+  ) | Where-Object {
+    ($_[1] | Where-Object { Test-Path -LiteralPath $_ }) -or ($_[2] -and (Get-Command $_[2] -ErrorAction SilentlyContinue))
+  } | ForEach-Object { $_[0] })
   function Has-Gecko([string]$Name) { return ($Gecko -contains $Name) }
 
   $Interactive = $false
@@ -346,10 +390,6 @@ try {
   }
 
   # Detect Brave, Edge and Chrome on Windows (User Data dirs or installed executables; same paths as host/store.ts).
-  $LocalApp = if ($HomeGiven) { Join-Path $HomeDir 'AppData\Local' } elseif ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { Join-Path $HomeDir 'AppData\Local' }
-  $Pf = if ($env:ProgramFiles) { $env:ProgramFiles } else { 'C:\Program Files' }
-  $Pf86 = if (${env:ProgramFiles(x86)}) { ${env:ProgramFiles(x86)} } else { 'C:\Program Files (x86)' }
-
   $EdgeExe = @(
     (Join-Path $Pf86 'Microsoft\Edge\Application\msedge.exe'),
     (Join-Path $Pf 'Microsoft\Edge\Application\msedge.exe'),
@@ -416,7 +456,8 @@ After an update (rerun the install command) click the reload icon on the extensi
 
   if ((Has-Gecko 'zen') -and (-not $HomeGiven) -and $Interactive) {
     Write-Host ''
-    & node (Join-Path $Root 'host\da.ts') start zen --restart --install $Xpi
+    if (Test-Path -LiteralPath $Da) { & $Da start zen --restart --install $Xpi }
+    else { & node (Join-Path $Root 'host\da.ts') start zen --restart --install $Xpi }
     if ($LASTEXITCODE -ne 0) {
       Write-Host "Retry: da start zen --restart --install `"$Xpi`""
     }

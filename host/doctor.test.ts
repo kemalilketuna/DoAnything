@@ -75,6 +75,19 @@ test('setup checks: node, da, version, ids, unsigned pref, sync info', async () 
   assert.match((await doctor(base({ status: async () => ({ ...ok, userScriptsAvailable: false }) }))).lines.join('\n'), /chrome: userScripts granted FIX: turn on "Allow User Scripts"/);
 });
 
+test('the compiled da: no node line, its launcher counts while the binary is there', async () => {
+  const bin = 'exec "/r/dist/da" "__host"\n';
+  const read = (p: string) => (p.includes('/bin/host') ? bin : files[p]);
+  const exists = (p: string) => p in files || p.endsWith('Google/Chrome');
+  const r = await doctor(base({ node: undefined, read, exists: (p) => exists(p) || p === '/r/dist/da' }));
+  assert.equal(r.ok, true, r.lines.join('\n'));
+  assert.ok(!r.lines.some((l) => l.includes('node')));
+  assert.match((await doctor(base({ node: undefined, read, exists }))).lines.join('\n'), /✗ chrome: native manifest/);
+  const cmd = (body: string) => doctor(winBase({ node: undefined, read: (p) => (p.endsWith('.cmd') ? body : winFiles[p]), exists: (p) => p.endsWith('User Data') || p === 'C:\\app\\dist\\da.exe' }));
+  assert.match((await cmd('@echo off\r\n"C:\\app\\dist\\da.exe" "__host"\r\n')).lines.join('\n'), /✓ chrome: native manifest/);
+  assert.match((await cmd('@echo off\r\n"C:\\gone\\da.exe" "__host"\r\n')).lines.join('\n'), /✗ chrome: native manifest/);
+});
+
 test('a launcher whose node is gone fails the manifest check', async () => {
   const r = await doctor(base({ exists: (p) => p in files || p.endsWith('Google/Chrome') }));
   const t = r.lines.join('\n');

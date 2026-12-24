@@ -7,7 +7,7 @@ Start with `da doctor`. It checks every link, changes nothing, and prints one `F
 
 | Line | What is wrong | Fix |
 | --- | --- | --- |
-| `node: vX (need >= 22.18)` | Node is too old for the host | Install a newer Node |
+| `node: vX (need >= 22.18)` | Only in a clone (or on musl Linux), where `da` runs on Node: it is too old | Install a newer Node |
 | `da: on PATH` | `~/.local/bin` (Windows: `%USERPROFILE%\.doanything\bin`) is not on your PATH | Add the PATH line `install.sh` prints to your shell profile; on Windows rerun `install.ps1` and open a new terminal |
 | `chrome: native manifest` (or `brave`, `edge`) | The host is not registered for that browser | Rerun the installer |
 | `chrome: host connected` | The browser is closed, or the extension is not loaded | Open the browser with the extension enabled |

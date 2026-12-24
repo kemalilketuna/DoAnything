@@ -7,7 +7,7 @@ DoAnything has three parts: the `da` CLI and a native host (installed by `instal
 ## 1. Check requirements
 
 - macOS, Linux, or Windows 10/11.
-- Node.js 22.18 or newer: `node -v`. If it is missing or older, ask the user how they manage Node (Homebrew, nvm, winget, ...) and install it that way.
+- No Node.js: `da` is one self-contained binary. Only where it cannot run (Alpine and other musl Linux) the installer asks for Node.js 22.18 or newer; then ask the user how they manage Node and install it that way.
 - macOS/Linux: `curl`, `unzip`, and `sha256sum` or `shasum`. Windows: PowerShell (built in).
 - Chrome, Brave, Edge, Zen or Firefox. Ask the user which browser they want DoAnything in if more than one is installed.
 
