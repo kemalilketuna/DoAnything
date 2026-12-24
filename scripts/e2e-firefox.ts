@@ -15,6 +15,7 @@ import { click } from '../gecko/input.ts';
 import { connectRdp } from '../gecko/rdp.ts';
 import { createGecko, type Tab } from '../gecko/session.ts';
 import { check, eq, results, sleep, until } from './harness.ts';
+import { recordScenario } from './record-scenario.ts';
 
 const repo = path.resolve(import.meta.dirname, '..');
 const mac = process.platform === 'darwin';
@@ -308,6 +309,27 @@ try {
     has(await during('--event', 'click'), /^#1 .* click/, /at namedHandler \S+\/app\.js:\d+:\d+/);
     has(await during('--event', 'keyup'), /^\(no records/);
   });
+
+  await recordScenario('8c.', da, daFail, async (tab, sel) => {
+    const g = createGecko(() => connectRdp(path.join(dataDir, 'gecko-zen.sock')));
+    try {
+      const find = `const w = Services.wm.getMostRecentWindow('navigator:browser'), t = w.gBrowser.tabs.find((x) => x.linkedBrowser.currentURI.spec.endsWith('/details'))`;
+      if (sel === '#fr') {
+        // a headless Zen routes no mouse into a frame of another site: a trusted click in that frame's own process
+        const desc = (await g.request('root', 'listTabs')).tabs.find((x: any) => String(x.url).endsWith('/details')).actor;
+        const frame = Number(await g.chrome(`(() => { ${find}; return t.linkedBrowser.browsingContext.children[0].id; })()`));
+        await g.content({ tabId: -1, desc, procs: new Map() } as unknown as Tab, `const el = w.document.getElementById('deep');
+          for (const type of ['mousedown', 'mouseup']) w.windowUtils.dispatchDOMEventViaPresShellForTesting(el, new w.MouseEvent(type, { bubbles: true, cancelable: true, composed: true, view: w, button: 0, detail: 1 }));`, frame);
+      } else {
+        // through the browser window, which finds the element under the point
+        const [x, y] = JSON.parse(await da('eval', tab, `(() => { const r = document.querySelector('${sel}').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`)).map(Number);
+        await g.chrome(`(async () => { ${find}, wait = (ms) => new Promise((r) => w.setTimeout(r, ms)); w.gBrowser.selectedTab = t; await wait(600);
+          const at = t.linkedBrowser.getBoundingClientRect();
+          for (const type of ['mousemove', 'mousedown', 'mouseup']) w.synthesizeMouseEvent(type, at.left + ${x}, at.top + ${y}, { button: 0, buttons: type === 'mousedown' ? 1 : 0, clickCount: type === 'mousemove' ? 0 : 1 }, {});
+          await wait(300); })()`);
+      }
+    } finally { await g.shutdown(); }
+  }, async () => {});
 
   await check('9. type returns value; key Enter submits; hidden element has no box', async () => {
     eq(await da('type', T, '#inp', 'hello'), 'hello', 'value');

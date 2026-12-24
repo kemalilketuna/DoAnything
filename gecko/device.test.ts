@@ -31,6 +31,7 @@ function setup({ bothFails = false, rdm = false, open }: { bothFails?: boolean; 
   const asked: string[] = [];
   const d = createDriver({ app: 'zen', gecko: createGecko(async () => (open ? open() : f.rdp)), askExtension: async (r): Promise<any> => {
     if (r.op === 'locate') return { tabId: 3, url: 'http://a/', active: true, windowId: 1, nonce: 'n1' };
+    if (r.op !== 'device') throw new Error(`unexpected ${r.op}`);
     asked.push(`${r.mode} ${r.tab}`);
     if (r.mode === 'both' && bothFails) throw new Error('refuses framing');
     return r.mode;

@@ -12,6 +12,7 @@ import { promisify } from 'node:util';
 import { EXTENSION_ID } from '../shared/constants.ts';
 import { dataDirIn } from '../shared/home.ts';
 import { check, eq, results, sleep, until } from './harness.ts';
+import { recordScenario } from './record-scenario.ts';
 
 const repo = path.resolve(import.meta.dirname, '..');
 const cache = path.join(os.homedir(), '.cache', 'doanything-e2e');
@@ -763,6 +764,11 @@ GM_download({ url: '/redir', name: 'e2e-redir.json', onload: () => (document.bod
     has(await during('--xhr', '/api/post'), /^#1 .*\/api\/post/, /e = PointerEvent|e = MouseEvent/, /at namedHandler \S+\/app\.js:\d+:\d+/);
     has(await during('--event', 'click'), /^#1 .* click/, /at namedHandler \S+\/app\.js:\d+:\d+/);
     has(await during('--event', 'keyup'), /^\(no records/);
+  });
+
+  await recordScenario('18c.', da, daFail, (t, sel) => da('click', t, sel), async (u) => {
+    const x = (await cdp.send('Target.getTargets')).targetInfos.find((i: any) => i.url.includes(u));
+    await cdp.send('Target.activateTarget', { targetId: x.targetId });
   });
 
   await check('19. inspect: cookie name + httpOnly, storage key, no values', async () => {

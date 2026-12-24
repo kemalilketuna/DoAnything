@@ -3,7 +3,7 @@ import { DEVICES, userAgentOverride } from '../../shared/device.ts';
 import type { Held } from '../../shared/device.ts';
 import { errMsg } from '../../shared/error.ts';
 import { buildHar, harBodies } from '../../shared/har.ts';
-import { createNetLog, describeBody, formatDetail } from '../../shared/netlog.ts';
+import { createNetLog, describeBody, formatDetail, isApi } from '../../shared/netlog.ts';
 import type { BodyData } from '../../shared/netlog.ts';
 import { noMatch } from '../../shared/page.ts';
 import { CDP_OPS, ONE_SHOT_MS, WATCH_MS } from '../../shared/protocol.ts';
@@ -91,8 +91,8 @@ async function release(tabId: number): Promise<void> {
   for (const domain of off) await s.send(`${domain}.disable`).catch(() => {});
   s.rec?.stop();
   s.rec = undefined;
-  s.net.clear();
-  s.con.clear();
+  s.net = createNetLog(); // new ones, not emptied: a recording may hold these
+  s.con = createConsoleLog();
 }
 
 // Drops timer, buffers and map entry; the debugger is detached unless Chrome already did it.
@@ -103,8 +103,6 @@ export async function detach(tabId: number, alreadyDetached = false): Promise<vo
   clearTimeout(s.timer);
   s.watching = false;
   s.listeners.clear();
-  s.net.clear();
-  s.con.clear();
   if (!alreadyDetached) await chrome.debugger.detach({ tabId }).catch(() => {});
 }
 
@@ -259,6 +257,12 @@ export async function nodeOf(s: CdpSession, selector: string): Promise<number> {
   return nodeId;
 }
 
+// The tab's current logs, for `da record`, which keeps them past the end of the watch.
+export const logsOf = (tabId: number): Pick<CdpSession, 'net' | 'con'> | undefined => {
+  const s = sessions.get(tabId);
+  return s?.watching ? { net: s.net, con: s.con } : undefined;
+};
+
 async function watched(tabId: number): Promise<CdpSession> {
   const s = sessions.get(tabId);
   if (!s?.watching) throw notWatched(tabId, cutNote(tabId));
@@ -282,6 +286,21 @@ export function initCdp(): void {
   void chrome.storage.session.get(null).then((all) => {
     for (const key of Object.keys(all)) if (key.startsWith('device:')) void withSession(Number(key.slice(7)), async () => {}).catch(() => chrome.storage.session.remove(key));
   });
+}
+
+const KEEP_BODIES = 50, KEEP_CHARS = 200_000;
+// Chrome drops the bodies of a page when the tab goes on to another site. A recording is read after that, so the answers of
+// failed API calls are taken as they come. Returns the remover.
+export function keepFailedBodies(tabId: number): () => void {
+  const s = sessions.get(tabId);
+  let left = KEEP_BODIES;
+  return s?.listen((method, p) => {
+    if (method !== 'Network.loadingFinished') return;
+    const e = s.net.entries().findLast((x) => x.requestId === p.requestId);
+    if (!e || !isApi(e) || (e.status ?? 0) < 400 || left <= 0) return;
+    left--;
+    void responseBody(s, p.requestId).then((b) => { if (b && b.body.length <= KEEP_CHARS) e.kept = b; }, () => {});
+  }) ?? (() => {});
 }
 
 const GONE = /No resource with given identifier|No data found|not found/i;
@@ -334,7 +353,7 @@ export async function handleCdp(req: CdpReq, tabId: number): Promise<unknown> {
     }
     let body: string | undefined;
     if (e.type !== 'WebSocket' && (e.status !== undefined || e.end !== undefined)) {
-      const r = await responseBody(s, e.requestId).catch((err) => ({ err: errMsg(err) }));
+      const r = await responseBody(s, e.requestId).then((b) => b ?? e.kept ?? null).catch((err) => ({ err: errMsg(err) }));
       body = describeBody(r, e.mimeType);
     }
     return formatDetail(view, { raw: req.raw, body, frames: e.type === 'WebSocket' ? s.net.frames(e.n) : undefined });

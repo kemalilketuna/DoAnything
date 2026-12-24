@@ -40,6 +40,7 @@ DoAnything exists to put custom JS straight into the user's browser, so the runn
 - page: `da tabs | open <url> | close <tab> | eval <tab> <js> | shot <tab> <out.png> | inspect <tab> | ax <tab> [selector]`
 - device view: `da device <tab> phone|tablet|both|off`: see the tab as a phone (390 px) or tablet (768 px), portrait; see "Phone and tablet view"
 - network: `da watch <tab> [--reload] | unwatch <tab> | net <tab> [--all] [--grep re] [--json] [--raw] | req <tab> <n> [--raw] | har <tab> <out.har> [--raw] | console <tab> [--clear] [--raw] | net-diff <a.json> <b.json>`
+- what happened, in order: `da record start <tab> [--reload] | record stop <tab> [--raw]`; see "Record" below
 - code: `da listeners <tab> <selector> [--ancestors] | sources <tab> | source <tab> <id|url> [--grep re] [--lines a:b] | coverage start|stop <tab> | trace start <tab> --at <script>:<line>:<col> '<expr>, …' | trace start <tab> --xhr <url part> | trace start <tab> --event <type> | trace stop <tab> [--raw]`
 - actions (trusted input): `da click <tab> <selector> | type <tab> <selector> <text|-> | key <tab> <key> | nav <tab> <url> | wait <tab> <selector> [ms]`
 - scripts: `da ls | cat <id> | write <id> <file|-> | enable|disable|rm <id> | review <id> safe|caution|risky <note>`
@@ -55,6 +56,28 @@ DoAnything exists to put custom JS straight into the user's browser, so the runn
 5. Read the values instead of guessing them from the code: `da trace` (see "Trace" below).
 6. Write the script the way the frontend does it (see "Do it the way the site's own frontend does"); verify it.
 7. ALWAYS `da unwatch <tab>` when done: while attached the user sees a yellow "debugging" infobar.
+
+### Record
+
+For "it breaks when I do this": one list by time of what is done on the page, its requests and its console.
+
+```sh
+da record start <tab> --reload     # --reload also records the page load; without it the page keeps its state
+# the user reproduces the problem and tells you when done, or you do it with da click / type / key
+da record stop <tab>
+```
+
+```
++  2.10  click  button#add  "Add to cart"
++  2.11  request  #12  POST  500  120 ms  https://…/api/cart  ← addToCart https://…/app.js:1:4821
++  2.24  console  error  Uncaught TypeError: Cannot read properties of undefined (reading 'id')  (https://…/app.js:1)
+```
+
+- Ask the user to reproduce it once and to write when they are done. Tell them that clicks, the names of fields and keys such as Enter are recorded, never the text they type.
+- Read it from the failure upwards: the error, the request before it, the click before that. Then `da req <tab> <n>` for a request, `da trace` at a place of its chain.
+- It goes on over page loads and other sites in the same tab. A tab the page opens is listed with its id (`new tab`; on Chrome only when the recorded tab is in front) and is not recorded itself.
+- It lasts 15 minutes at most. If the capture ends earlier (Cancel on the yellow bar, tab closed) `stop` still prints what there is, with a `note:` that says what is missing: tell the user, do not read it as "nothing happened".
+- `stop` leaves the watch on so the request numbers work in `da req`: `da unwatch <tab>` when done.
 
 ### Trace
 
@@ -116,7 +139,7 @@ signal.addEventListener('abort', () => { window.fetch = of; XMLHttpRequest.proto
 
 ## Privacy and output
 
-- Credential headers, secret URL params (token, code, key, signature...), URL userinfo, URLs nested in param values, redirect/referer headers and initiator frame URLs are redacted by default (`da net --grep` matches the redacted URL); so are values of secret keys (`token`, `password`, `accessKey`...) in JSON and form bodies, WebSocket frames, console text and `da trace` values. Use `--raw` only when the value itself is needed; never paste tokens or cookies into scripts or chat.
+- Credential headers, secret URL params (token, code, key, signature...), URL userinfo, URLs nested in param values, redirect/referer headers and initiator frame URLs are redacted by default (`da net --grep` matches the redacted URL); so are values of secret keys (`token`, `password`, `accessKey`...) in JSON and form bodies, WebSocket frames, console text, `da record` labels and `da trace` values. Use `--raw` only when the value itself is needed; never paste tokens or cookies into scripts or chat.
 - Prefer `da net --grep` and `da source --grep` over dumping whole bodies or bundles.
 
 ## Script format

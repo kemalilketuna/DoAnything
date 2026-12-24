@@ -5,6 +5,8 @@ import { readCapped } from '../lib/gmfetch.ts';
 import { handleActions } from '../lib/actions.ts';
 import { handleCdp, initCdp } from '../lib/cdp.ts';
 import { handleDevice } from '../lib/device.ts';
+import { startRecord, stopRecord } from '../lib/record.ts';
+import { hasRecord, initRecorder, startEvents, stopEvents } from '../lib/recorder.ts';
 import { createHostLink } from '../lib/hostlink.ts';
 import { initGmBridge } from '../lib/gmbridge.ts';
 import { handleInspect } from '../lib/inspect.ts';
@@ -286,7 +288,13 @@ export default defineBackground(() => {
     }
     if (req.op === 'status')
       return { browser: import.meta.env.FIREFOX ? 'firefox' : 'chrome', version: chrome.runtime.getManifest().version, userScriptsAvailable: await userScriptsAvailable() };
+    if (req.op === 'record' && req.action === 'stop') {
+      // by id also when the tab is closed by now; on Zen/Firefox the host adds the requests and the console
+      const id = typeof req.tab === 'number' && hasRecord(req.tab) ? req.tab : (await resolveTab(req.tab)).id!;
+      return import.meta.env.FIREFOX ? stopEvents(id) : limitOpResult(stopRecord(id, req.raw));
+    }
     const tab = await resolveTab(req.tab);
+    if (req.op === 'record') return import.meta.env.FIREFOX ? startEvents(tab) : startRecord(req, tab);
     if (!import.meta.env.FIREFOX && (CDP_OPS as readonly string[]).includes(req.op)) return limitOpResult(await handleCdp(req as Parameters<typeof handleCdp>[0], tab.id!));
     if (req.op === 'close') {
       await chrome.tabs.remove(tab.id!);
@@ -432,6 +440,7 @@ export default defineBackground(() => {
   });
 
   ready = apply().catch((e) => log('apply', e));
+  initRecorder();
   if (!import.meta.env.FIREFOX) initCdp();
   chrome.runtime.onStartup.addListener(connect);
   chrome.runtime.onInstalled.addListener(connect);

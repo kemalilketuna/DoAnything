@@ -19,7 +19,7 @@ Where Brave looks for the host: on Windows the `HKCU\Software\Chromium\NativeMes
 
 ## The debugging bar
 
-`watch`, `inspect`, `listeners`, `coverage`, `trace` and the actions (`click`, `type`, `key`, `nav`, `wait`) use the browser's debugger API, so it shows a "DoAnything started debugging this browser" bar while attached. `da unwatch <tab>` detaches; sessions also detach after 2 minutes idle, or 15 minutes while watching, covering or tracing. A browser started with `--silent-debugger-extension-api` hides the bar.
+`watch`, `inspect`, `listeners`, `coverage`, `trace`, `record` and the actions (`click`, `type`, `key`, `nav`, `wait`) use the browser's debugger API, so it shows a "DoAnything started debugging this browser" bar while attached. `da unwatch <tab>` detaches; sessions also detach after 2 minutes idle, or 15 minutes while watching, covering or tracing. A browser started with `--silent-debugger-extension-api` hides the bar.
 
 ## Phone and tablet view
 

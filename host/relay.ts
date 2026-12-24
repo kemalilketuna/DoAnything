@@ -47,12 +47,12 @@ export function createRelay<S>({ send, reply, timeoutMs, isChromium, driver }: {
         send({ ...req, id });
       });
     },
-    // A da request (op already checked): to the extension, or to the Gecko driver for devtools ops and `device`.
+    // A da request (op already checked): to the extension, or to the Gecko driver for devtools ops, `device` and `record`.
     request(sock: S, req: { id?: unknown; op?: string; [k: string]: unknown }): void {
       const id = nextId++;
       const timer = setTimeout(() => settle(id, { ok: false, error: 'timeout: the extension did not answer' }), timeoutMs);
       pending.set(id, { sock, cliId: req.id, timer });
-      if (isChromium || !([...DEVTOOLS_OPS, 'device'] as string[]).includes(String(req.op))) send({ ...req, id });
+      if (isChromium || !([...DEVTOOLS_OPS, 'device', 'record'] as string[]).includes(String(req.op))) send({ ...req, id });
       else
         void driver()
           .then((d) => d!.handle(req as ExtensionRequest)) // only the op is checked here; the driver reads each field as data

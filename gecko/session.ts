@@ -36,7 +36,7 @@ const sameUrl = (a: unknown, b: string) => typeof a === 'string' && a.split('#')
 const CLOSED = /connection closed/i;
 
 // A request of this host to the extension (the relay adds the id).
-export type Ask = <T = LocateResult>(req: Without<LocateRequest | Extract<ExtensionRequest, { op: 'device' }>, 'id'>) => Promise<T>;
+export type Ask = <T = LocateResult>(req: Without<LocateRequest | Extract<ExtensionRequest, { op: 'device' | 'record' }>, 'id'>) => Promise<T>;
 /** Nothing listens: the browser runs without remote control (as opposed to a listener that fails the checks). */
 export class RemoteOff extends Error {}
 
@@ -147,9 +147,7 @@ export function createGecko(open: () => Promise<Rdp>) {
     s.off?.();
     s.watching = false;
     if (s.watcher && sess) void sess.then((r) => { r.oneway(s.watcher!, 'unwatchResources', { resourceTypes: WATCHED }); r.oneway(s.watcher!, 'unwatchTargets', { targetType: 'frame' }); }).catch(() => {});
-    s.net.clear();
-    s.con.clear();
-    scheduleEnd();
+    scheduleEnd(); // the logs go with the tab's state, unless a recording holds them
   }
 
   function touch(s: Tab) {

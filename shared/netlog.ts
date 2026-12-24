@@ -35,6 +35,7 @@ export type NetEntry = {
   size?: number;
   error?: string;
   redirectTo?: number; // n of the entry this one redirected into
+  kept?: BodyData; // the response body, taken before the browser drops it (`da record` on Chrome)
   stackRef?: { actor: string; id: number }; // Gecko: where the full initiator stack is read, on demand
 };
 

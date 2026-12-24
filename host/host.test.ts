@@ -198,6 +198,11 @@ test('da inspection commands forward and print', { timeout: TEST_MS }, async () 
   r = await run(['coverage', 'stop', '5'], 'coverage', 'f u:1 2');
   assert.deepEqual([r.q.tab, r.q.action], [5, 'stop']);
   assert.equal((await da('coverage', 'pause', '5')).code, 1);
+  r = await run(['record', 'start', '5', '--reload'], 'record', 'recording');
+  assert.deepEqual([r.q.action, r.q.reload, r.out], ['start', true, 'recording']);
+  r = await run(['record', 'stop', '5', '--raw'], 'record', 'recorded 1.0 s');
+  assert.deepEqual([r.q.action, r.q.raw], ['stop', true]);
+  assert.deepEqual((await Promise.all([['5'], ['pause', '5'], ['start'], ['start', '5', 'x']].map((x) => da('record', ...x)))).map((b) => b.code), [1, 1, 1, 1]);
   r = await run(['trace', 'start', '5', '--at', 'app.js:1:20', 'id, f(a, b)'], 'trace', 'trace started at u:1:26');
   assert.deepEqual([r.q.action, r.q.on, r.out], ['start', { at: 'app.js:1:20', exprs: ['id', 'f(a, b)'] }, 'trace started at u:1:26']);
   r = await run(['trace', 'start', '5', '--xhr', '/api/'], 'trace', 'trace started');

@@ -50,6 +50,8 @@ export type ExtensionRequest =
   | { id: number; op: 'coverage'; tab: Tab; action: 'start' | 'stop' }
   | { id: number; op: 'trace'; tab: Tab; action: 'start'; on: TraceOn }
   | { id: number; op: 'trace'; tab: Tab; action: 'stop'; raw?: boolean }
+  | { id: number; op: 'record'; tab: Tab; action: 'start'; reload?: boolean }
+  | { id: number; op: 'record'; tab: Tab; action: 'stop'; raw?: boolean }
   | { id: number; op: 'click'; tab: Tab; selector: string }
   | { id: number; op: 'type'; tab: Tab; selector: string; text: string }
   | { id: number; op: 'key'; tab: Tab; key: string }
@@ -80,7 +82,7 @@ export const ACTION_OPS = ['click', 'type', 'key', 'nav', 'wait'] as const;
 export const DEVTOOLS_OPS = [...CDP_OPS, ...INSPECT_OPS, ...ACTION_OPS] as const;
 
 export const EXTENSION_OPS = [
-  'tabs', 'eval', 'open', 'close', 'device', ...DEVTOOLS_OPS, 'ls', 'cat', 'write', 'rm', 'enable', 'disable', 'review', 'version', 'sync', 'status',
+  'tabs', 'eval', 'open', 'close', 'device', 'record', ...DEVTOOLS_OPS, 'ls', 'cat', 'write', 'rm', 'enable', 'disable', 'review', 'version', 'sync', 'status',
 ] as const satisfies readonly ExtensionRequest['op'][];
 // The other direction: every request op is in the list, or the host would refuse it as unknown.
 true satisfies [Exclude<ExtensionRequest['op'], (typeof EXTENSION_OPS)[number]>] extends [never] ? true : false;

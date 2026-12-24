@@ -35,6 +35,8 @@ const HELP = `da - DoAnything CLI
   da har <tab> <out.har> [--raw]  export the log as HAR 1.2
   da net-diff <a.json> <b.json>  compare two "da net --json" captures: + added, - removed, ~ changed (no host needed)
   da console <tab> [--clear] [--raw] console output and uncaught errors since watch (secret key=value pairs masked)
+  da record start <tab> [--reload]  record what is done on the page (clicks, typing, keys, submits, page changes), its requests and its console
+  da record stop <tab> [--raw] end it and print all of it in one list by time (typed text is never recorded; secrets masked)
   da inspect <tab>             page summary: frames, scripts, storage keys, cookie names, service workers, resources
   da listeners <tab> <selector> [--ancestors]  event listeners of an element (and ancestors, window)
   da ax <tab> [selector]       accessibility tree (compact)
@@ -384,6 +386,13 @@ async function main(a: string[]): Promise<void> {
       );
       if (r) say(r);
       return;
+    }
+    case 'record': {
+      const { pos, f } = flags(a, ['--reload', '--raw']);
+      const u = 'record start <tab> [--reload] | stop <tab> [--raw]';
+      const t = tab(arg(pos, 1, u));
+      if (pos.length !== 2 || (pos[0] !== 'start' && pos[0] !== 'stop')) fail(`usage: da ${u}`);
+      return say(await call(pos[0] === 'start' ? { op: 'record', tab: t, action: 'start', reload: f['--reload'] } : { op: 'record', tab: t, action: 'stop', raw: f['--raw'] }));
     }
     case 'trace': {
       const { pos, f } = flags(a, ['--raw'], ['--at', '--xhr', '--event']);

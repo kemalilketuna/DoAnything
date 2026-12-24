@@ -6,7 +6,7 @@ import { capUrl } from './netlog.ts';
 export const CONSOLE_MAX = 500;
 export const CONSOLE_TEXT_MAX = 10_000; // per entry: 500 entries of a page logging megabytes would stay in the worker
 const STACK_MAX = 5; // frames kept and shown under a console.error
-export type ConsoleEntry = { level: string; text: string; url?: string; line?: number; stack?: StackTrace };
+export type ConsoleEntry = { t?: number; /* epoch ms */ level: string; text: string; url?: string; line?: number; stack?: StackTrace };
 
 // Only errors keep their call chain. A chain is at most a few async parents deep, but page code names its functions.
 export function errorStack(level: string, stack: StackTrace | undefined): { stack?: StackTrace } {
@@ -48,6 +48,7 @@ export function formatRemote(o: P): string {
   return String(o.value ?? o.description ?? o.type);
 }
 
+export const at = (t: unknown) => (typeof t === 'number' && Number.isFinite(t) ? { t } : {});
 const frameLoc = (f?: CallFrame) => (f ? { url: f.url, line: f.lineNumber + 1 } : {});
 const LEVEL: Record<string, string> = { warning: 'warn', assert: 'error', verbose: 'debug', debug: 'debug', error: 'error', info: 'info', warn: 'warn' };
 
@@ -55,17 +56,17 @@ const LEVEL: Record<string, string> = { warning: 'warn', assert: 'error', verbos
 export function toConsoleEntry(method: string, p: P): ConsoleEntry | null {
   if (method === 'Runtime.consoleAPICalled') {
     const level = LEVEL[p.type] ?? 'log';
-    return { level, text: (p.args ?? []).map(formatRemote).join(' '), ...frameLoc(p.stackTrace?.callFrames?.[0]), ...errorStack(level, p.stackTrace) };
+    return { ...at(p.timestamp), level, text: (p.args ?? []).map(formatRemote).join(' '), ...frameLoc(p.stackTrace?.callFrames?.[0]), ...errorStack(level, p.stackTrace) };
   }
   if (method === 'Runtime.exceptionThrown') {
     const d = p.exceptionDetails ?? {};
     const text = d.exception?.description ?? (d.exception ? formatRemote(d.exception) : d.text) ?? 'exception';
     const f = d.stackTrace?.callFrames?.[0];
-    return { level: 'error', text: d.exception ? `Uncaught ${text}` : text, ...(f ? frameLoc(f) : d.url ? { url: d.url, line: (d.lineNumber ?? 0) + 1 } : {}) };
+    return { ...at(p.timestamp), level: 'error', text: d.exception ? `Uncaught ${text}` : text, ...(f ? frameLoc(f) : d.url ? { url: d.url, line: (d.lineNumber ?? 0) + 1 } : {}) };
   }
   if (method === 'Log.entryAdded') {
     const e = p.entry ?? {};
-    return { level: LEVEL[e.level] ?? 'log', text: e.text ?? '', ...(e.url ? { url: e.url, line: (e.lineNumber ?? 0) + 1 } : {}) };
+    return { ...at(e.timestamp), level: LEVEL[e.level] ?? 'log', text: e.text ?? '', ...(e.url ? { url: e.url, line: (e.lineNumber ?? 0) + 1 } : {}) };
   }
   return null;
 }
