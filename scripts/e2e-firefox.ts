@@ -1,11 +1,10 @@
 #!/usr/bin/env node
 // End-to-end in a real Zen (temp profile, temp DOANYTHING_HOME; the DevTools server is a socket in its data dir).
-// Zen ignores $HOME for native messaging (spike 0.10), so this TEMPORARILY writes the real Gecko host manifest
-// and removes exactly what it created in a finally and on signals.
+// Zen looks for native manifests in the user's real folder whatever $HOME is, so the test Zen is told, in its own memory and before
+// the extension is installed, to look in the temp home. Nothing outside the temp dir is written: safe beside the user's Zen.
 import { execFile, execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
-import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { HOST_NAME } from '../shared/constants.ts';
@@ -26,13 +25,6 @@ const dataDir = dataDirIn(home);
 const execP = promisify(execFile);
 const sleepSync = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
-// ---- the one thing touched outside the temp dir: the real Gecko native manifest ----
-const realNm = geckoManifestDir(os.homedir());
-const realManifest = path.join(realNm, `${HOST_NAME}.json`);
-const createdDirs: string[] = []; // outermost first
-let wroteManifest = false;
-let lockFile: string | undefined; // set only once we hold the lock, so cleanup never removes someone else's
-let backup: Buffer | undefined;
 let zenPid: number | undefined;
 let cleaned = false;
 
@@ -60,12 +52,6 @@ function cleanup() {
   if (cleaned) return;
   cleaned = true;
   try { stopZen(); } catch (e) { console.log(`stop zen: ${e}`); }
-  try {
-    if (backup) fs.writeFileSync(realManifest, backup);
-    else if (wroteManifest) fs.rmSync(realManifest, { force: true });
-    if (lockFile) fs.rmSync(lockFile, { force: true });
-    for (const d of [...createdDirs].reverse()) fs.rmdirSync(d); // only succeeds when empty
-  } catch (e) { console.log(`manifest cleanup: ${e}`); }
   try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {}
 }
 for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(s, () => (cleanup(), process.exit(130)));
@@ -75,7 +61,7 @@ process.on('exit', cleanup);
 
 
 const COOKIE_VAL = 'cookieval-s3cr3t';
-const TPAGE = `<!doctype html><title>T Page</title><meta charset=utf-8>
+const TPAGE = `<!doctype html><title>T Page</title><meta charset=utf-8><meta name=viewport content="width=device-width">
 <button id="btn">Press me</button>
 <input id="inp" aria-label="Name field">
 <form id="f"><input id="fi" name="q"></form>
@@ -101,26 +87,6 @@ const MIN_JS = `window.__minSign=function(p,k){var s=p.id+k;return s};(function(
 let server: http.Server | undefined;
 let failedSetup = false;
 try {
-  // ---- record what exists before touching anything ----
-  const missing: string[] = [];
-  for (let d = realNm; !fs.existsSync(d); d = path.dirname(d)) missing.unshift(d);
-  // exclusive lock beside the manifest: two harness runs must not both back up / restore it
-  for (const d of missing) { fs.mkdirSync(d); createdDirs.push(d); }
-  const lockPath = `${realManifest}.e2e-lock`;
-  try { fs.writeFileSync(lockPath, String(process.pid), { flag: 'wx' }); } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'EEXIST') throw new Error(`${lockPath} exists (held by pid ${fs.readFileSync(lockPath, 'utf8')}). Another e2e:firefox run is active; if none is, delete that file and make sure ${realManifest} is the installed one (rerun the installer: ~/.doanything/app/install.sh or node host/install.ts).`);
-    throw e;
-  }
-  lockFile = lockPath;
-
-  if (fs.existsSync(realManifest)) {
-    const existing = fs.readFileSync(realManifest);
-    // a previous run died before restoring: backing this up would make the leftover permanent
-    if (/\/tmp\/daff-/.test(String(existing))) throw new Error(`${realManifest} already points into a leftover /tmp/daff-* dir (an earlier e2e run did not restore it). Fix: rerun the installer (\`~/.doanything/app/install.sh\`, or \`node host/install.ts\` from this repo) to rewrite the real manifest, then retry.`);
-    backup = existing;
-  }
-  console.log(`native manifest dir ${realNm}: will create dirs [${missing.join(', ')}], ${backup ? 'existing manifest backed up' : 'no manifest existed'}`);
-
   server = http.createServer((req, res) => {
     const u = (req.url ?? '/').split('?')[0];
     const send = (type: string, body: string, extra: Record<string, string> = {}) => (res.writeHead(200, { 'content-type': type, ...extra }), res.end(body));
@@ -159,12 +125,9 @@ try {
   const node = (...a: string[]) => execP(process.execPath, a, { env, timeout: 60000 });
   await node(path.join(repo, 'host/install.ts'), '--home', home, '--allow-unsigned');
 
-  // ---- the real manifest, temporarily; its path is the launcher inside the temp home ----
-  const tempManifest = path.join(geckoManifestDir(home), `${HOST_NAME}.json`);
-  const manifestText = fs.readFileSync(tempManifest);
-  if (!JSON.parse(String(manifestText)).path.startsWith(tmp)) throw new Error('manifest path is not inside the temp home');
-  fs.writeFileSync(realManifest, manifestText);
-  wroteManifest = true;
+  const manifests = path.dirname(geckoManifestDir(home));
+  const manifest = path.join(geckoManifestDir(home), `${HOST_NAME}.json`);
+  if (!JSON.parse(fs.readFileSync(manifest, 'utf8')).path.startsWith(tmp)) throw new Error('manifest path is not inside the temp home');
 
   // ---- leftovers check, then start the one test Zen ----
   // only earlier e2e leftovers (their temp dirs are /tmp/daff-*); the user's own plain Zen never matches
@@ -177,11 +140,18 @@ try {
     throw new Error(`da ${a.join(' ')} should have failed`);
   };
 
-  const start = await execP(process.execPath, [path.join(repo, 'host/da.ts'), 'start', 'zen', '--profile', profile, '--install', xpi], { env, timeout: 60000 });
-  console.log(start.stdout.trim());
+  const start = (...a: string[]) => execP(process.execPath, [path.join(repo, 'host/da.ts'), 'start', 'zen', '--profile', profile, ...a], { env: { ...env, MOZ_HEADLESS: '1' }, timeout: 60000 }).then((r) => console.log(r.stdout.trim()));
+  await start();
   zenPid = await until('the pid holding the profile lock', async () => lockPid(), 30000).catch(() => undefined);
   if (!zenPid) throw new Error('could not find the test Zen pid');
   console.log(`test Zen pid ${zenPid} socket ${path.join(dataDir, 'gecko-zen.sock')} profile ${profile}`);
+
+  const parent = createGecko(() => connectRdp(path.join(dataDir, 'gecko-zen.sock')));
+  try {
+    eq(await parent.chrome(`(async () => { const { NativeManifests: n } = ChromeUtils.importESModule('resource://gre/modules/NativeManifests.sys.mjs'); await n.init();
+      n._lookup = (type, name, context) => n._tryPaths(type, name, [${JSON.stringify(manifests)}], context); return typeof n._tryPaths; })()`), 'function', 'the manifest lookup of this Zen'); // else the user's own host would be started
+  } finally { await parent.shutdown(); }
+  await start('--install', xpi);
 
   await until('extension connected through native messaging', async () => fs.existsSync(path.join(dataDir, 'da-zen.sock')) && (await da('tabs')) !== undefined, 60000);
 
@@ -238,6 +208,7 @@ try {
     await until('phone after nav', async () => (await look()) === '[390,true,true,true,false]');
     if (!(await da('click', T, '#btn')).includes('clicked')) throw new Error('click');
     if (!/^tablet 768x\d+$/.test(await da('device', T, 'tablet'))) throw new Error('tablet output');
+    await da('nav', T, tn + '?tablet'); // a headless Zen lays a background tab out again only then
     await until('tablet', async () => (await look()).startsWith('[768,true'));
     await da('device', T, 'both');
     await until('phone identity, own size', async () => (await look()).startsWith(`[${w},true,`) && (await look()).endsWith('true,false]'));
@@ -293,8 +264,8 @@ try {
   await check('5. console shows log, error, uncaught; --clear empties', async () => {
     const c = await until('console', async () => { const o = await da('console', T); return o.includes('uncaught-e2e') && o; });
     if (!c.includes('clicked-log') || !c.includes('clicked-err')) throw new Error(c);
-    await da('console', T, '--clear');
-    eq(await da('console', T), '', 'console after clear');
+    // the error of an earlier click can still arrive: a background tab's timers are slow
+    await until('empty after --clear', async () => { await da('console', T, '--clear'); return (await da('console', T)) === ''; });
   });
 
   await check('6. inspect: cookie name + httpOnly, storage key, no values', async () => {

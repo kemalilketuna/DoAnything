@@ -111,7 +111,7 @@ The skill gets a market section:
 
 Ongoing, alongside the phases: what makes the repo easy to work on, for people and their agents.
 
-- [x] `CONTRIBUTING.md`: setup (`pnpm install`), the checks, the e2e runs (`pnpm build && pnpm e2e`; `e2e:firefox` briefly writes the real Gecko host manifest), commit style (conventional commits scoped `extension|host|shared|gecko|server`), "browser first, repo last" for examples, and the rule that security wins over compatibility (DECISIONS.md).
+- [x] `CONTRIBUTING.md`: setup (`pnpm install`), the checks, the e2e runs (`pnpm build && pnpm e2e`, `pnpm e2e:firefox`), commit style (conventional commits scoped `extension|host|shared|gecko|server`), "browser first, repo last" for examples, and the rule that security wins over compatibility (DECISIONS.md).
 - [x] `AGENTS.md` (and a `CLAUDE.md` pointing to it) for contributors' agents: the same rules in short, plus: commit only your own paths (`git add <paths>`, never `-A`), since several agent sessions may work in one checkout.
 - [ ] Chrome e2e in CI: Chrome for Testing under xvfb, on pushes to main and on tags. Today `pnpm e2e` runs only by hand.
 - [x] A test that every `da` command the skill mentions exists in `da help`, so the skill cannot drift from the CLI.
