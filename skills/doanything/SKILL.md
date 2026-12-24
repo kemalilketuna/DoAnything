@@ -25,7 +25,7 @@ If `command -v da` finds nothing, DoAnything is not installed yet: follow https:
 Never use the site's public or official API (developer REST API, API keys, OAuth apps): that is not what the page does, and it skips the point of reading its frontend. Analyze the frontend and do what it does:
 
 - Data: from what the frontend already has: the DOM, app state in memory (`da eval --main`: `__NEXT_DATA__`, Apollo/Relay/Redux stores, framework props), responses it already fetched (hook them as in the recipe below).
-- Actions: imitate the request or event the UI sends, not the click. Find it as in "Find out what happens" (`da record` the click, then `da req` and `da trace`), then send it the same way: same endpoint, cookies, headers and body, with changing values (versions, tokens, ids) read from the page at run time, never made up.
+- Actions: imitate the request or event the UI sends, not the click. Find it as in "Find out what happens", then send it the same way: same endpoint, cookies, headers and body, with changing values (versions, tokens, ids) read from the page at run time, never made up.
 
 ## Browser first, repo last
 
@@ -49,17 +49,20 @@ DoAnything exists to put custom JS straight into the user's browser, so the runn
 
 ## Find out what happens
 
-For a problem on a page, a question about a site, reverse engineering, and before any script that imitates a request. The user brings the problem; choosing and running these commands is your job. Do not offer to record or ask whether to: start with `da record`, unless a line below fits better.
+For a problem on a page, a question about a site, reverse engineering, and before any script that imitates a request. The user brings the problem; choosing and running these commands is your job. Do not offer them or ask whether to. Take the one that answers the question most directly, and only as many as it needs: no fixed order, and no recording when a trace, a coverage or a look at the code settles it.
 
-| To know | Use |
+| You have | Use |
 |---|---|
-| why something breaks, or what an action does: always the first step | `da record` |
-| what a request sent and got back | `da req <tab> <n>` |
-| the values in running code, how a token or signature is made, who builds a request | `da trace` |
-| which code handles a click | the `←` of the request in the recording; without a request `da trace start <tab> --event click`, `da listeners`, `da coverage` |
-| what that code says | `da source <tab> <url> --grep <re>` |
-| traffic over a long time, a HAR file, two captures compared | `da watch`, then `da net`, `da har`, `da net-diff` |
-| only how it looks or what is in the DOM | `da shot`, `da eval`: no recording |
+| a symptom and no idea where it comes from, or an action with several steps, requests or pages | `da record`: what happened, in order |
+| a request, function or line, and you need the values in it, how a token or signature is made, or who calls it | `da trace --xhr` or `--at` |
+| a button, and you need the code behind it | `da trace --event click`; `da listeners` without clicking |
+| an action, and you need which functions run in a large or minified bundle | `da coverage`, then `da trace --at` one of them |
+| a name, URL or text to look for in the code | `da source <tab> <url> --grep <re>` |
+| a request in the log, and you need what it sent and got back | `da req <tab> <n>` |
+| only an interest in the traffic, over a long time, as a HAR file or two captures compared | `da watch`, then `da net`, `da har`, `da net-diff` |
+| a question about the look or the DOM | `da shot`, `da eval` |
+
+When you do not know where to look, a recording usually leads to the rest:
 
 1. Record the action in one Bash call. Join with `;`, not `&&`: `stop` must run when a step fails. No `sleep`: `stop` waits for the requests that are still running.
 
@@ -76,12 +79,12 @@ For a problem on a page, a question about a site, reverse engineering, and befor
 2. Read it from the failure (or the request you look for) upwards, then `da req 12 12`. No request after the click: the handler stopped before it, see the console lines or `da trace --event`.
 3. Go on to the code from the place after `←`: `da source 12 app.js --grep addToCart`, then `da trace --at` that place for the values. Do not guess a value from minified code that a trace can show.
 4. Check the finding before you report it: send the request again from the page with `da eval --main` for a harmless one, or record once more after a fix.
-5. ALWAYS `da unwatch <tab>` when done: `stop` leaves the watch on for `da req`, and while attached the user sees a yellow "debugging" infobar.
+5. ALWAYS `da unwatch <tab>` when done with `da record` or `da watch`: `record stop` leaves the watch on for `da req`, and while attached the user sees a yellow "debugging" infobar.
 
 Who acts:
 
 - You, with `da click` / `type` / `key`, in a tab of your own (`da open <same url>`). `--reload` throws away what the user has typed or opened: in their tab leave it out.
-- The user, when it needs them (login, captcha, their own data), when you could not reproduce it, or when the action has an effect outside the page: paying, ordering, sending, posting, deleting. This is their real account, so never do those yourself to see what happens. Start the recording first, then ask in one sentence for the action and a word when it is done ("Kaydı başlattım: sepete bir kez ekle, bitince yaz"), and run `da record stop` when they answer. If they are about to type a password, add that typed text is left out, except where the site puts it in a URL, a request or a message.
+- The user, when it needs them (login, captcha, their own data), when you could not reproduce it, or when the action has an effect outside the page: paying, ordering, sending, posting, deleting. This is their real account, so never do those yourself to see what happens. Start the recording first (it waits for them, up to 15 minutes), then ask in one sentence for the action and a word when it is done ("Kaydı başlattım: sepete bir kez ekle, bitince yaz"), and run `da record stop` when they answer. If they are about to type a password, add that typed text is left out, except where the site puts it in a URL, a request or a message.
 
 Limits: it follows the tab over page loads and other sites, for 15 minutes; a `new tab` line gives the id of a tab the page opened (on Chrome only when the recorded one is in front), which is not recorded itself. A `note:` line says what is missing (Cancel on the yellow bar, tab closed): never read that as "nothing happened". On Chrome requests and console of cross-site iframes are missing.
 
@@ -90,9 +93,9 @@ Limits: it follows the tab over page loads and other sites, for 15 minutes; a `n
 `coverage` says which functions ran, `trace` says with what values and who called them. Start, act and stop in one Bash call:
 
 ```sh
-da trace start <tab> --xhr '/api/cart' && da click <tab> '#add' && sleep 1 && da trace stop <tab>          # who builds this request, with which variables
-da trace start <tab> --event click && da click <tab> '#add' && da trace stop <tab>                          # which listeners handle it
-da trace start <tab> --at 'app.js:1:48213' 'userId, payload' && da click <tab> '#add' && da trace stop <tab>  # the values there, each time it runs
+da trace start <tab> --xhr '/api/cart'; da click <tab> '#add'; sleep 1; da trace stop <tab>          # who builds this request, with which variables
+da trace start <tab> --event click; da click <tab> '#add'; da trace stop <tab>                          # which listeners handle it
+da trace start <tab> --at 'app.js:1:48213' 'userId, payload'; da click <tab> '#add'; da trace stop <tab>  # the values there, each time it runs
 ```
 
 - Copy the place for `--at` as `net`, `req`, `coverage` or another trace prints it (`url:line:column`; a part of the URL that matches one script is enough). It moves to the next place the browser can stop at; the answer to `start` says where. Usual path: `--xhr` first, then `--at` a frame of its chain with the names you saw in the source.
