@@ -291,7 +291,7 @@ export default defineBackground(() => {
     if (req.op === 'record' && req.action === 'stop') {
       // by id also when the tab is closed by now; on Zen/Firefox the host adds the requests and the console
       const id = typeof req.tab === 'number' && hasRecord(req.tab) ? req.tab : (await resolveTab(req.tab)).id!;
-      return import.meta.env.FIREFOX ? stopEvents(id) : limitOpResult(stopRecord(id, req.raw));
+      return import.meta.env.FIREFOX ? stopEvents(id) : limitOpResult(await stopRecord(id, req.raw));
     }
     const tab = await resolveTab(req.tab);
     if (req.op === 'record') return import.meta.env.FIREFOX ? startEvents(tab) : startRecord(req, tab);

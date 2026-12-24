@@ -26,8 +26,9 @@ export async function recordScenario(name: string, da: (...a: string[]) => Promi
     const send = (code: number, type: string, body: string) => (s.writeHead(code, { 'content-type': type }), s.end(body));
     q.resume();
     if (u === '/api/cart') return send(500, 'application/json', '{"error":"no stock"}');
+    if (u === '/api/slow') return void setTimeout(() => send(200, 'application/json', '{}'), 1200);
     if (u === '/frame') return send(200, 'text/html', '<!doctype html><body style="margin:0"><button id="deep" style="width:200px;height:80px">Deep</button>');
-    if (u === '/second') return send(200, 'text/html', '<!doctype html><title>Second</title><button id="b2">Go</button><script>document.getElementById("b2").onclick = () => { console.log("second-log"); open("/popup"); }</script>');
+    if (u === '/second') return send(200, 'text/html', '<!doctype html><title>Second</title><button id="b2">Go</button><script>document.getElementById("b2").onclick = () => { open("/popup"); setTimeout(async () => { await fetch("/api/slow"); console.log("second-log"); }, 200); }</script>');
     if (u === '/popup') return send(200, 'text/html', '<!doctype html><title>Popup</title>');
     if (u === '/rec' || u === '/details') return send(200, 'text/html', PAGE(`http://localhost:${port}`)); // another site than 127.0.0.1
     send(404, 'text/plain', 'no');
@@ -65,9 +66,7 @@ export async function recordScenario(name: string, da: (...a: string[]) => Promi
       await da('wait', T, '#b2');
       await front('/second'); // Chrome tells who opened a tab only for a tab in front, as a person's is
       await da('click', T, '#b2');
-      await until('the log of the second page', async () => (await da('console', T)).includes('second-log'));
-      await sleep(500);
-      const out = await da('record', 'stop', T);
+      const out = await da('record', 'stop', T); // at once: it waits for what the click started
       console.log(out.split('\n').map((l) => `     ${l.slice(0, 230)}`).join('\n'));
       hasNot(out, /S3CR3T/, /typed-in-editor/, /diary/i, /lovelace/i, /hunter2/, /^note:/m);
       const rows = out.split('\n');
@@ -83,7 +82,7 @@ export async function recordScenario(name: string, da: (...a: string[]) => Promi
         if (i < 0) throw new Error(`missing (or out of order) ${re} in:\n${out}`);
         at = i + 1;
       }
-      has(out, / console {2}log {2}second-log/, / new tab {2}id \d+/);
+      has(out, / request {2}#\d+ {2}GET {2}200 {2}1\d\d\d ms .*\/api\/slow/, / console {2}log {2}second-log/, /^next: "da req \d+ <n>"/m, / new tab {2}id \d+/);
       if (rows.filter((r) => / click {2}/.test(r) && /#host/.test(r)).length !== 1) throw new Error(`a click made by a script is recorded:\n${out}`);
       if (rows.filter((r) => / (page|address) {2}\S+\/second/.test(r)).length !== 1) throw new Error(`a page load is listed twice:\n${out}`);
       const n = /#(\d+) {2}POST/.exec(out)![1]!;

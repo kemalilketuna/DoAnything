@@ -1,4 +1,4 @@
-import { formatRecord, type Logs, type Recorded } from '../shared/record.ts';
+import { formatRecord, settle, STARTED, type Logs, type Recorded } from '../shared/record.ts';
 import type { ExtensionRequest } from '../shared/protocol.ts';
 import type { Ask, Gecko, Located } from './session.ts';
 import { handleWatch } from './watch.ts';
@@ -20,10 +20,13 @@ export function createRecorder(g: Gecko, ask: Ask) {
       held.set(loc.tabId, { net: s.net, con: s.con });
       if (held.size > KEPT) held.delete(held.keys().next().value!);
       if (req.reload) await handleWatch(g, { id: 0, op: 'watch', tab: loc.tabId, reload: true }, loc);
-      return 'recording';
+      return STARTED(loc.tabId);
     },
     // Not through `locate`: the tab may be closed by now.
     async stop(req: Extract<Req, { action: 'stop' }>): Promise<string> {
+      // named by URL text, the tab is known only from the answer: the recording started last is the likely one
+      const live = typeof req.tab === 'number' ? held.get(req.tab) : [...held.values()].at(-1);
+      if (live && [...g.tabs.values()].some((s) => s.net === live.net)) await settle(live);
       const r = await ask<Recorded>({ op: 'record', tab: req.tab, action: 'stop' });
       const logs = held.get(r.tabId);
       held.delete(r.tabId);

@@ -1,6 +1,6 @@
 ---
 name: doanything
-description: Change how a website looks or behaves in the user's own Chrome by writing a persistent userscript, and understand what a site does (network requests, API calls, event listeners, page code). Use when the user wants to hide or close a popup/modal/banner, change a font or style, auto-click something, remove elements, or tweak any page on a specific site ("on site X I want Y", "bu sayfada", "şu sitede", "popup çıkmasın", "fontu değiştir", "şu reklamı kaldır", "otomatik tıkla"); or to change or fix a userscript, including one kept in a repo (an example script's lib files); or to observe a site ("hangi istek gidiyor", "network'e bak", "HAR", "bu buton ne yapıyor", "event listener", "which API does this call").
+description: Work on live websites in the user's own browser - change how a site looks or behaves with a persistent userscript, find out why something on a page is broken, and reverse engineer what a site does (requests, API calls, the code behind a button, how a value or signature is made). Use it whenever the task is about a page, without being told to record or inspect - hide a popup/banner, change a font, auto-click, remove elements ("bu sayfada", "şu sitede", "popup çıkmasın", "şu reklamı kaldır", "otomatik tıkla"); a problem on a page, also in the user's own web app ("buton çalışmıyor", "hata veriyor", "neden yüklenmiyor", "it breaks when I..."); how a site works ("reverse engineer", "API'sini çıkar", "hangi istek gidiyor", "bu buton ne yapıyor", "network'e bak", "HAR", "event listener"); or to change or fix a userscript, including one kept in a repo.
 ---
 
 # DoAnything
@@ -25,7 +25,7 @@ If `command -v da` finds nothing, DoAnything is not installed yet: follow https:
 Never use the site's public or official API (developer REST API, API keys, OAuth apps): that is not what the page does, and it skips the point of reading its frontend. Analyze the frontend and do what it does:
 
 - Data: from what the frontend already has: the DOM, app state in memory (`da eval --main`: `__NEXT_DATA__`, Apollo/Relay/Redux stores, framework props), responses it already fetched (hook them as in the recipe below).
-- Actions: imitate the request or event the UI sends, not the click. Find it in the page's traffic or code (`da watch` + `da net`/`da req`, `da listeners`, `da source --grep`), then send it the same way: same endpoint, cookies, headers and body, with changing values (versions, tokens, ids) read from the page at run time, never made up.
+- Actions: imitate the request or event the UI sends, not the click. Find it as in "Find out what happens" (`da record` the click, then `da req` and `da trace`), then send it the same way: same endpoint, cookies, headers and body, with changing values (versions, tokens, ids) read from the page at run time, never made up.
 
 ## Browser first, repo last
 
@@ -40,44 +40,50 @@ DoAnything exists to put custom JS straight into the user's browser, so the runn
 - page: `da tabs | open <url> | close <tab> | eval <tab> <js> | shot <tab> <out.png> | inspect <tab> | ax <tab> [selector]`
 - device view: `da device <tab> phone|tablet|both|off`: see the tab as a phone (390 px) or tablet (768 px), portrait; see "Phone and tablet view"
 - network: `da watch <tab> [--reload] | unwatch <tab> | net <tab> [--all] [--grep re] [--json] [--raw] | req <tab> <n> [--raw] | har <tab> <out.har> [--raw] | console <tab> [--clear] [--raw] | net-diff <a.json> <b.json>`
-- what happened, in order: `da record start <tab> [--reload] | record stop <tab> [--raw]`; see "Record" below
+- what happened, in order: `da record start <tab> [--reload] | record stop <tab> [--raw]`: what is done on the page, its requests and its console by time; see "Find out what happens"
 - code: `da listeners <tab> <selector> [--ancestors] | sources <tab> | source <tab> <id|url> [--grep re] [--lines a:b] | coverage start|stop <tab> | trace start <tab> --at <script>:<line>:<col> '<expr>, …' | trace start <tab> --xhr <url part> | trace start <tab> --event <type> | trace stop <tab> [--raw]`
 - actions (trusted input): `da click <tab> <selector> | type <tab> <selector> <text|-> | key <tab> <key> | nav <tab> <url> | wait <tab> <selector> [ms]`
 - scripts: `da ls | cat <id> | write <id> <file|-> | enable|disable|rm <id> | review <id> safe|caution|risky <note>`
 - versions: `da version <id> | version <id> new <file|-> [note] --by <you> | version <id> use <n>`. Only when the user asks for a new version of a script ("v2", "yeni versiyon", "keep the old one"): `new` keeps the current code as version 1 and runs the new one; the note is one short line saying what this version does differently, shown in the manager's version picker. `--by` is your own name as the user knows you (`--by Claude`, `--by Codex`), shown beside it. Otherwise `da write` as usual: it edits the version that runs. `use` switches back.
 - sync: `da sync | sync status | sync setup <url>` (token on stdin; the user does setup). A script `<id>-conflict` is a disabled copy of a local edit that lost a sync conflict: tell the user, never delete or merge it yourself; they decide which to keep. Pulled scripts that are new, widen scope or whose code changed land disabled and are listed by `da sync status`: never `da enable` one yourself, the user reviews it first.
 
-## Investigate loop
+## Find out what happens
 
-1. `da watch <tab> --reload` (or without `--reload` to capture only what follows).
-2. Perform the action yourself with `da click` / `type` / `key`. Ask the user only when it truly needs them (login, captcha, payment).
-3. `da net <tab> --grep <re>` then `da req <tab> <n>` for the interesting call.
-4. Find the code: `da listeners`, `da coverage start|stop`, `da source <tab> <id> --grep <re>`. Coverage (lazy scripts included) uses breakpoints and slows each function's first 20 calls: start it right before the action, stop it right after. Counts stop at 20 (`20+`); cross-site iframes are not covered (on Zen/Firefox also iframes added after start).
-5. Read the values instead of guessing them from the code: `da trace` (see "Trace" below).
-6. Write the script the way the frontend does it (see "Do it the way the site's own frontend does"); verify it.
-7. ALWAYS `da unwatch <tab>` when done: while attached the user sees a yellow "debugging" infobar.
+For a problem on a page, a question about a site, reverse engineering, and before any script that imitates a request. The user brings the problem; choosing and running these commands is your job. Do not offer to record or ask whether to: start with `da record`, unless a line below fits better.
 
-### Record
+| To know | Use |
+|---|---|
+| why something breaks, or what an action does: always the first step | `da record` |
+| what a request sent and got back | `da req <tab> <n>` |
+| the values in running code, how a token or signature is made, who builds a request | `da trace` |
+| which code handles a click | the `←` of the request in the recording; without a request `da trace start <tab> --event click`, `da listeners`, `da coverage` |
+| what that code says | `da source <tab> <url> --grep <re>` |
+| traffic over a long time, a HAR file, two captures compared | `da watch`, then `da net`, `da har`, `da net-diff` |
+| only how it looks or what is in the DOM | `da shot`, `da eval`: no recording |
 
-For "it breaks when I do this": one list by time of what is done on the page, its requests and its console.
+1. Record the action in one Bash call. Join with `;`, not `&&`: `stop` must run when a step fails. No `sleep`: `stop` waits for the requests that are still running.
 
-```sh
-da record start <tab> --reload     # --reload also records the page load; without it the page keeps its state
-# the user reproduces the problem and tells you when done, or you do it with da click / type / key
-da record stop <tab>
-```
+   ```sh
+   da record start 12 --reload; da wait 12 '#add'; da click 12 '#add'; da record stop 12
+   ```
 
-```
-+  2.10  click  button#add  "Add to cart"
-+  2.11  request  #12  POST  500  120 ms  https://…/api/cart  ← addToCart https://…/app.js:1:4821
-+  2.24  console  error  Uncaught TypeError: Cannot read properties of undefined (reading 'id')  (https://…/app.js:1)
-```
+   ```
+   +  2.10  click  button#add  "Add to cart"
+   +  2.11  request  #12  POST  500  120 ms  https://…/api/cart  ← addToCart https://…/app.js:1:4821
+   +  2.24  console  error  Uncaught TypeError: Cannot read properties of undefined (reading 'id')  (https://…/app.js:1)
+   ```
 
-- Ask the user to reproduce it once and to write when they are done. Tell them that clicks, the names of fields and keys such as Enter are recorded and the text they type is not, but that a site can put it in an address, a request or a console message itself (a search does), where it shows: no real passwords or private data if it can be avoided.
-- Read it from the failure upwards: the error, the request before it, the click before that. Then `da req <tab> <n>` for a request, `da trace` at a place of its chain.
-- It goes on over page loads and other sites in the same tab. A tab the page opens is listed with its id (`new tab`; on Chrome only when the recorded tab is in front) and is not recorded itself.
-- It lasts 15 minutes at most. If the capture ends earlier (Cancel on the yellow bar, tab closed) `stop` still prints what there is, with a `note:` that says what is missing: tell the user, do not read it as "nothing happened".
-- `stop` leaves the watch on so the request numbers work in `da req`: `da unwatch <tab>` when done.
+2. Read it from the failure (or the request you look for) upwards, then `da req 12 12`. No request after the click: the handler stopped before it, see the console lines or `da trace --event`.
+3. Go on to the code from the place after `←`: `da source 12 app.js --grep addToCart`, then `da trace --at` that place for the values. Do not guess a value from minified code that a trace can show.
+4. Check the finding before you report it: send the request again from the page with `da eval --main` for a harmless one, or record once more after a fix.
+5. ALWAYS `da unwatch <tab>` when done: `stop` leaves the watch on for `da req`, and while attached the user sees a yellow "debugging" infobar.
+
+Who acts:
+
+- You, with `da click` / `type` / `key`, in a tab of your own (`da open <same url>`). `--reload` throws away what the user has typed or opened: in their tab leave it out.
+- The user, when it needs them (login, captcha, their own data), when you could not reproduce it, or when the action has an effect outside the page: paying, ordering, sending, posting, deleting. This is their real account, so never do those yourself to see what happens. Start the recording first, then ask in one sentence for the action and a word when it is done ("Kaydı başlattım: sepete bir kez ekle, bitince yaz"), and run `da record stop` when they answer. If they are about to type a password, add that typed text is left out, except where the site puts it in a URL, a request or a message.
+
+Limits: it follows the tab over page loads and other sites, for 15 minutes; a `new tab` line gives the id of a tab the page opened (on Chrome only when the recorded one is in front), which is not recorded itself. A `note:` line says what is missing (Cancel on the yellow bar, tab closed): never read that as "nothing happened". On Chrome requests and console of cross-site iframes are missing.
 
 ### Trace
 
@@ -92,6 +98,7 @@ da trace start <tab> --at 'app.js:1:48213' 'userId, payload' && da click <tab> '
 - Copy the place for `--at` as `net`, `req`, `coverage` or another trace prints it (`url:line:column`; a part of the URL that matches one script is enough). It moves to the next place the browser can stop at; the answer to `start` says where. Usual path: `--xhr` first, then `--at` a frame of its chain with the names you saw in the source.
 - An expression sees that function's variables, `this` and `arguments`. It runs inside the page: only read (`payload.id`, `{ id, n: list.length }`), never assign or call something that changes state.
 - `--at` never pauses the page. `--xhr` and `--event` show the local variables; on Chrome the page stands still a few ms for each record. A trace stops recording after 100 records and ends after 15 minutes.
+- `coverage` (lazy scripts included) slows each function's first 20 calls and stops counting there (`20+`): start it right before the action, stop it right after.
 - One of `coverage` or `trace` per tab at a time; on Chrome `source`, `sources` and `listeners` also wait for `stop`.
 - Not covered: workers and cross-site iframes. A navigation loses the records so far (on Chrome `--at` goes on in the new page, on Zen/Firefox start again).
 - Values under secret names (`token`, `password`, `sig`...) are masked; `--raw` on `stop` shows them, only when the value itself is needed.

@@ -16,7 +16,7 @@ function setup() {
 
 test('start: the page events first, then the reload; stop adds the requests of the watch', async () => {
   const x = setup();
-  assert.equal(await x.r.start({ id: 1, op: 'record', tab: 'a', action: 'start', reload: true }, loc), 'recording');
+  assert.equal(await x.r.start({ id: 1, op: 'record', tab: 'a', action: 'start', reload: true }, loc), 'recording tab 3: act now (da click, type, key), or let the user do it, then "da record stop 3"');
   assert.deepEqual([x.asked, x.reloads], [[{ op: 'record', tab: 3, action: 'start' }], ['reloadDescriptor']]);
   const out = await x.r.stop({ id: 2, op: 'record', tab: 3, action: 'stop' });
   assert.match(out, /request {2}#1 {2}POST {2}500/);

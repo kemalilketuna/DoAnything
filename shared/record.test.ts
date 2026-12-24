@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addEvent, EVENTS_MAX, formatRecord, validEvent, type Logs, type PageEvent, type Recorded } from './record.ts';
+import { addEvent, EVENTS_MAX, formatRecord, settle, validEvent, type Logs, type PageEvent, type Recorded } from './record.ts';
 
 const rec = (): Recorded => ({ tabId: 5, startedAt: 1000, url: 'https://a.com/', events: [], dropped: 0, notes: [] });
 const add = (r: Recorded, ...es: (Partial<PageEvent> & { t: number; kind: PageEvent['kind'] })[]) => { for (const e of es) addEvent(r, { ...e }); return r.events; };
 const logs = (net: any[] = [], con: any[] = []): Logs => ({ net: { entries: () => net }, con: { entries: () => con } });
-const rows = (r: Recorded, l = logs(), raw = false) => formatRecord(r, l, 3000, raw).split('\n').slice(3);
+const rows = (r: Recorded, l = logs(), raw = false) => formatRecord(r, l, 3000, raw).split('\n\nnext: ')[0]!.split('\n').slice(3);
 
 test('an event from the page is data: junk is refused, text cut and put on one line', () => {
   for (const bad of [null, 1, {}, { kind: 'x', t: 1 }, { kind: 'click' }, { kind: 'click', t: Infinity }]) assert.equal(validEvent(bad), undefined);
@@ -26,6 +26,17 @@ test('a page load is one line whichever of the browser and the page tells it fir
   assert.deepEqual(kinds(add(rec(), { t: 2000, kind: 'address', url: '/b' }, { t: 2001, kind: 'address', url: '/c' }, { t: 2002, kind: 'address', url: '/b' })), ['address /b', 'address /c', 'address /b']);
   assert.deepEqual(add(rec(), { t: 900, kind: 'page', url: '/' }, { t: 1100, kind: 'address', url: 'https://a.com/' }), []);
   assert.equal(add(rec(), { t: 2000, kind: 'submit' }, { t: 1995, kind: 'page', url: '/b' })[1]!.t, 2000); // not before what led to it
+});
+
+test('stop waits for the answer of a request that is still running, not for a socket or an old one', async () => {
+  const s = Date.now() / 1000, took = async (list: any[], ms = 600) => { const t = Date.now(); await settle(logs(list), ms, 60); return Date.now() - t; };
+  const running = net(1, s, { end: undefined });
+  setTimeout(() => Object.assign(running, { end: 1.2 }), 200);
+  const waited = await took([running]);
+  assert.ok(waited >= 200 && waited < 500, String(waited));
+  assert.ok(await took([net(1, s - 60, { end: undefined }), net(2, s, { end: undefined, type: 'WebSocket' })]) < 300);
+  assert.ok(await took([]) >= 60); // a request the click sends a moment later
+  assert.ok(await took([net(1, s, { end: undefined })], 300) < 500); // one that never ends
 });
 
 test('events of one page keep the order they came in when their rounded times disagree', () => {

@@ -1,4 +1,4 @@
-import { formatRecord, type Logs } from '../../shared/record.ts';
+import { formatRecord, settle, STARTED, type Logs } from '../../shared/record.ts';
 import type { ExtensionRequest } from '../../shared/protocol.ts';
 import { ended, handleCdp, keepFailedBodies, logsOf } from './cdp.ts';
 import { dropEvents, startEvents, stopEvents } from './recorder.ts';
@@ -16,12 +16,13 @@ export async function startRecord(req: Extract<Req, { action: 'start' }>, tab: c
   held.get(tabId)?.off();
   held.set(tabId, { ...logs, off: keepFailedBodies(tabId) });
   if (req.reload) await handleCdp({ id: 0, op: 'watch', tab: tabId, reload: true }, tabId);
-  return 'recording';
+  return STARTED(tabId);
 }
 
-export function stopRecord(tabId: number, raw?: boolean): string {
-  const r = stopEvents(tabId);
+export async function stopRecord(tabId: number, raw?: boolean): Promise<string> {
   const logs = held.get(tabId);
+  if (logs && logsOf(tabId)?.net === logs.net) await settle(logs);
+  const r = stopEvents(tabId);
   held.delete(tabId);
   logs?.off();
   if (logs && logsOf(tabId)?.net !== logs.net) r.notes.push(`requests and console end before stop: ${ended.has(tabId) ? `cut off at ${ended.get(tabId)}` : 'the watch ended (unwatch, or the tab was closed)'}; "da req" cannot show these requests`);

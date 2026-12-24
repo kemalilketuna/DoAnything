@@ -19,6 +19,8 @@ export type PageEvent = {
 export type Recorded = { tabId: number; startedAt: number; url: string; events: PageEvent[]; dropped: number; notes: string[] };
 export type Logs = { net: { entries(): NetEntry[] }; con: { entries(): ConsoleEntry[] } };
 
+export const STARTED = (tabId: number) => `recording tab ${tabId}: act now (da click, type, key), or let the user do it, then "da record stop ${tabId}"`;
+
 const text = (v: unknown, max: number) => (typeof v === 'string' && v.trim() ? v.replace(/\s+/g, ' ').trim().slice(0, max) : undefined);
 
 // An event as the page's content script sent it: a page can take over its renderer, so it is data to check.
@@ -80,6 +82,23 @@ function consoleLines(e: ConsoleEntry, raw: boolean): string {
   return `console  ${e.level}  ${short(redactText(e.text, raw))}${at}${formatStack(e.stack, STACK_SHOWN, raw).map((l) => `\n${l}`).join('')}`;
 }
 
+// `stop` right after the action must not miss its answer: waits until what started lately has ended and nothing new has come for
+// a moment. A socket, a stream or a long poll never ends, so the wait has an end too.
+const QUIET_MS = 500, SETTLE_MS = 5000;
+export async function settle(r: Pick<Logs, 'net' | 'con'>, ms = SETTLE_MS, quiet = QUIET_MS): Promise<void> {
+  const open = (e: NetEntry) => e.end === undefined && !e.error && e.type !== 'WebSocket' && e.type !== 'EventSource';
+  const from = Date.now();
+  for (; Date.now() < from + ms; await new Promise((ok) => setTimeout(ok, 50))) {
+    const now = Date.now();
+    if (now - from < quiet) continue; // a handler may send its request a little later (typing is often waited out)
+    const age = (t?: number) => now - (t ?? 0);
+    const net = r.net.entries().slice(-50);
+    if (net.some((e) => open(e) && age((e.wallTime ?? 0) * 1000) < ms)) continue;
+    if (net.some((e) => age(((e.wallTime ?? 0) + (e.end ? e.end - e.start : 0)) * 1000) < quiet) || age(r.con.entries().at(-1)?.t) < quiet) continue;
+    return;
+  }
+}
+
 export function formatRecord(r: Recorded, logs: Logs, now: number, raw = false): string {
   let t = r.startedAt;
   // an entry without a time of its own (a socket that never opened) stands after the one before it
@@ -99,5 +118,6 @@ export function formatRecord(r: Recorded, logs: Logs, now: number, raw = false):
     ...r.notes.map((n) => `note: ${n}`),
     '',
     ...(rows.length ? rows.map((x) => `+${((x.t - r.startedAt) / 1000).toFixed(2).padStart(6)}  ${inRow(x.s)}`) : ['(nothing happened between start and stop)']),
+    ...(shown.length ? ['', `next: "da req ${r.tabId} <n>" shows a request in full, "da trace start ${r.tabId} --at <url:line:column> '<names>'" the values at a place after ←; "da unwatch ${r.tabId}" when done`] : []),
   ].join('\n');
 }
