@@ -1,6 +1,7 @@
 // `da record`: tells the background what a person does on this page. Registered only while a recording runs (lib/recorder.ts), in every
 // frame; the page can neither see it nor send events through it. A tab that is not recorded gets `false` and the listeners go.
 // Never sends what was typed: no value, no length, no plain key.
+import { redactText } from '../../shared/consolelog.ts';
 import type { PageEvent } from '../../shared/record.ts';
 
 type Send = Omit<PageEvent, 't' | 'frame'> & { t?: number };
@@ -19,7 +20,7 @@ function selector(el: Element): string {
   let path = '';
   for (let n: Element | null = el, depth = 0; n && depth < 6; n = n.parentElement, depth++) {
     const tag = CSS.escape(n.localName), tail = path && ` > ${path}`;
-    const named = [n.id && `#${CSS.escape(n.id)}`, ...['data-testid', 'name', 'aria-label'].map((a) => { const v = n!.getAttribute(a); return v && v.length <= 60 && `[${a}="${CSS.escape(v)}"]`; })].find((x) => x && only(tag + x));
+    const named = [n.id && redactText(n.id) === n.id && `#${CSS.escape(n.id)}`, ...['data-testid', 'name', 'aria-label'].map((a) => { const v = n!.getAttribute(a); return v && v.length <= 60 && redactText(v) === v && `[${a}="${CSS.escape(v)}"]`; })].find((x) => x && only(tag + x));
     const alike = named || !n.parentElement ? [] : [...n.parentElement.children].filter((c) => c.localName === n!.localName);
     path = tag + (named || (alike.length > 1 ? `:nth-of-type(${alike.indexOf(n) + 1})` : '')) + tail;
     if (only(path)) break;
@@ -27,7 +28,8 @@ function selector(el: Element): string {
   return root instanceof ShadowRoot ? `${selector(root.host)} >> ${path}` : path;
 }
 
-// The name a person sees on the control. Text that somebody may have typed is never read.
+// The name a person sees on the control. Text that somebody may have typed is never read: only a control's own text is, because
+// editors such as Monaco show what is typed in plain elements beside a hidden textarea.
 function label(el: Element): string | undefined {
   const aria = el.getAttribute('aria-label');
   if (aria) return aria;
@@ -36,7 +38,8 @@ function label(el: Element): string | undefined {
     const l = el.labels?.[0];
     return (l && !l.querySelector('select,textarea') ? l.textContent : null) || el.getAttribute('placeholder') || undefined;
   }
-  const own = (el instanceof HTMLElement && el.isContentEditable) || el.querySelector('textarea,select,[contenteditable]') ? null : el.textContent;
+  const typed = !el.matches(CONTROL) || (el instanceof HTMLElement && el.isContentEditable) || el.closest('[role=textbox]') || el.querySelector('input,textarea,select,[contenteditable],[role=textbox]:not(:empty)');
+  const own = typed && !(el instanceof HTMLLabelElement && !el.querySelector('textarea,select,[contenteditable],[role=textbox]')) ? null : el.textContent;
   return (own && own.length <= 200 ? own : null) || el.getAttribute('title') || el.querySelector('img[alt]')?.getAttribute('alt') || undefined;
 }
 

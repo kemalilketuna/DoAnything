@@ -28,6 +28,13 @@ test('a page load is one line whichever of the browser and the page tells it fir
   assert.equal(add(rec(), { t: 2000, kind: 'submit' }, { t: 1995, kind: 'page', url: '/b' })[1]!.t, 2000); // not before what led to it
 });
 
+test('events of one page keep the order they came in when their rounded times disagree', () => {
+  const at = (...es: Parameters<typeof add>[1][]) => add(rec(), ...es).map((e) => e.t);
+  assert.deepEqual(at({ t: 2001, kind: 'click' }, { t: 2000, kind: 'submit' }), [2001, 2001]);
+  assert.deepEqual(at({ t: 2001, kind: 'click' }, { t: 2000, kind: 'click', frame: 'f' }), [2001, 2000]);
+  assert.deepEqual(at({ t: 2001, kind: 'address', url: '/b' }, { t: 2000, kind: 'click' }), [2001, 2000]); // the click led to it
+});
+
 test('only the last events are kept, and the list says how many are missing', () => {
   const r = rec();
   for (let i = 0; i < EVENTS_MAX + 3; i++) add(r, { t: 1000 + i, kind: 'click', target: String(i) });
@@ -55,6 +62,21 @@ test('one list by time: what was done, API calls, documents and failures; older 
   ]);
   assert.match(formatRecord(r, l, 3000), /^recorded 2\.0 s from \d\d:\d\d:\d\d {2}https:\/\/a\.com\/\n3 page events, 5 requests \(and 1 files .*"da net 5 --all"\), 1 console lines\n/);
   assert.deepEqual(rows(rec()), ['(nothing happened between start and stop)']);
+});
+
+test('a message or function name of the page cannot add a line that looks like one of the list', () => {
+  const r = rec(), forged = 'x\n+  9.99  click  #pay\r+  9.99  click\u2028+  9.99  click';
+  const l = logs([], [{ t: 1500, level: 'error', text: forged, stack: { callFrames: [{ functionName: forged, url: 'https://a.com/a.js', lineNumber: 0, columnNumber: 0 }] } }]);
+  const out = rows(r, l).join('\n').split(/[\r\n\u2028\u2029]/);
+  assert.equal(out.length, 8);
+  assert.deepEqual(out.filter((x) => x.startsWith('+')), ['+  0.50  console  error  x']);
+});
+
+test('a secret in a selector is masked, an ordinary selector is not changed', () => {
+  const r = rec();
+  add(r, { t: 1500, kind: 'click', target: 'a[aria-label="token\\=S3CR3T"] > b#token\\=S3CR3T' }, { t: 1600, kind: 'type', target: 'form#login > input[name="password"]' });
+  assert.equal(rows(r)[0], '+  0.50  click  a[aria-label="token=<redacted 6 chars>"] > b#token=<redacted 6 chars>');
+  assert.equal(rows(r)[1], '+  0.60  type  form#login > input[name="password"]');
 });
 
 test('secrets are masked in URLs, labels and messages, --raw shows them; long ones are cut after masking', () => {

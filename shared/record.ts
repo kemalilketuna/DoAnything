@@ -33,10 +33,12 @@ export function validEvent(v: unknown, now = Date.now()): PageEvent | undefined 
   return out;
 }
 
+const JITTER_MS = 5; // the times of one page's events are rounded: the order they came in is the right one
 const SAME_MS = 2000; // typing in one field with shorter breaks is one line
 export function addEvent(r: Recorded, e: PageEvent): void {
   if (e.t < r.startedAt) return; // the page was there before the recording
   const last = r.events.at(-1);
+  if (last && last.frame === e.frame && last.kind !== 'address' && last.kind !== 'new tab' && last.t > e.t && last.t - e.t < JITTER_MS) e.t = last.t;
   if (last && (e.kind === 'type' || e.kind === 'key') && last.kind === e.kind && last.target === e.target && last.detail === e.detail && last.frame === e.frame && e.t - (last.until ?? last.t) < SAME_MS) {
     last.until = e.t;
     return;
@@ -53,13 +55,21 @@ export function addEvent(r: Recorded, e: PageEvent): void {
 const short = (s: string) => (s.length > TEXT_MAX ? `${s.slice(0, TEXT_MAX)}… (${s.length} chars)` : s);
 const clock = (t: number) => new Date(t).toTimeString().slice(0, 8);
 
+// The content script leaves such attributes out already; it runs in the page's process, so it is not relied on.
+const safeSelector = (s: string) => s.replace(/"((?:[^"\\]|\\.)*)"|#((?:[\w-]|\\.)+)/g, (all, attr?: string, id?: string) => {
+  const v = (attr ?? id)!.replace(/\\(.)/g, '$1'), safe = redactText(v);
+  return safe === v ? all : attr === undefined ? `#${safe}` : `"${safe}"`;
+});
+
 function eventLine(e: PageEvent, raw: boolean): string {
   return [
-    e.kind, e.detail, e.target, e.label && JSON.stringify(redactText(e.label, raw)), e.url && short(redactUrl(e.url, raw)),
+    e.kind, e.detail, e.target && (raw ? e.target : safeSelector(e.target)), e.label && JSON.stringify(redactText(e.label, raw)), e.url && short(redactUrl(e.url, raw)),
     e.until && e.until - e.t >= 100 ? `(for ${((e.until - e.t) / 1000).toFixed(1)} s)` : undefined,
     e.frame && `(in frame ${short(redactUrl(e.frame, raw))})`,
   ].filter(Boolean).join('  ');
 }
+// Messages and function names are the page's: what follows a line break is indented, so it cannot pass for a line of the list.
+const inRow = (s: string) => s.replace(/\s*[\r\n\u2028\u2029]+/g, '\n             ');
 const failed = (e: NetEntry) => !!e.error || (e.status ?? 0) >= 400;
 function requestLine(e: NetEntry, raw: boolean): string {
   const from = topFrame(e.initiator, raw), ms = durationMs(e);
@@ -67,7 +77,7 @@ function requestLine(e: NetEntry, raw: boolean): string {
 }
 function consoleLines(e: ConsoleEntry, raw: boolean): string {
   const at = e.url ? `  (${redactUrl(e.url, raw)}:${e.line})` : '';
-  return `console  ${e.level}  ${short(redactText(e.text, raw))}${at}${formatStack(e.stack, STACK_SHOWN, raw).map((l) => `\n             ${l}`).join('')}`;
+  return `console  ${e.level}  ${short(redactText(e.text, raw))}${at}${formatStack(e.stack, STACK_SHOWN, raw).map((l) => `\n${l}`).join('')}`;
 }
 
 export function formatRecord(r: Recorded, logs: Logs, now: number, raw = false): string {
@@ -88,6 +98,6 @@ export function formatRecord(r: Recorded, logs: Logs, now: number, raw = false):
     ...(r.dropped ? [`note: only the last ${EVENTS_MAX} page events were kept, ${r.dropped} older ones are missing`] : []),
     ...r.notes.map((n) => `note: ${n}`),
     '',
-    ...(rows.length ? rows.map((x) => `+${((x.t - r.startedAt) / 1000).toFixed(2).padStart(6)}  ${x.s}`) : ['(nothing happened between start and stop)']),
+    ...(rows.length ? rows.map((x) => `+${((x.t - r.startedAt) / 1000).toFixed(2).padStart(6)}  ${inRow(x.s)}`) : ['(nothing happened between start and stop)']),
   ].join('\n');
 }

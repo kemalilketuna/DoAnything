@@ -7,7 +7,8 @@ const PAGE = (other: string) => `<!doctype html><title>Rec</title><meta charset=
 <button id="add"><b>Add to</b> cart</button> <button id="route">Details</button> <button id="self">Self</button>
 <form id="f"><label for="who">Your name</label><input id="who"><input id="pw" type="password" placeholder="Password"><button>Send</button></form>
 <label><input type="checkbox" id="gift"> Gift</label>
-<div id="note" contenteditable>x</div><div id="host" style="display:inline-block"></div>
+<div id="note" contenteditable>x</div><div id="mona"><textarea style="width:1px;height:1px;opacity:0"></textarea><div id="line">typed-in-editor</div></div><button aria-label="token=S3CR3T">Key</button>
+<div id="host" style="display:inline-block"></div>
 <iframe id="fr" src="${other}/frame" style="width:200px;height:80px;border:0"></iframe><img src="/gone.png">
 <script>
 const $ = (id) => document.getElementById(id);
@@ -55,6 +56,8 @@ export async function recordScenario(name: string, da: (...a: string[]) => Promi
       await mouse(T, '#host'); // hits the button in its shadow root
       await da('click', T, '#gift');
       await mouse(T, '#fr'); // hits the button in the frame of the other site
+      await da('click', T, '#line');
+      await da('click', T, 'button[aria-label^=token]');
       await da('type', T, '#note', 'Dear-diary');
       await da('type', T, '#who', 'Ada-Lovelace');
       await da('type', T, '#pw', 'hunter2-pass');
@@ -66,14 +69,14 @@ export async function recordScenario(name: string, da: (...a: string[]) => Promi
       await sleep(500);
       const out = await da('record', 'stop', T);
       console.log(out.split('\n').map((l) => `     ${l.slice(0, 230)}`).join('\n'));
-      hasNot(out, /S3CR3T/, /diary/i, /lovelace/i, /hunter2/, /^note:/m);
+      hasNot(out, /S3CR3T/, /typed-in-editor/, /diary/i, /lovelace/i, /hunter2/, /^note:/m);
       const rows = out.split('\n');
       let at = 0; // each one after the one before it
       for (const re of [
         /^recorded \d+\.\d s from /, / page {2}http:\/\/127\.0\.0\.1:\d+\/rec$/, / request {2}#\d+ {2}GET {2}404 .*\/gone\.png/,
         / click {2}button#add {2}"Add to cart"/, / request {2}#\d+ {2}POST {2}500 {2}\d+ ms .*\/api\/cart\?token=<redacted[^>]*> {2}← addToCart \S+\/rec:\d+:\d+/, / console {2}error {2}cart failed 500 token=<redacted/, / console {2}error {2}Uncaught Error: boom-rec/,
         / click {2}button#route {2}"Details"/, / address {2}\S+\/details$/, / click {2}button#self {2}"Self"/, / click {2}div#host >> button#in {2}"Inside"/, / check {2}on {2}input#gift {2}"Gift"/,
-        / click {2}button#deep {2}"Deep" {2}\(in frame http:\/\/localhost:\d+\/frame\)/, / type {2}div#note/, / type {2}input#who {2}"Your name"/, / type {2}input#pw {2}"Password"/, / key {2}Enter {2}input#pw/, / click {2}by key {2}form#f > button {2}"Send"/, / submit {2}form#f/,
+        / click {2}button#deep {2}"Deep" {2}\(in frame http:\/\/localhost:\d+\/frame\)/, / click {2}div#line$/, / click {2}button:nth-of-type\(\d\) {2}"token=<redacted/, / type {2}div#note/, / type {2}input#who {2}"Your name"/, / type {2}input#pw {2}"Password"/, / key {2}Enter {2}input#pw/, / click {2}by key {2}form#f > button {2}"Send"/, / submit {2}form#f/,
         / page {2}http:\/\/localhost:\d+\/second\?token=<redacted/, / click {2}button#b2 {2}"Go"/,
       ]) {
         const i = rows.findIndex((r, i) => i >= at && re.test(r));
