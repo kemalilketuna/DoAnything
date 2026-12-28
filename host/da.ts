@@ -59,8 +59,6 @@ const HELP = `da - DoAnything CLI
   da start [zen|firefox|firefox-developer-edition|nightly] [--restart] [--install <xpi>] [--port n] [--bin path]
                                start the browser with remote control (needed for nav, shot... on Zen/Firefox); --port is for Windows only
   da start chrome [--restart]  start Chrome without the "started debugging this browser" bar (for every extension)
-  da start chrome --hidden     macOS: start a second Chrome with its own profile (log in there once) that never shows a window;
-                               drive it with --browser chrome-hidden, quit it from the Dock
   da ls                        list scripts: id<TAB>enabled|disabled<TAB>name
   da cat <id>                  print a script
   da write <id> <file|->       write a script (validated); - reads stdin
@@ -73,7 +71,7 @@ const HELP = `da - DoAnything CLI
   da sync setup <url>          configure the server in the browser (token read from stdin or prompted, never argv), then sync
   da sync status               last sync time/result/error and open <id>-conflict scripts
   da doctor [--home <dir>]     check every link (read-only): ✓/✗ per browser, with the fix command
-  --browser chrome|edge|brave|zen|firefox|chrome-hidden  (anywhere, or env DA_BROWSER) pick the browser when several are connected (a tab id finds its own); chrome-hidden is only used when named`;
+  --browser chrome|edge|brave|zen|firefox  (anywhere, or env DA_BROWSER) pick the browser when several are connected (a tab id finds its own)`;
 
 class Fail extends Error {}
 const fail = (m: string): never => {
@@ -92,8 +90,7 @@ const notConnected = (b?: string) => `DoAnything is not connected to ${b ?? 'a b
 // A tab id open in one browser only names the browser too: a second browser that connects must not break work under way.
 async function pickBrowser(want: endpoint.Browser | undefined, tab?: unknown): Promise<endpoint.Browser> {
   if (want) return (await alive(want)) ? want : fail(notConnected(want));
-  // The hidden Chrome runs beside the user's: it must not make their plain commands ambiguous, nor get them.
-  const up = (await Promise.all(endpoint.BROWSERS.filter((b) => b !== 'chrome-hidden').map(async (b) => ((await alive(b)) ? b : null)))).filter((b) => b !== null);
+  const up = (await Promise.all(endpoint.BROWSERS.map(async (b) => ((await alive(b)) ? b : null)))).filter((b) => b !== null);
   if (up.length > 1 && typeof tab === 'number') {
     const lists = await Promise.all(up.map((b) => call({ op: 'tabs' }, b).catch(() => null))) as ({ id: number }[] | null)[];
     const has = up.filter((_, i) => lists[i]?.some((t) => t.id === tab));
@@ -265,17 +262,14 @@ async function startBrowser(a: string[]): Promise<void> {
   let app: string | undefined;
   for (let i = 1; i < a.length; i++) {
     if (a[i] === '--restart') o.restart = '1';
-    else if (a[i] === '--hidden') o.hidden = '1';
     else if (['--install', '--port', '--bin', '--profile'].includes(a[i]!)) o[a[i]!.slice(2)] = a[++i] ?? fail(`${a[i - 1]} needs a value`);
     else if (!a[i]!.startsWith('--') && !app) app = a[i];
     else fail('usage: da start [app] [--restart] [--install <xpi>] [--port n] [--bin path]');
   }
   if (app === 'chrome') {
-    if (a.length > (o.restart || o.hidden ? 3 : 2)) fail('usage: da start chrome [--restart | --hidden]');
-    if (o.hidden) return (await import('./hidden.ts')).startHidden();
+    if (a.length > (o.restart ? 3 : 2)) fail('usage: da start chrome [--restart]');
     return (await import('./chrome.ts')).startChrome({ restart: !!o.restart });
   }
-  if (o.hidden) fail('--hidden is for chrome only: da start chrome --hidden');
   const port = o.port === undefined ? undefined : Number(o.port);
   if (port !== undefined && !(port > 0 && port < 65536)) fail('--port must be 1-65535');
   return (await import('../gecko/launch.ts')).start({ app, restart: !!o.restart, install: o.install, port, bin: o.bin, profile: o.profile });

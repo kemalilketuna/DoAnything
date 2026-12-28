@@ -24,13 +24,13 @@ const BROWSER = endpoint.browserOf(APP);
 const SOCK = endpoint.sockPath(BROWSER);
 
 // Gecko only: devtools ops run over the browser's DevTools server in this process; Chromium hosts never load the driver.
-const isChromium = BROWSER === 'chrome' || BROWSER === 'edge' || BROWSER === 'brave' || BROWSER === 'chrome-hidden';
+const isChromium = BROWSER === 'chrome' || BROWSER === 'edge' || BROWSER === 'brave';
 type Driver = ReturnType<typeof import('../gecko/driver.ts').createDriver>; // type only: the import stays lazy
 const relay = createRelay<net.Socket>({ send, reply, timeoutMs, isChromium, driver: () => driver });
 const driver: Promise<Driver | undefined> =
   isChromium
     ? Promise.resolve(undefined)
-    : import('../gecko/driver.ts').then((m) => m.createDriver({ app: APP as Exclude<typeof APP, 'chrome' | 'edge' | 'brave' | 'chrome-hidden'>, askExtension: relay.ask }));
+    : import('../gecko/driver.ts').then((m) => m.createDriver({ app: APP as Exclude<typeof APP, 'chrome' | 'edge' | 'brave'>, askExtension: relay.ask }));
 driver.catch((e) => log('driver failed', e));
 
 // ---- requests from the extension ----
@@ -124,7 +124,7 @@ server.once('listening', () => {
     store.chmodIfPosix(SOCK, 0o600);
     sockIno = fs.statSync(SOCK).ino;
   }
-  send({ op: 'ready', ...(BROWSER === 'chrome-hidden' ? { hidden: true } : {}) });
+  send({ op: 'ready' });
 });
 server.listen(SOCK);
 

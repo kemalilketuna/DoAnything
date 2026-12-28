@@ -8,7 +8,7 @@ import { REQUEST_TIMEOUT_MS } from '../shared/protocol.ts';
 import { POWERSHELL_EXE } from '../shared/winexe.ts';
 
 // How da reaches a host and trusts it: which browser a host serves, its socket or pipe, and the key it proves.
-export const BROWSERS = ['chrome', 'edge', 'brave', 'zen', 'firefox', 'chrome-hidden'] as const;
+export const BROWSERS = ['chrome', 'edge', 'brave', 'zen', 'firefox'] as const;
 export type Browser = (typeof BROWSERS)[number];
 // A secret in the private data dir: the host proves it holds it (proof) before da sends a request, so a socket or pipe
 // served by anyone else is refused. Linked into place, so a reader never sees a half-written key.
@@ -66,14 +66,13 @@ const winParentComm = () => {
   });
 };
 const defaultComm = (platform: NodeJS.Platform) => (platform === 'win32' ? winParentComm : posixParentComm);
-export type HostApp = App | 'chrome' | 'edge' | 'brave' | 'chrome-hidden';
+export type HostApp = App | 'chrome' | 'edge' | 'brave';
 // Which browser started this host. Chrome, Edge and Brave hosts get it from their launcher (DOANYTHING_BROWSER),
 // except where Brave shares Chrome's launcher (macOS, `chrome-or-brave`): there the parent process tells.
 // A gecko host takes DOANYTHING_GECKO_APP when the installer found a single Gecko app (Windows: no process spawn),
 // otherwise the parent process tells which app it is, and so its DevTools socket
 // (Firefox, Developer Edition and Nightly share the binary name, but on macOS the path names the .app).
 export function hostApp(env = process.env, comm?: () => string, platform: NodeJS.Platform = process.platform): HostApp {
-  if (env.DOANYTHING_HIDDEN) return 'chrome-hidden'; // set by its own launcher (hidden.ts)
   const b = env.DOANYTHING_BROWSER;
   if (b === 'edge' || b === 'brave') return b;
   if (b === 'chrome-or-brave') {
@@ -106,7 +105,7 @@ export function hostApp(env = process.env, comm?: () => string, platform: NodeJS
   }
 }
 // The socket per browser family: every Firefox flavour answers on the firefox socket.
-export const browserOf = (a: HostApp): Browser => (a === 'chrome' || a === 'edge' || a === 'brave' || a === 'zen' || a === 'chrome-hidden' ? a : 'firefox');
+export const browserOf = (a: HostApp): Browser => (a === 'chrome' || a === 'edge' || a === 'brave' || a === 'zen' ? a : 'firefox');
 export function hostBrowser(env = process.env, comm?: () => string, platform: NodeJS.Platform = process.platform): Browser {
   return browserOf(hostApp(env, comm, platform));
 }
