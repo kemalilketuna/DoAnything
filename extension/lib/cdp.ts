@@ -38,6 +38,25 @@ const forgetDevice = (tabId: number) => chrome.storage.session.remove(deviceKey(
 const sessions = new Map<number, CdpSession>(); // bounded by open tabs; entries removed on every detach
 const attaching = new Map<number, Promise<CdpSession>>();
 
+// The hidden Chrome only (host/hidden.ts): macOS draws none of its windows, so pages would be `hidden` and stand still. Focus
+// emulation makes them visible, focused and drawn; it lasts as long as the attach, so the debugger stays on every tab (no idle detach).
+export let keepVisible = false;
+export const attach = async (tabId: number): Promise<void> => void (await getSession(tabId));
+export function holdVisible(): void {
+  if (keepVisible) return;
+  keepVisible = true;
+  for (const s of sessions.values()) void s.send('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {});
+  const hold = (id?: number) => id !== undefined && void attach(id).catch(() => {}); // chrome:// pages refuse it
+  chrome.tabs.onCreated.addListener((t) => hold(t.id));
+  chrome.tabs.onUpdated.addListener((id, c) => c.status === 'loading' && hold(id)); // a tab that left a chrome:// page
+  void chrome.tabs.query({}).then((ts) => {
+    ts.forEach((t) => hold(t.id));
+    // It starts without a window (host/hidden.ts); an unfocused one does not bring the app up. This blank tab also stays when the
+    // others are closed: with its last window gone Chrome unloads the profile, and DoAnything with it.
+    if (!ts.length) void chrome.windows.create({ url: 'about:blank', focused: false });
+  });
+}
+
 function attachError(e: unknown): Error {
   const m = errMsg(e);
   if (/chrome:\/\/|chrome-extension:\/\/|Cannot access|devtools:\/\//i.test(m)) return new Error(`cannot inspect this page (chrome:// and extension pages are not debuggable): ${m}`);
@@ -77,14 +96,14 @@ async function touch(s: CdpSession): Promise<void> {
   const ms = await idleMs(s.watching || !!s.rec);
   if (sessions.get(s.tabId) !== s) return; // detached meanwhile
   clearTimeout(s.timer);
-  if (s.device && !s.watching && !s.rec) return;
+  if ((s.device || keepVisible) && !s.watching && !s.rec) return;
   s.timer = setTimeout(() => (cut(s.tabId, 'idle'), void release(s.tabId)), ms);
 }
 
-// Ends watching and a recording (unwatch, or their idle time). The debugger is detached unless device mode still needs it.
+// Ends watching and a recording (unwatch, or their idle time). The debugger is detached unless device mode or the hidden Chrome still needs it.
 async function release(tabId: number): Promise<void> {
   const s = sessions.get(tabId);
-  if (!s?.device) return detach(tabId);
+  if (!s || !(s.device || keepVisible)) return detach(tabId);
   clearTimeout(s.timer);
   const off = [...(s.watching ? ['Network', 'Runtime', 'Log'] : []), ...(s.rec ? ['Debugger'] : [])];
   s.watching = false;
@@ -140,9 +159,10 @@ async function getSession(tabId: number): Promise<CdpSession> {
       const s = make(tabId);
       // Read after the attach: a Cancel that woke the worker has cleared it by now. Applied before anyone gets the session.
       const device = await storedDevice(tabId);
-      if (device) {
+      if (device || keepVisible) {
         try {
-          await applyDevice(s, device);
+          if (keepVisible) await s.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+          if (device) await applyDevice(s, device);
         } catch (e) {
           await forgetDevice(tabId);
           await chrome.debugger.detach({ tabId }).catch(() => {});
@@ -212,11 +232,11 @@ async function clearDevice(s: CdpSession): Promise<void> {
     // A never-shown tab lays out again only when a frame is produced, so innerWidth would stay narrow: focus emulation forces one.
     await s.send('Emulation.setFocusEmulationEnabled', { enabled: true });
     await new Promise((r) => setTimeout(r, 300));
-    await s.send('Emulation.setFocusEmulationEnabled', { enabled: false });
+    await s.send('Emulation.setFocusEmulationEnabled', { enabled: keepVisible });
   } catch {
     return detach(s.tabId); // detaching drops every override
   }
-  if (!s.watching && !s.rec) await detach(s.tabId);
+  if (!s.watching && !s.rec && !keepVisible) await detach(s.tabId);
 }
 
 export async function emulate(tabId: number, device: Held): Promise<string> {

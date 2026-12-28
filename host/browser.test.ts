@@ -218,7 +218,10 @@ test('da picks the browser that is connected', { timeout: TEST_MS }, async () =>
   assert.match((await da(home, ['ls'])).err, /not connected to a browser: run "da doctor"/); // script commands go through the extension
 
   const zen = await fake(home, 'zen');
+  const hidden = await fake(home, 'chrome-hidden'); // never picked unless named
   assert.equal((await da(home, ['tabs'])).out, '1\tzen\tzen\n');
+  assert.equal((await da(home, ['tabs', '--browser', 'chrome-hidden'])).out, '1\tchrome-hidden\tchrome-hidden\n');
+  hidden.close();
   const chrome = await fake(home, 'chrome');
   const two = await da(home, ['tabs']);
   assert.match(two.err, /several browsers are connected \(chrome, zen\): pass --browser <name>/);

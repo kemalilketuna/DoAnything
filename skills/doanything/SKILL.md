@@ -233,6 +233,7 @@ signal.addEventListener('abort', () => mo.disconnect());
 ## Troubleshooting
 
 - Several browsers connected: pass `--browser chrome|brave|edge|zen|firefox` to `da tabs`, `da open` and the script commands: the browser the user named, else the one that has the site open. Commands with a tab id find its browser themselves. Each browser has its own scripts; copy one across by piping `da cat --browser chrome <id>` into `da write --browser zen <id> -` (stdin sends the script only, so lib files do not follow: write from the file instead).
+- `da start chrome --hidden` (macOS) starts a second Chrome with its own profile and no window on screen, for work the user does not want to see or that must go on without their browser. Name it on every command, also those with a tab id: `--browser chrome-hidden` or `DA_BROWSER=chrome-hidden`. The user sets it up and logs in once (the command prints the steps); a site that asks for a login there needs them again: they click its Dock icon to see the window.
 - On Zen/Firefox `da sources` also lists worker scripts, but not `eval`/`new Function` code without a `//# sourceURL`, and a script id is its position in the list (it can shift if the page loads a new script between `sources` and `source`; a url part is stable).
 - Devtools commands on Zen/Firefox need remote control: `da start [zen|firefox]`. `da start --restart` quits and restarts the user's browser: ask the user first, never run it unprompted.
 

@@ -136,3 +136,4 @@ export type SyncImport = { url: string; token: string; state: Record<string, { r
 export type Without<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 
 // host -> extension, no id: `{ op: 'ready' }` once the host runs (the extension's cue to import, and that the link works).
+// From the hidden Chrome's host (host/hidden.ts) it has `hidden: true`: the extension then keeps every tab visible to its page.

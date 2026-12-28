@@ -50,6 +50,13 @@ Only the decisions taken and why. The phase plans behind them are in git history
 ### Chrome's debugging bar
 - **Hiding it is the user's choice, per start** (`da start chrome`, or the "Google Chrome (DoAnything)" launcher): `--silent-debugger-extension-api` hides the bar for every extension, so a Chrome started the usual way keeps its warning. `da start chrome` checks that the flag took, because a running Chrome ignores it without an error.
 
+### The hidden Chrome (`da start chrome --hidden`)
+- **An ordinary Chrome that macOS starts hidden, not headless.** Headless says so in its user agent, and hiding that means faking an identity that has to be kept right for every Chrome version. Here nothing is faked.
+- **Its own profile, logged in once, not a copy of the user's.** Chrome encrypts cookies with another key outside its default profile folder, a protection against stolen profiles, so a copy loses every login. Turning that protection off was rejected, also because one session living in two browsers can end both.
+- **Focus emulation on every tab keeps pages visible:** macOS draws no hidden window, so pages would report `hidden` and stop their animation frames. It needs the debugger attached all the time.
+- **It runs from a copy-on-write copy of the app**, or a click on Chrome in the Dock, with the user's own Chrome closed, would bring up the hidden one.
+- **It is only used when named** (`--browser chrome-hidden`): it runs beside the user's browser and must not make plain commands ambiguous.
+
 ### Windows, Brave and Edge
 - **Brave and Edge each get their own host and `--browser` name**, so all Chromium browsers can be connected at once. On macOS Brave reads Chrome's manifest folder, so the two share one launcher that tells them apart by the browser that started it.
 - **On Windows the host is registered under `HKCU`**, and the data dir must sit inside the user profile, whose ACL keeps it private; anywhere else is refused.

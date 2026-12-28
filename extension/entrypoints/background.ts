@@ -3,7 +3,7 @@ import { runsHere } from '../../shared/matchPattern.ts';
 import { tabMatches } from '../../shared/page.ts';
 import { readCapped } from '../lib/gmfetch.ts';
 import { handleActions } from '../lib/actions.ts';
-import { handleCdp, initCdp } from '../lib/cdp.ts';
+import { attach, handleCdp, holdVisible, initCdp, keepVisible } from '../lib/cdp.ts';
 import { handleDevice } from '../lib/device.ts';
 import { startRecord, stopRecord } from '../lib/record.ts';
 import { hasRecord, initRecorder, startEvents, stopEvents } from '../lib/recorder.ts';
@@ -87,6 +87,7 @@ export default defineBackground(() => {
 
   function onNative(m: any): boolean {
     // The store is the truth: a (legacy) host push of scripts changes nothing.
+    if (!import.meta.env.FIREFOX && m?.op === 'ready' && m.hidden) holdVisible();
     if (m?.op === 'scripts' || m?.op === 'ready') return true;
     if (import.meta.env.FIREFOX && m?.op === 'locate') {
       answer(m.id, locate(m as LocateRequest));
@@ -239,11 +240,17 @@ export default defineBackground(() => {
     }
     if (req.op === 'open') {
       checkNavUrl(req.url);
-      const created = await chrome.tabs.create({ url: req.url, active: false });
+      // In the hidden Chrome the page loads only once its tab is held visible, so it never sees itself hidden. Active there
+      // (nobody is looking): a tab that was never in front has no toolbar in its outerHeight, which a site can see.
+      const created = await chrome.tabs.create(keepVisible ? { url: 'about:blank', active: true } : { url: req.url, active: false });
       const id = created.id!;
       let onUpd: ((i: number) => void) | undefined;
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
+        if (keepVisible) {
+          await attach(id);
+          await chrome.tabs.update(id, { url: req.url });
+        }
         await new Promise<void>((resolve, reject) => {
           const check = () => chrome.tabs.get(id).then((t) => opened(t, req.url) && resolve(), reject);
           onUpd = (i) => i === id && void check();

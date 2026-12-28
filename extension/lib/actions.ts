@@ -2,7 +2,7 @@ import { keyEvents } from '../../shared/keys.ts';
 import { checkNavUrl, clickedAt, covered, HIT, NAV_TIMEOUT_ERROR, NAV_TIMEOUT_MS, noBox, waitExpression, waitLimit } from '../../shared/page.ts';
 import { ACTION_OPS, unknownOp } from '../../shared/protocol.ts';
 import type { ExtensionRequest } from '../../shared/protocol.ts';
-import { evaluate, nodeOf, withSession } from './cdp.ts';
+import { evaluate, keepVisible, nodeOf, withSession } from './cdp.ts';
 import type { CdpSession } from './cdp.ts';
 
 type Req = Extract<ExtensionRequest, { op: (typeof ACTION_OPS)[number] }>;
@@ -20,7 +20,7 @@ async function focused<T>(s: CdpSession, fn: () => Promise<T>): Promise<T> {
     await evaluate(s, DRAWN).catch(() => {});
     return await fn();
   } finally {
-    await s.send('Emulation.setFocusEmulationEnabled', { enabled: false }).catch(() => {});
+    await s.send('Emulation.setFocusEmulationEnabled', { enabled: keepVisible }).catch(() => {});
   }
 }
 

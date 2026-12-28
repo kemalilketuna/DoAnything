@@ -27,6 +27,16 @@ To hide the bar, start Chrome from "Google Chrome (DoAnything)" in the Applicati
 - It hides the bar for every extension that may use the debugger, not only DoAnything, and with it the **Cancel** button: use `da unwatch <tab>` and `da device <tab> off`.
 - For Brave and Edge, start the browser with `--silent-debugger-extension-api` yourself.
 
+## A hidden Chrome
+
+`da start chrome --hidden` (macOS) starts a second Chrome that never shows a window, for `da` to work in while yours stays as it is. It is an ordinary Chrome, not a headless one: sites see the same browser as yours. Drive it with `--browser chrome-hidden` (or `DA_BROWSER=chrome-hidden`); commands without it never go there.
+
+- It has its own profile in `~/.doanything/chrome-hidden`, so your logins are not in it. The first start opens it visibly and prints the steps: load the extension, allow user scripts, log in to your sites. Quit it, and from the next start on it is hidden.
+- Click its Dock icon to see the window, for a login or a captcha. Quit it from the Dock.
+- A site that opens a popup window of its own (some logins do) brings the hidden Chrome on screen.
+- If you turn on Chrome sync there, it goes both ways: what `da` visits lands in your account's history, and what is deleted there is deleted everywhere.
+- Every tab has the debugger attached, without the bar: macOS does not draw a hidden window, and this keeps its pages visible and running.
+
 ## Phone and tablet view
 
 `da device <tab> phone` or `tablet` shows the tab 390 px or 768 px wide in portrait (the height is capped to the tab's), with touch (`pointer: coarse`, `hover: none`) and an Android Chrome user agent. It stays, with the debugging bar, until `da device <tab> off`, **Cancel** on the bar, or closing the tab. Reload the page for sites that pick their version on load.
