@@ -169,6 +169,18 @@ test('gecko: manifest, launcher, user.js, idempotent, uninstall', () => {
   fs.rmSync(home, { recursive: true, force: true });
 });
 
+test('macOS: the Chrome launcher has Chrome\'s icon and a valid signature', { skip: !fs.existsSync('/Applications/Google Chrome.app') && 'needs Chrome on macOS' }, () => {
+  const home = tmp();
+  const r = spawnSync(process.execPath, [script, '--home', home], { encoding: 'utf8', env: { ...process.env, DOANYTHING_APPS: 'chrome' }, timeout: SPAWN_MS });
+  assert.equal(r.status, 0, r.stderr);
+  assert.doesNotMatch(r.stdout, /default icon/);
+  const app = path.join(home, 'Applications/Google Chrome (DoAnything).app');
+  const icon = (p: string) => fs.readFileSync(path.join(p, 'Contents/Resources/Assets.car'));
+  assert.ok(icon(app).equals(icon('/Applications/Google Chrome.app')));
+  assert.equal(spawnSync('codesign', ['--verify', '--strict', app]).status, 0);
+  fs.rmSync(home, { recursive: true, force: true });
+});
+
 test('gecko: no profile is skipped, no gecko app writes no manifest', () => {
   const home = tmp();
   const r = spawnSync(process.execPath, [script, '--home', home], {
@@ -215,7 +227,7 @@ test('win32 (mock registry): Chrome, Edge, Zen install, idempotent, uninstall', 
     home,
     homeOpt: true,
     platform: 'win32' as const,
-    env: { DOANYTHING_APPS: 'zen', PATH: '' },
+    env: { DOANYTHING_APPS: 'zen,chrome', PATH: '' },
     registry: reg,
     nodeBin: 'C:\\Program Files\\nodejs\\node.exe',
     log: (m: string) => logs.push(m),
@@ -271,10 +283,12 @@ test('win32 (mock registry): Chrome, Edge, Zen install, idempotent, uninstall', 
   assert.ok(daCmd.includes('"C:\\Program Files\\nodejs\\node.exe" ') && daCmd.includes('%*'));
   assert.ok(daSh.startsWith('#!/bin/sh\n') && daSh.includes("exec 'C:/Program Files/nodejs/node.exe'"));
 
-  assert.equal(shortcuts.length, 2);
+  assert.equal(shortcuts.length, 4);
   assert.equal(shortcuts[0]!.target, 'C:\\Program Files\\nodejs\\node.exe');
   assert.match(shortcuts[0]!.args, /host\\da\.ts" start zen$/);
   assert.ok(shortcuts[0]!.out.endsWith('Start Menu\\Programs\\Zen (DoAnything).lnk'));
+  assert.match(shortcuts[1]!.args, /host\\da\.ts" start chrome$/);
+  assert.ok(shortcuts[1]!.out.endsWith('Start Menu\\Programs\\Google Chrome (DoAnything).lnk'));
 
   // Uninstall removes registry keys, launchers, manifests, shims, shortcut, keeps scripts/
   fs.mkdirSync(path.join(home, '.doanything', 'scripts'), { recursive: true });
@@ -291,6 +305,7 @@ test('win32 (mock registry): Chrome, Edge, Zen install, idempotent, uninstall', 
     `.doanything/manifests/${HOST_NAME}.edge.json`,
     `.doanything/manifests/${HOST_NAME}.gecko.json`,
     'AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Zen (DoAnything).lnk',
+    'AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Google Chrome (DoAnything).lnk',
   ]) {
     assert.ok(!fs.existsSync(path.join(home, rel)), `should be removed: ${rel}`);
   }

@@ -58,6 +58,7 @@ const HELP = `da - DoAnything CLI
                                frames that both say phone to the site, a reload ends it
   da start [zen|firefox|firefox-developer-edition|nightly] [--restart] [--install <xpi>] [--port n] [--bin path]
                                start the browser with remote control (needed for nav, shot... on Zen/Firefox); --port is for Windows only
+  da start chrome [--restart]  start Chrome without the "started debugging this browser" bar (for every extension)
   da ls                        list scripts: id<TAB>enabled|disabled<TAB>name
   da cat <id>                  print a script
   da write <id> <file|->       write a script (validated); - reads stdin
@@ -264,6 +265,10 @@ async function startBrowser(a: string[]): Promise<void> {
     else if (['--install', '--port', '--bin', '--profile'].includes(a[i]!)) o[a[i]!.slice(2)] = a[++i] ?? fail(`${a[i - 1]} needs a value`);
     else if (!a[i]!.startsWith('--') && !app) app = a[i];
     else fail('usage: da start [app] [--restart] [--install <xpi>] [--port n] [--bin path]');
+  }
+  if (app === 'chrome') {
+    if (a.length > (o.restart ? 3 : 2)) fail('usage: da start chrome [--restart]');
+    return (await import('./chrome.ts')).startChrome({ restart: !!o.restart });
   }
   const port = o.port === undefined ? undefined : Number(o.port);
   if (port !== undefined && !(port > 0 && port < 65536)) fail('--port must be 1-65535');

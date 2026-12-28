@@ -8,6 +8,7 @@ import { APPS, installed, onPath, type App } from '../gecko/apps.ts';
 import { defaultProfile, removeUserJs, userPrefs, writeUserJs } from '../gecko/profile.ts';
 import { errMsg } from '../shared/error.ts';
 import { assertPrivateHome, dataDirIn } from '../shared/home.ts';
+import { chromeBin, copyChromeIcon } from './chrome.ts';
 import { chmodIfPosix } from './store.ts';
 import { braveSharedChromeDir, chromiumBrowserBins, chromiumBrowserDirs, compiled, geckoManifestDir, launcherPath, root } from './layout.ts';
 import { POWERSHELL_EXE } from '../shared/winexe.ts';
@@ -24,6 +25,7 @@ import {
 
 // Older installs pointed Codex at the skill through a block in ~/.codex/AGENTS.md; the skill dir replaced it.
 const blockRe = /<!-- doanything:start -->[\s\S]*?<!-- doanything:end -->\n?/;
+const CHROME = { app: 'chrome', name: 'Google Chrome' }; // its launcher: `da start chrome`
 const CMD_SHIM_MARKER = 'rem DoAnything CLI shim';
 const SH_SHIM_MARKER = '# DoAnything CLI shim';
 
@@ -131,7 +133,7 @@ function resolveCtx(opts: InstallOptions) {
   const startMenu = p.join(roaming, 'Microsoft', 'Windows', 'Start Menu', 'Programs');
   const apps = p.join(home, 'Applications');
   const desktops = p.join(home, '.local', 'share', 'applications');
-  const launcherApp = (a: { app: App; name: string }) =>
+  const launcherApp = (a: { app: string; name: string }) =>
     isWin
       ? p.join(startMenu, `${a.name} (DoAnything).lnk`)
       : platform === 'darwin'
@@ -178,6 +180,8 @@ function resolveCtx(opts: InstallOptions) {
       : (b) => onPath(b, { platform }),
   });
 
+  const chromeApp = fake ? fake.includes('chrome') : isWin ? bins.chrome.some((b) => fs.existsSync(fsPath(b))) : !!chromeBin(platform);
+
   const registry = opts.registry ?? (isWin && (homeOpt || env.DOANYTHING_NO_REGISTRY === '1') ? createMemoryRegistry() : winreg);
   const log = opts.log ?? ((m: string) => console.log(m));
   const createShortcut = opts.createShortcut ?? defaultCreateShortcut;
@@ -186,7 +190,7 @@ function resolveCtx(opts: InstallOptions) {
     platform, isWin, p, env, home, homeOpt, daTs, daBin, daFile, daCmd, hostCmd, skillSrc, dataDir, binDir, manifestsDir,
     launcher, edgeLauncher, braveLauncher, geckoLauncher, daLink, daCmdShim, daSh, claudeSkill, agentsSkill, claudePlugin, agentsMd, roaming, startMenu, apps, desktops,
     launcherApp, chromeDirs, edgeDirs, chromeFound, edgeFound, braveFound, braveShared, nmDirs, edgeNmDirs, braveNmDirs, geckoNm, manifestPath,
-    winManifests, geckoApps, registry, log,
+    winManifests, geckoApps, chromeApp, registry, log,
     createShortcut, userDataDir: opts.userDataDir, allowUnsigned: !!opts.allowUnsigned,
   };
 }
@@ -206,8 +210,8 @@ export function install(opts: InstallOptions): void {
     chmodIfPosix(fsPath(dest), 0o755, c.platform);
   };
 
-  // A click starts the app with remote control on (da start works whether it runs or not).
-  const makeLauncher = (a: { app: App; name: string }) => {
+  // A click starts the app with remote control on, Chrome without its debugging bar (da start works whether it runs or not).
+  const makeLauncher = (a: { app: string; name: string }) => {
     const out = c.launcherApp(a);
     const cmd = `${quoted(c.daCmd)} start ${a.app}`;
     if (c.isWin) {
@@ -226,7 +230,11 @@ export function install(opts: InstallOptions): void {
     fs.mkdirSync(fsPath(c.apps), { recursive: true });
     fs.rmSync(fsPath(out), { recursive: true, force: true });
     const r = spawnSync('osacompile', ['-e', script, '-o', out], { encoding: 'utf8' });
-    c.log(r.status === 0 ? `launcher: ${out}` : `warning: osacompile failed, no launcher for ${a.name}: ${r.stderr.trim()}`);
+    if (r.status !== 0) return c.log(`warning: osacompile failed, no launcher for ${a.name}: ${r.stderr?.trim() ?? ''}`);
+    if (a === CHROME) {
+      try { copyChromeIcon(fsPath(out)); } catch (e) { c.log(`warning: ${a.name}'s launcher keeps the default icon: ${errMsg(e)}`); }
+    }
+    c.log(`launcher: ${out}`);
   };
 
   const writeManifest = (file: string, m: object) => {
@@ -270,6 +278,7 @@ export function install(opts: InstallOptions): void {
 
   writeLauncher(c.launcher, c.braveShared ? [['DOANYTHING_BROWSER', 'chrome-or-brave']] : []);
   if (c.geckoApps.length) installGecko();
+  if (c.chromeApp) makeLauncher(CHROME);
 
   const chromeManifest = {
     name: HOST_NAME,
@@ -392,6 +401,7 @@ export function remove(opts: InstallOptions): void {
     for (const d of [...c.nmDirs, ...c.edgeNmDirs, ...c.braveNmDirs]) fs.rmSync(fsPath(c.manifestPath(d)), { force: true });
   }
 
+  fs.rmSync(fsPath(c.launcherApp(CHROME)), { recursive: true, force: true });
   // Every known app, not only the ones still installed: an app removed since install leaves its launcher and user.js.
   for (const [app, a] of Object.entries(APPS) as [App, (typeof APPS)[App]][]) {
     fs.rmSync(fsPath(c.launcherApp({ app, name: a.name })), { recursive: true, force: true });

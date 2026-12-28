@@ -79,7 +79,7 @@ When you do not know where to look, a recording usually leads to the rest:
 2. Read it from the failure (or the request you look for) upwards, then `da req 12 12`. No request after the click: the handler stopped before it, see the console lines or `da trace --event`.
 3. Go on to the code from the place after `←`: `da source 12 app.js --grep addToCart`, then `da trace --at` that place for the values. Do not guess a value from minified code that a trace can show.
 4. Check the finding before you report it: send the request again from the page with `da eval --main` for a harmless one, or record once more after a fix.
-5. ALWAYS `da unwatch <tab>` when done with `da record` or `da watch`: `record stop` leaves the watch on for `da req`, and while attached the user sees a yellow "debugging" infobar.
+5. ALWAYS `da unwatch <tab>` when done with `da record` or `da watch`: `record stop` leaves the watch on for `da req`, and while attached the user sees a yellow "debugging" infobar. If the bar bothers them, `da start chrome` starts Chrome without it; `--restart` needs them to quit Chrome, so ask first.
 
 Who acts:
 

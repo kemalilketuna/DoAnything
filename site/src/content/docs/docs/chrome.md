@@ -19,7 +19,13 @@ Where Brave looks for the host: on Windows the `HKCU\Software\Chromium\NativeMes
 
 ## The debugging bar
 
-`watch`, `inspect`, `listeners`, `coverage`, `trace`, `record` and the actions (`click`, `type`, `key`, `nav`, `wait`) use the browser's debugger API, so it shows a "DoAnything started debugging this browser" bar while attached. `da unwatch <tab>` detaches; sessions also detach after 2 minutes idle, or 15 minutes while watching, covering or tracing. A browser started with `--silent-debugger-extension-api` hides the bar.
+`watch`, `inspect`, `listeners`, `coverage`, `trace`, `record` and the actions (`click`, `type`, `key`, `nav`, `wait`) use the browser's debugger API, so it shows a "DoAnything started debugging this browser" bar while attached. `da unwatch <tab>` detaches; sessions also detach after 2 minutes idle, or 15 minutes while watching, covering or tracing.
+
+To hide the bar, start Chrome from "Google Chrome (DoAnything)" in the Applications folder of your home (macOS), the app menu (Linux) or the Start Menu (Windows), or run `da start chrome`. On macOS you can drag it to the Dock. Things to know:
+
+- Chrome reads this only when it starts. If it is already running, quit it first; `da start chrome --restart` waits for you to quit it. A Chrome opened any other way shows the bar again.
+- It hides the bar for every extension that may use the debugger, not only DoAnything, and with it the **Cancel** button: use `da unwatch <tab>` and `da device <tab> off`.
+- For Brave and Edge, start the browser with `--silent-debugger-extension-api` yourself.
 
 ## Phone and tablet view
 

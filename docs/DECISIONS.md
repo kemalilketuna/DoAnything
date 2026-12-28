@@ -47,6 +47,9 @@ Only the decisions taken and why. The phase plans behind them are in git history
 - **`da start --restart` does not quit the user's browser itself:** the user quits it (Cmd+Q). `browser.close` does not quit Zen.
 - **Known risks are accepted and written down:** the DevTools server has no password (see above), and Firefox allows one remote-debugging client per connection, not per browser.
 
+### Chrome's debugging bar
+- **Hiding it is the user's choice, per start** (`da start chrome`, or the "Google Chrome (DoAnything)" launcher): `--silent-debugger-extension-api` hides the bar for every extension, so a Chrome started the usual way keeps its warning. `da start chrome` checks that the flag took, because a running Chrome ignores it without an error.
+
 ### Windows, Brave and Edge
 - **Brave and Edge each get their own host and `--browser` name**, so all Chromium browsers can be connected at once. On macOS Brave reads Chrome's manifest folder, so the two share one launcher that tells them apart by the browser that started it.
 - **On Windows the host is registered under `HKCU`**, and the data dir must sit inside the user profile, whose ACL keeps it private; anywhere else is refused.

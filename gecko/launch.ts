@@ -119,7 +119,7 @@ function chooseApp(opts: Opts, d: Deps, saved: string[]): Found {
     if (!all.length) throw new Error('no Zen or Firefox found');
     throw new Error(`several browsers found, pick one: da start ${all.map((a) => a.app).join('|')}`);
   }
-  if (!(name in APPS)) throw new Error(`unknown app ${name} (${Object.keys(APPS).join(', ')})`);
+  if (!(name in APPS)) throw new Error(`unknown app ${name} (chrome, ${Object.keys(APPS).join(', ')})`);
   const f = all.find((a) => a.app === name);
   if (f) return opts.bin ? { ...f, bin: opts.bin } : f;
   if (opts.bin) return { app: name as App, name: APPS[name as App].name, bin: opts.bin, profileRoot: '', port: APPS[name as App].port };
