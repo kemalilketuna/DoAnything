@@ -19,6 +19,7 @@ export type CdpSession = {
   tabId: number;
   watching: boolean;
   device?: Held; // `da device`: the attach is held (no idle detach) until off, Cancel or the tab closes
+  awake?: boolean; // `da awake`: held the same way
   left?: () => void; // removes the listener that ends `both` with its page
   rec?: Recording; // coverage or trace running: keeps the Debugger on and the session as long as a watch
   listeners: Set<(method: string, params: any) => void>; // temporary hooks for one-shot calls
@@ -30,10 +31,14 @@ export type CdpSession = {
   send<T = any>(method: string, params?: object): Promise<T>;
 };
 
-// The device mode of a tab outlives the service worker (not the browser or an extension reload, which drop the attach too).
+// The device mode of a tab, and `da awake`, outlive the service worker (not the browser or an extension reload, which drop the attach too).
 const deviceKey = (tabId: number) => `device:${tabId}`;
 const storedDevice = async (tabId: number) => (await chrome.storage.session.get(deviceKey(tabId)))[deviceKey(tabId)] as Held | undefined;
 const forgetDevice = (tabId: number) => chrome.storage.session.remove(deviceKey(tabId));
+const awakeKey = (tabId: number) => `awake:${tabId}`;
+const storedAwake = async (tabId: number) => !!(await chrome.storage.session.get(awakeKey(tabId)))[awakeKey(tabId)];
+const forgetAwake = (tabId: number) => chrome.storage.session.remove(awakeKey(tabId));
+const held = (s: CdpSession) => !!s.device || !!s.awake;
 
 const sessions = new Map<number, CdpSession>(); // bounded by open tabs; entries removed on every detach
 const attaching = new Map<number, Promise<CdpSession>>();
@@ -77,14 +82,14 @@ async function touch(s: CdpSession): Promise<void> {
   const ms = await idleMs(s.watching || !!s.rec);
   if (sessions.get(s.tabId) !== s) return; // detached meanwhile
   clearTimeout(s.timer);
-  if (s.device && !s.watching && !s.rec) return;
+  if (held(s) && !s.watching && !s.rec) return;
   s.timer = setTimeout(() => (cut(s.tabId, 'idle'), void release(s.tabId)), ms);
 }
 
-// Ends watching and a recording (unwatch, or their idle time). The debugger is detached unless device mode still needs it.
+// Ends watching and a recording (unwatch, or their idle time). The debugger is detached unless device mode or awake still needs it.
 async function release(tabId: number): Promise<void> {
   const s = sessions.get(tabId);
-  if (!s?.device) return detach(tabId);
+  if (!s || !held(s)) return detach(tabId);
   clearTimeout(s.timer);
   const off = [...(s.watching ? ['Network', 'Runtime', 'Log'] : []), ...(s.rec ? ['Debugger'] : [])];
   s.watching = false;
@@ -140,11 +145,14 @@ async function getSession(tabId: number): Promise<CdpSession> {
       const s = make(tabId);
       // Read after the attach: a Cancel that woke the worker has cleared it by now. Applied before anyone gets the session.
       const device = await storedDevice(tabId);
-      if (device) {
+      const awake = await storedAwake(tabId);
+      if (device || awake) {
         try {
-          await applyDevice(s, device);
+          if (device) await applyDevice(s, device);
+          if (awake) await focusEmulation(s, (s.awake = true));
         } catch (e) {
           await forgetDevice(tabId);
+          await forgetAwake(tabId);
           await chrome.debugger.detach({ tabId }).catch(() => {});
           throw e;
         }
@@ -200,7 +208,42 @@ async function applyDevice(s: CdpSession, device: Held): Promise<string> {
   return out;
 }
 
-// Every override gone; detaches unless watch or coverage holds the session.
+const focusEmulation = (s: CdpSession, enabled: boolean) => s.send('Emulation.setFocusEmulationEnabled', { enabled });
+
+// For one action or measurement: a background tab is visible, focused and draws. Afterwards as before (`da awake` keeps it so).
+export async function focused<T>(s: CdpSession, fn: () => Promise<T>): Promise<T> {
+  await focusEmulation(s, true);
+  try {
+    return await fn();
+  } finally {
+    if (!s.awake) await focusEmulation(s, false).catch(() => {});
+  }
+}
+
+// `da awake`: the same until off, Cancel or the tab closes.
+export async function setAwake(tabId: number, on: boolean): Promise<string> {
+  if (on) {
+    await withSession(tabId, async (s) => {
+      await focusEmulation(s, true);
+      s.awake = true;
+      await chrome.storage.session.set({ [awakeKey(tabId)]: true });
+    });
+    return 'awake';
+  }
+  const was = await storedAwake(tabId);
+  await forgetAwake(tabId);
+  await attaching.get(tabId)?.catch(() => {});
+  if (was || sessions.get(tabId)?.awake) {
+    await withSession(tabId, async (s) => { // attaches again when an earlier worker left it on
+      s.awake = false;
+      await focusEmulation(s, false);
+      if (!held(s) && !s.watching && !s.rec) await detach(tabId);
+    });
+  }
+  return 'off';
+}
+
+// Every override gone; detaches unless watch, coverage or awake holds the session.
 async function clearDevice(s: CdpSession): Promise<void> {
   s.device = undefined;
   s.left?.();
@@ -210,13 +253,12 @@ async function clearDevice(s: CdpSession): Promise<void> {
     await s.send('Emulation.setTouchEmulationEnabled', { enabled: false });
     await s.send('Emulation.setUserAgentOverride', { userAgent: '' });
     // A never-shown tab lays out again only when a frame is produced, so innerWidth would stay narrow: focus emulation forces one.
-    await s.send('Emulation.setFocusEmulationEnabled', { enabled: true });
-    await new Promise((r) => setTimeout(r, 300));
-    await s.send('Emulation.setFocusEmulationEnabled', { enabled: false });
+    await focused(s, () => new Promise((r) => setTimeout(r, 300)));
   } catch {
+    await forgetAwake(s.tabId);
     return detach(s.tabId); // detaching drops every override
   }
-  if (!s.watching && !s.rec) await detach(s.tabId);
+  if (!held(s) && !s.watching && !s.rec) await detach(s.tabId);
 }
 
 export async function emulate(tabId: number, device: Held): Promise<string> {
@@ -239,7 +281,10 @@ export async function endEmulation(tabId: number): Promise<Held | undefined> {
   await forgetDevice(tabId);
   await attaching.get(tabId)?.catch(() => {});
   if (sessions.get(tabId)?.device) await withSession(tabId, clearDevice);
-  else if (was && !sessions.has(tabId)) await chrome.debugger.detach({ tabId }).catch(() => {}); // left by an earlier worker
+  else if (was && !sessions.has(tabId)) { // left by an earlier worker
+    if (await storedAwake(tabId)) await withSession(tabId, async () => {});
+    else await chrome.debugger.detach({ tabId }).catch(() => {});
+  }
   return was;
 }
 
@@ -278,13 +323,13 @@ export function initCdp(): void {
     s.net.handle(method, params);
     s.con.handle(method, params);
   });
-  // Cancel on the debugging bar, or the tab going away, ends device mode too.
-  const gone = (tabId: number, alreadyDetached: boolean) => (void forgetDevice(tabId), void detach(tabId, alreadyDetached));
+  // Cancel on the debugging bar, or the tab going away, ends device mode and awake too.
+  const gone = (tabId: number, alreadyDetached: boolean) => (void forgetDevice(tabId), void forgetAwake(tabId), void detach(tabId, alreadyDetached));
   chrome.debugger.onDetach.addListener((src, reason) => void (src.tabId !== undefined && (cut(src.tabId, reason), gone(src.tabId, true))));
   chrome.tabs.onRemoved.addListener((tabId) => (gone(tabId, false), ended.delete(tabId)));
-  // A restarted worker attaches again to the tabs in device mode, which applies it again.
+  // A restarted worker attaches again to the tabs in device mode or awake, which applies it again.
   void chrome.storage.session.get(null).then((all) => {
-    for (const key of Object.keys(all)) if (key.startsWith('device:')) void withSession(Number(key.slice(7)), async () => {}).catch(() => chrome.storage.session.remove(key));
+    for (const key of Object.keys(all)) if (/^(device|awake):/.test(key)) void withSession(Number(key.split(':')[1]), async () => {}).catch(() => chrome.storage.session.remove(key));
   });
 }
 

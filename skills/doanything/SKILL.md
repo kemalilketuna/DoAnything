@@ -39,6 +39,7 @@ DoAnything exists to put custom JS straight into the user's browser, so the runn
 
 - page: `da tabs | open <url> | close <tab> | eval <tab> <js> | shot <tab> <out.png> | inspect <tab> | ax <tab> [selector]`
 - device view: `da device <tab> phone|tablet|both|off`: see the tab as a phone (390 px) or tablet (768 px), portrait; see "Phone and tablet view"
+- background tab that must keep working: `da awake <tab> [off]` (Chrome only). Chrome slows the timers of a tab that is not in front and stops its animations, so a page can hang half loaded or a count, a lazy list or a transition never end: `awake` makes it visible, focused and drawing until `off`, Cancel on the yellow bar, or the tab closes. It uses CPU: always run `off` when done. Not needed for `click`, `type` and `key`.
 - network: `da watch <tab> [--reload] | unwatch <tab> | net <tab> [--all] [--grep re] [--json] [--raw] | req <tab> <n> [--raw] | har <tab> <out.har> [--raw] | console <tab> [--clear] [--raw] | net-diff <a.json> <b.json>`
 - what happened, in order: `da record start <tab> [--reload] | record stop <tab> [--raw]`: what is done on the page, its requests and its console by time; see "Find out what happens"
 - code: `da listeners <tab> <selector> [--ancestors] | sources <tab> | source <tab> <id|url> [--grep re] [--lines a:b] | coverage start|stop <tab> | trace start <tab> --at <script>:<line>:<col> '<expr>, …' | trace start <tab> --xhr <url part> | trace start <tab> --event <type> | trace stop <tab> [--raw]`

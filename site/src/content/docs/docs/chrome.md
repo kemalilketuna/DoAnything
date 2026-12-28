@@ -24,7 +24,7 @@ Where Brave looks for the host: on Windows the `HKCU\Software\Chromium\NativeMes
 To hide the bar, start Chrome from "Google Chrome (DoAnything)" in the Applications folder of your home (macOS), the app menu (Linux) or the Start Menu (Windows), or run `da start chrome`. On macOS you can drag it to the Dock. Things to know:
 
 - Chrome reads this only when it starts. If it is already running, quit it first; `da start chrome --restart` waits for you to quit it. A Chrome opened any other way shows the bar again.
-- It hides the bar for every extension that may use the debugger, not only DoAnything, and with it the **Cancel** button: use `da unwatch <tab>` and `da device <tab> off`.
+- It hides the bar for every extension that may use the debugger, not only DoAnything, and with it the **Cancel** button: use `da unwatch <tab>`, `da device <tab> off` and `da awake <tab> off`.
 - For Brave and Edge, start the browser with `--silent-debugger-extension-api` yourself.
 
 ## Phone and tablet view
@@ -32,6 +32,10 @@ To hide the bar, start Chrome from "Google Chrome (DoAnything)" in the Applicati
 `da device <tab> phone` or `tablet` shows the tab 390 px or 768 px wide in portrait (the height is capped to the tab's), with touch (`pointer: coarse`, `hover: none`) and an Android Chrome user agent. It stays, with the debugging bar, until `da device <tab> off`, **Cancel** on the bar, or closing the tab. Reload the page for sites that pick their version on load.
 
 `da device <tab> both` puts the two widths side by side in two frames of the current page. Both frames tell the site they are a phone (user agent and touch), so a site that picks its version by user agent shows the phone one in the tablet frame too; use `tablet` for that. A reload ends it. A site that refuses to be framed gets an error; use `phone` or `tablet` there. On a narrow window the two scroll sideways.
+
+## Background tabs that keep working
+
+Chrome slows the timers of a tab that is not in front and stops its animations, so a page opened with `da open` can stay half loaded. `da awake <tab>` makes it go on as if it were in front, while you keep working in another tab. It stays, with the debugging bar, until `da awake <tab> off`, **Cancel** on the bar, or closing the tab. It uses more CPU, so turn it off when done. Chrome only.
 
 ## Other Chrome profiles
 

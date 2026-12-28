@@ -3,7 +3,7 @@ import { runsHere } from '../../shared/matchPattern.ts';
 import { tabMatches } from '../../shared/page.ts';
 import { readCapped } from '../lib/gmfetch.ts';
 import { handleActions } from '../lib/actions.ts';
-import { handleCdp, initCdp } from '../lib/cdp.ts';
+import { handleCdp, initCdp, setAwake } from '../lib/cdp.ts';
 import { handleDevice } from '../lib/device.ts';
 import { startRecord, stopRecord } from '../lib/record.ts';
 import { hasRecord, initRecorder, startEvents, stopEvents } from '../lib/recorder.ts';
@@ -301,6 +301,10 @@ export default defineBackground(() => {
       return null;
     }
     if (req.op === 'device') return handleDevice(req, tab);
+    if (req.op === 'awake') {
+      if (import.meta.env.FIREFOX) throw new Error('da awake works on Chrome only; on Zen/Firefox bring the tab to the front instead');
+      return setAwake(tab.id!, !!req.on);
+    }
     if (req.op === 'eval') {
       if (!chrome.userScripts?.execute)
         throw new Error(import.meta.env.FIREFOX ? 'user scripts are off: click "Grant permissions" in the DoAnything page (see da doctor)' : 'user scripts are off: turn on "Allow User Scripts" for DoAnything in chrome://extensions (see da doctor)');

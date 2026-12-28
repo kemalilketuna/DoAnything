@@ -2,7 +2,7 @@ import { keyEvents } from '../../shared/keys.ts';
 import { checkNavUrl, clickedAt, covered, HIT, NAV_TIMEOUT_ERROR, NAV_TIMEOUT_MS, noBox, waitExpression, waitLimit } from '../../shared/page.ts';
 import { ACTION_OPS, unknownOp } from '../../shared/protocol.ts';
 import type { ExtensionRequest } from '../../shared/protocol.ts';
-import { evaluate, nodeOf, withSession } from './cdp.ts';
+import { evaluate, focused, nodeOf, withSession } from './cdp.ts';
 import type { CdpSession } from './cdp.ts';
 
 type Req = Extract<ExtensionRequest, { op: (typeof ACTION_OPS)[number] }>;
@@ -13,16 +13,10 @@ const GROUP = 'da-actions';
 // emulated as focused. The timeout is for a page that draws nothing.
 const DRAWN = 'new Promise((r) => { setTimeout(r, 1000); requestAnimationFrame(() => requestAnimationFrame(r)); }).then(() => 1)';
 
-// Background tabs may report themselves unfocused; emulate focus for the action and restore after.
-async function focused<T>(s: CdpSession, fn: () => Promise<T>): Promise<T> {
-  await s.send('Emulation.setFocusEmulationEnabled', { enabled: true });
-  try {
-    await evaluate(s, DRAWN).catch(() => {});
-    return await fn();
-  } finally {
-    await s.send('Emulation.setFocusEmulationEnabled', { enabled: false }).catch(() => {});
-  }
-}
+const drawn = <T>(s: CdpSession, fn: () => Promise<T>) => focused(s, async () => {
+  await evaluate(s, DRAWN).catch(() => {});
+  return fn();
+});
 
 async function click(s: CdpSession, selector: string): Promise<string> {
   try {
@@ -36,7 +30,7 @@ async function click(s: CdpSession, selector: string): Promise<string> {
     const { object } = await s.send('DOM.resolveNode', { nodeId, objectGroup: GROUP });
     const hit = (await s.send('Runtime.callFunctionOn', { objectId: object.objectId, functionDeclaration: HIT, arguments: [{ value: x }, { value: y }], returnByValue: true })).result.value;
     if (hit) throw new Error(covered(selector, x, y, hit));
-    await focused(s, async () => {
+    await drawn(s, async () => {
       const m = { x, y, button: 'left', buttons: 1, clickCount: 1 };
       await s.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
       await s.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...m });
@@ -51,7 +45,7 @@ async function click(s: CdpSession, selector: string): Promise<string> {
 async function type(s: CdpSession, selector: string, text: string): Promise<unknown> {
   try {
     const nodeId = await nodeOf(s, selector);
-    await focused(s, async () => {
+    await drawn(s, async () => {
       await s.send('DOM.focus', { nodeId });
       await s.send('Input.insertText', { text });
     });
@@ -65,7 +59,7 @@ async function type(s: CdpSession, selector: string, text: string): Promise<unkn
 
 async function key(s: CdpSession, name: string): Promise<string> {
   const events = keyEvents(name); // validates before touching the page
-  await focused(s, async () => {
+  await drawn(s, async () => {
     for (const e of events) await s.send('Input.dispatchKeyEvent', e);
   });
   return `pressed ${name}`;

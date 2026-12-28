@@ -71,6 +71,7 @@ export type ExtensionRequest =
   | { id: number; op: 'nav'; tab: Tab; url: string }
   | { id: number; op: 'wait'; tab: Tab; selector: string; ms?: number }
   | { id: number; op: 'device'; tab: Tab; mode: DeviceMode }
+  | { id: number; op: 'awake'; tab: Tab; on: boolean }
   | { id: number; op: 'ls' }
   | { id: number; op: 'cat'; script: string }
   | { id: number; op: 'write'; script: string; code: string; files?: Record<string, string> } // files: its lib/ files; absent keeps the stored ones
@@ -95,7 +96,7 @@ export const ACTION_OPS = ['click', 'type', 'key', 'nav', 'wait'] as const;
 export const DEVTOOLS_OPS = [...CDP_OPS, ...INSPECT_OPS, ...ACTION_OPS] as const;
 
 export const EXTENSION_OPS = [
-  'tabs', 'eval', 'open', 'close', 'device', 'record', ...DEVTOOLS_OPS, 'ls', 'cat', 'write', 'rm', 'enable', 'disable', 'review', 'version', 'sync', 'status',
+  'tabs', 'eval', 'open', 'close', 'device', 'awake', 'record', ...DEVTOOLS_OPS, 'ls', 'cat', 'write', 'rm', 'enable', 'disable', 'review', 'version', 'sync', 'status',
 ] as const satisfies readonly ExtensionRequest['op'][];
 // The other direction: every request op is in the list, or the host would refuse it as unknown.
 true satisfies [Exclude<ExtensionRequest['op'], (typeof EXTENSION_OPS)[number]>] extends [never] ? true : false;

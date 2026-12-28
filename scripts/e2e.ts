@@ -952,6 +952,7 @@ GM_download({ url: '/redir', name: 'e2e-redir.json', onload: () => (document.bod
   await check('32. device survives a service worker restart; a lost target ends it', async () => {
     const id = await openTab('dev');
     await da('device', id, 'phone');
+    await da('awake', id);
     const sw = async () => ((await cdp.send('Target.getTargets')).targetInfos as { targetId: string; type: string; url: string }[]).filter((x) => x.type === 'service_worker' && x.url.startsWith(`chrome-extension://${EXTENSION_ID}/`));
     const before = await sw();
     for (const x of before) await cdp.send('Target.closeTarget', { targetId: x.targetId });
@@ -959,7 +960,7 @@ GM_download({ url: '/redir', name: 'e2e-redir.json', onload: () => (document.bod
     await reconnect(); // wakes the worker
     await until('host connected again', async () => (await status())?.connected, 30000);
     await sleep(1000);
-    eq([await ev(id, '[innerWidth, navigator.maxTouchPoints]'), await attached(Number(id))], [[390, 5], true], 'after restart');
+    eq([await ev(id, '[innerWidth, navigator.maxTouchPoints, document.visibilityState]'), await attached(Number(id))], [[390, 5, 'visible'], true], 'after restart');
     await da('click', id, '#corner');
     eq([JSON.parse(await da('eval', id, '--main', 'window.__hit')), await ev(id, 'innerWidth')], [1, 390], 'one-shot after restart');
     // The same onDetach as Cancel on the debugging bar (which cannot be clicked from here): Chrome drops the debugger itself.
@@ -1043,6 +1044,29 @@ document.documentElement.dataset.runs = String(1 + Number(document.documentEleme
       }
       await da('close', id);
     }
+  });
+
+  await check('35. awake: a background tab draws and its timers run, across actions and sites, until off', async () => {
+    const id = await openTab('dev');
+    const n = Number(id);
+    // Frames and 50 ms timers in 2 s, in the page itself.
+    const look = `new Promise(r => { let f = 0, t = 0; const d = () => { f++; requestAnimationFrame(d); }; d(); const i = setInterval(() => t++, 50); setTimeout(() => { clearInterval(i); r([document.visibilityState, document.hasFocus(), f, t]); }, 2000); })`;
+    const asleep = async (l: string) => { const v = await ev(id, look); if (v[0] !== 'hidden' || v[1] || v[2] > 5) throw new Error(`${l}: ${v}`); return v; };
+    const awake = async (l: string) => { const v = await ev(id, look); if (v[0] !== 'visible' || !v[1] || v[2] < 40 || v[3] < 25) throw new Error(`${l}: ${v}`); return v; };
+    console.log(`     asleep ${await asleep('before')}`);
+    eq(await da('awake', id), 'awake', 'output');
+    console.log(`     awake ${await awake('on')}`);
+    eq(await mgr.eval(`chrome.tabs.get(${n}).then(t => t.active)`), false, 'still in the background');
+    await da('click', id, '#corner');
+    await da('device', id, 'phone');
+    await da('device', id, 'off');
+    await awake('after a click and device mode');
+    await da('nav', id, base.replace('127.0.0.1', 'localhost') + 'dev');
+    await awake('on another site');
+    eq(await da('awake', id, 'off'), 'off', 'output of off');
+    eq(await attached(n), false, 'detached');
+    await asleep('off');
+    await da('close', id);
   });
 
   await check('27. SKILL.md main-world fetch/XHR recipe patches both paths; disable restores', async () => {

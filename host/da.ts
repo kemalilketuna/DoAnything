@@ -56,6 +56,8 @@ const HELP = `da - DoAnything CLI
   da device <tab> phone|tablet|both|off  see the tab as a phone (390 px) or tablet (768 px): touch and mobile user agent,
                                until off (Chrome attaches the debugger, Zen/Firefox needs da start); both: the two side by side in
                                frames that both say phone to the site, a reload ends it
+  da awake <tab> [off]         a background tab goes on as if it were in front (else Chrome slows its timers and stops its animations),
+                               until off (Chrome only; attaches the debugger and uses more CPU)
   da start [zen|firefox|firefox-developer-edition|nightly] [--restart] [--install <xpi>] [--port n] [--bin path]
                                start the browser with remote control (needed for nav, shot... on Zen/Firefox); --port is for Windows only
   da start chrome [--restart]  start Chrome without the "started debugging this browser" bar (for every extension)
@@ -377,6 +379,12 @@ async function main(a: string[]): Promise<void> {
       const mode = DEVICE_MODES.find((m) => m === a[2]);
       if (!mode || a.length > 3) return fail(`usage: da ${u}`);
       say(await call({ op: 'device', tab: t, mode }));
+      return;
+    }
+    case 'awake': {
+      const t = tab(arg(a, 1, 'awake <tab> [off]'));
+      if (a.length > 3 || (a[2] !== undefined && a[2] !== 'off')) return fail('usage: da awake <tab> [off]');
+      say(await call({ op: 'awake', tab: t, on: a[2] !== 'off' }));
       return;
     }
     case 'inspect':
