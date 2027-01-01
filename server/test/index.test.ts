@@ -39,6 +39,30 @@ it("keeps tombstones in the list", async () => {
 	expect(list.scripts.find((s: any) => s.id === "gone")).toMatchObject({ deleted: 1, rev: 2, code: "" });
 });
 
+it("keeps spaces apart; default is the old /scripts", async () => {
+	const at = (space: string, id: string, b: object) => call(`/spaces/${space}/scripts/${id}`, { method: "PUT", body: JSON.stringify(b) });
+	const ids = async (path: string) => ((await (await call(path)).json()) as any).scripts.map((s: any) => s.id);
+	await put("shared-id", body("old", 0));
+	expect((await at("work", "shared-id", body("work", 0))).status).toBe(200);
+	expect((await at("work", "shared-id", body("work2", 1))).status).toBe(200);
+	expect((await at("work", "shared-id", body("stale", 1))).status).toBe(409);
+	expect((await at("home", "h", body("h", 0))).status).toBe(200);
+	expect((await at("home", "h", body("", 1, { deleted: true }))).status).toBe(200);
+	expect(await ids("/spaces/work/scripts")).toEqual(["shared-id"]);
+	expect(await ids("/spaces/none/scripts")).toEqual([]);
+	expect(await ids("/spaces/default/scripts")).toEqual(await ids("/scripts"));
+	const old = ((await (await call("/scripts")).json()) as any).scripts;
+	expect(old.find((s: any) => s.id === "shared-id")).toMatchObject({ code: "old", rev: 1 });
+	expect(old.some((s: any) => s.id === "h")).toBe(false);
+	const { spaces } = (await (await call("/spaces")).json()) as any;
+	expect(spaces).toContainEqual({ name: "work", scripts: 1 });
+	expect(spaces).toContainEqual({ name: "home", scripts: 0 });
+	expect(spaces.find((s: any) => s.name === "default").scripts).toBe(old.filter((s: any) => !s.deleted).length);
+	expect((await at("Bad_Space", "a", body("x", 0))).status).toBe(400);
+	expect((await call("/spaces", {}, null)).status).toBe(401);
+	expect((await call("/spaces/work/scripts", {}, "nope")).status).toBe(401);
+});
+
 it("validates input", async () => {
 	expect((await put("Bad_Id", body("x", 0))).status).toBe(400);
 	expect((await put("ok", { code: 1 })).status).toBe(400);
