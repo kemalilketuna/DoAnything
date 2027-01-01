@@ -195,7 +195,7 @@ const pretty = (s: string) => {
 };
 
 export type BodyData = { body: string; base64Encoded: boolean };
-const TEXTY = /text|json|xml|javascript|html|x-www-form|svg/i;
+export const TEXTY = /text|json|xml|javascript|html|x-www-form|svg/i;
 export const decodeBase64 = (b64: string) => new TextDecoder().decode(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)));
 
 // The `da req` response-body text for fetched data: null = no longer available, { err } = the fetch failed.

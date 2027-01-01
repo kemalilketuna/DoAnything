@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Rdp, RdpPacket } from './rdp.ts';
 import { createGecko } from './session.ts';
+import { handleCapture } from './capture.ts';
 import { handleWatch } from './watch.ts';
+import type { CaptureEvent } from '../shared/capture.ts';
 
 // A DevTools server that speaks the watcher/netEvent packets recorded in rdp-notes.md (b).
 function fake(opts: { big?: number } = {}) {
@@ -215,4 +217,29 @@ test('redirects are linked by Location, also with concurrent requests in between
   assert.match(out, /response body:\n\(body no longer available\)/);
   assert.deepEqual(g.tabs.get(7)!.net.entries().map((e) => e.redirectTo), [3, undefined, undefined]);
   await g.shutdown();
+});
+
+test('capture: every resource, then headers and bodies; unwatch does not cut it off; stop ends the watch it began', async () => {
+  const f = fake();
+  const g = createGecko(async () => f.rdp);
+  const got: CaptureEvent[] = [];
+  const cap = (action: string, key?: string) => handleCapture(g, { id: 1, op: 'capture', tab: 7, action, key } as any, loc, (_, e) => void got.push(e));
+  assert.deepEqual(await cap('start', 'k1'), { tabId: 7, url: 'http://h/' });
+  await assert.rejects(cap('start', 'k2'), /already being captured/);
+  await cap('stop', 'k2'); // the key of another capture: nothing happens
+  await until(() => got.some((e) => e.method === 'capture.responseBody'));
+  await run(g, 'unwatch');
+  await cap('stop');
+  const of = (m: string) => got.find((e) => e.method === m)?.params as any;
+  assert.deepEqual(got.map((e) => e.method).sort(), ['capture.headers', 'capture.requestBody', 'capture.responseBody', 'capture.stopped', 'console-message.available', 'error-message.available', 'network-event.available', 'network-event.updated']);
+  assert.deepEqual(of('capture.headers'), { requestId: 'ne1', requestHeaders: { 'content-type': 'application/json', authorization: 'Bearer abc' }, responseHeaders: { 'x-lab': 'hello' } });
+  assert.deepEqual([of('capture.requestBody').body, of('capture.responseBody').body, of('capture.stopped')], ['{"a":1}', '{"ok":true}', { unread: 0 }]);
+  assert.equal(g.tabs.size, 0);
+  await run(g, 'watch');
+  await cap('start', 'k3');
+  await cap('stop');
+  assert.equal(g.tabs.get(7)?.watching, true); // it was there before
+  await cap('start', 'k4');
+  await g.shutdown();
+  assert.match((got.at(-1)!.params as any).reason, /connection to the browser was lost/);
 });

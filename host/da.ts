@@ -5,6 +5,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
+import { DRAIN_MS } from '../shared/capture.ts';
 import { DEVICE_MODES } from '../shared/device.ts';
 import { diffCaptures, formatDiff } from '../shared/netdiff.ts';
 import * as endpoint from './endpoint.ts';
@@ -21,6 +22,7 @@ import { isLocalRequire } from '../shared/userscript.ts';
 import { MAX_NATIVE_MESSAGE } from './assets.ts';
 import { compiled, root } from './layout.ts';
 import type { Status } from './doctor.ts';
+import type { Manifest } from './capture.ts';
 import type { ExtensionRequest, LsEntry, Versions, Without } from '../shared/protocol.ts';
 
 const HELP = `da - DoAnything CLI
@@ -42,6 +44,11 @@ const HELP = `da - DoAnything CLI
   da console <tab> [--clear] [--raw] console output and uncaught errors since watch (secret key=value pairs masked)
   da record start <tab> [--reload]  record what is done on the page (clicks, typing, keys, submits, page changes), its requests and its console
   da record stop <tab> [--raw] end it and print all of it in one list by time (typed text is left out unless the site puts it in a URL or message; secrets masked)
+  da capture start <tab> <dir> [--reload]
+                               write every network and console event of the tab to disk until stop, without the limits of da net (1000) and
+                               da console (500) and without the 15 minutes: <dir> is made new, with events.jsonl and manifest.json (secrets masked)
+  da capture stop <tab>        end it and print the manifest; exit code 1 when it is incomplete (tab closed, Cancel, disk full)
+  da capture status <tab>      print the manifest of the running (or last) capture
   da inspect <tab>             page summary: frames, scripts, storage keys, cookie names, service workers, resources
   da listeners <tab> <selector> [--ancestors]  event listeners of an element (and ancestors, window)
   da ax <tab> [selector]       accessibility tree (compact)
@@ -152,7 +159,7 @@ const timeoutMs = endpoint.requestTimeoutMs() + 2000;
 type Request = Without<ExtensionRequest, 'id'>;
 
 const call = async (req: Request): Promise<unknown> => ask(await pick('tab' in req ? req.tab : undefined), req);
-const ask = async (c: Conn, req: Request): Promise<unknown> => (await exchange(c.path, req, timeoutMs)).result;
+const ask = async (c: Conn, req: Request): Promise<unknown> => (await exchange(c.path, req, req.op === 'capture' ? timeoutMs + DRAIN_MS : timeoutMs)).result;
 
 // One connection to a host: it proves itself and names its profile, then answers `req`, if any.
 function exchange(path: string, req: Request | undefined, ms: number): Promise<{ profile?: Profile; result?: unknown }> {
@@ -478,6 +485,17 @@ async function main(a: string[]): Promise<void> {
       const t = tab(arg(pos, 1, u));
       if (pos.length !== 2 || (pos[0] !== 'start' && pos[0] !== 'stop')) fail(`usage: da ${u}`);
       return say(await call(pos[0] === 'start' ? { op: 'record', tab: t, action: 'start', reload: f['--reload'] } : { op: 'record', tab: t, action: 'stop', raw: f['--raw'] }));
+    }
+    case 'capture': {
+      const { pos, f } = flags(a, ['--reload']);
+      const u = 'capture start <tab> <dir> [--reload] | stop <tab> | status <tab>';
+      const [action] = pos;
+      const t = tab(arg(pos, 1, u));
+      if ((action !== 'start' && action !== 'stop' && action !== 'status') || pos.length !== (action === 'start' ? 3 : 2)) return fail(`usage: da ${u}`);
+      const m = (await call(action === 'start' ? { op: 'capture', tab: t, action, dir: path.resolve(pos[2]!), reload: f['--reload'] } : { op: 'capture', tab: t, action })) as Manifest;
+      say(JSON.stringify(m, null, 2), true);
+      if (action === 'stop' && m.status !== 'complete') process.exitCode = 1;
+      return;
     }
     case 'trace': {
       const { pos, f } = flags(a, ['--raw'], ['--at', '--xhr', '--event']);

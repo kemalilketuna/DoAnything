@@ -15,6 +15,7 @@ import { click } from '../gecko/input.ts';
 import { connectRdp } from '../gecko/rdp.ts';
 import { createGecko, type Tab } from '../gecko/session.ts';
 import { check, eq, results, sleep, until } from './harness.ts';
+import { captureScenario } from './capture-scenario.ts';
 import { recordScenario } from './record-scenario.ts';
 
 const repo = path.resolve(import.meta.dirname, '..');
@@ -331,6 +332,8 @@ try {
       }
     } finally { await g.shutdown(); }
   }, async () => {});
+
+  await captureScenario('8d.', da, daFail);
 
   await check('9. type returns value; key Enter submits; hidden element has no box', async () => {
     eq(await da('type', T, '#inp', 'hello'), 'hello', 'value');

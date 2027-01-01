@@ -2,12 +2,14 @@ import fs from 'node:fs';
 import net from 'node:net';
 import { createFrameDecoder, createLineDecoder, encodeFrame } from '../shared/framing.ts';
 import { EXTENSION_OPS, unknownOp } from '../shared/protocol.ts';
-import type { HostRequest } from '../shared/protocol.ts';
+import type { ExtensionRequest, HostRequest, Without } from '../shared/protocol.ts';
 import { gmAbort, gmChunk, gmFetch } from './gmfetch.ts';
 import { claimImport, importIds, importScript, importSyncConfig } from './import.ts';
 import * as store from './store.ts';
 import * as endpoint from './endpoint.ts';
 import { createRelay } from './relay.ts';
+import { createCaptures, type Manifest } from './capture.ts';
+import { DRAIN_MS, type CaptureEvent } from '../shared/capture.ts';
 import { errMsg } from '../shared/error.ts';
 import { isProfileId, MAX_LABEL, type Profile } from '../shared/profile.ts';
 
@@ -30,8 +32,39 @@ const relay = createRelay<net.Socket>({ send, reply, timeoutMs, isChromium, driv
 const driver: Promise<Driver | undefined> =
   isChromium
     ? Promise.resolve(undefined)
-    : import('../gecko/driver.ts').then((m) => m.createDriver({ app: APP as Exclude<typeof APP, 'chrome' | 'edge' | 'brave'>, askExtension: relay.ask }));
+    : import('../gecko/driver.ts').then((m) => m.createDriver({ app: APP as Exclude<typeof APP, 'chrome' | 'edge' | 'brave'>, askExtension: relay.ask, onCapture }));
 driver.catch((e) => log('driver failed', e));
+
+// ---- da capture: the browser sends the events, this process writes them ----
+const captures = createCaptures(BROWSER);
+type CaptureReq = Extract<ExtensionRequest, { op: 'capture' }>;
+const source = async (req: Without<CaptureReq, 'id'>) =>
+  (isChromium ? relay.ask(req, timeoutMs + DRAIN_MS) : (await driver)!.handle({ id: 0, ...req } as CaptureReq)) as Promise<{ tabId: number; url?: string }>;
+function onCapture(key: string, event: CaptureEvent): void {
+  if (!captures.append(key, event)) release(key);
+}
+// Only the capture of that key ends: another one on the tab goes on.
+function release(key: string, tab: CaptureReq['tab'] | undefined = captures.tabOf(key)): void {
+  if (tab !== undefined) source({ op: 'capture', action: 'stop', tab, key }).catch((e) => log('capture', e));
+}
+async function capture(req: CaptureReq): Promise<Manifest> {
+  const { tab } = req;
+  if (req.action === 'start') {
+    const key = captures.start(String(req.dir));
+    try {
+      return captures.started(key, await source({ op: 'capture', action: 'start', tab, key, reload: !!req.reload }));
+    } catch (e) {
+      release(key, tab);
+      captures.failed(key, errMsg(e));
+      throw e;
+    }
+  }
+  const known = typeof tab === 'number' ? captures.of(tab) : undefined;
+  if (known && (known.endedAt || req.action === 'status')) return known; // the tab may be closed by now
+  const { tabId } = await source({ op: 'capture', action: req.action, tab });
+  if (req.action === 'stop') captures.closeTab(tabId, 'the browser did not know of this capture any more');
+  return captures.of(tabId) ?? Promise.reject(new Error(`tab ${tabId} is not being captured: run "da capture start ${tabId} <folder>" first`));
+}
 
 // ---- requests from the extension ----
 // Coerced again: the extension is trusted, but the frame is still data from another process.
@@ -77,8 +110,9 @@ function reply(sock: net.Socket, msg: unknown): void {
 }
 
 const decoder = createFrameDecoder((msg) => {
-  const m = msg as { id?: number; op?: string; ok?: boolean; result?: unknown; error?: string; profile?: Partial<Profile> };
+  const m = msg as { id?: number; op?: string; ok?: boolean; result?: unknown; error?: string; profile?: Partial<Profile>; key?: unknown; event?: CaptureEvent };
   if (m.op === 'hello') return onHello(m.profile);
+  if (m.op === 'captured') return onCapture(String(m.key), m.event!);
   if (typeof m.id !== 'number') return;
   if (m.op) handleHostRequest(m as HostRequest);
   else relay.onReply(m.id, m as { ok: boolean });
@@ -105,6 +139,7 @@ const server = net.createServer((sock) => {
       reply(sock, { id: req.id, ok: false, error: `unknown op: ${req.op}` });
       return;
     }
+    if (req.op === 'capture') return void capture(req as CaptureReq).then((result) => reply(sock, { id: req.id, ok: true, result }), (e) => reply(sock, { id: req.id, ok: false, error: errMsg(e) }));
     relay.request(sock, req);
   });
   sock.on('data', (d: string) => {
@@ -159,6 +194,7 @@ function shutdown(): void {
   clearTimeout(listenRetry);
   clearTimeout(noHello);
   relay.close();
+  captures.shutdown();
   for (const s of sockets) s.destroy();
   server.close();
   // A newer host (the same profile's reconnect) may have taken the path since; its socket is not ours to remove.

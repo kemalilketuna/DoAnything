@@ -12,6 +12,7 @@ import { promisify } from 'node:util';
 import { EXTENSION_ID } from '../shared/constants.ts';
 import { dataDirIn } from '../shared/home.ts';
 import { check, eq, results, sleep, until } from './harness.ts';
+import { captureScenario } from './capture-scenario.ts';
 import { recordScenario } from './record-scenario.ts';
 
 const repo = path.resolve(import.meta.dirname, '..');
@@ -770,6 +771,8 @@ GM_download({ url: '/redir', name: 'e2e-redir.json', onload: () => (document.bod
     const x = (await cdp.send('Target.getTargets')).targetInfos.find((i: any) => i.url.includes(u));
     await cdp.send('Target.activateTarget', { targetId: x.targetId });
   });
+
+  await captureScenario('18d.', da, daFail);
 
   await check('19. inspect: cookie name + httpOnly, storage key, no values', async () => {
     const i = await da('inspect', tn);

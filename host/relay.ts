@@ -39,10 +39,10 @@ export function createRelay<S>({ send, reply, timeoutMs, isChromium, driver }: {
   }
 
   return {
-    ask<T>(req: Parameters<Ask>[0]): Promise<T> {
+    ask<T>(req: Parameters<Ask>[0], ms = timeoutMs): Promise<T> {
       return new Promise((ok, no) => {
         const id = nextId++;
-        const timer = setTimeout(() => (asks.delete(id), no(new Error('timeout: the extension did not answer'))), timeoutMs);
+        const timer = setTimeout(() => (asks.delete(id), no(new Error('timeout: the extension did not answer'))), ms);
         asks.set(id, { ok, no, timer });
         send({ ...req, id });
       });

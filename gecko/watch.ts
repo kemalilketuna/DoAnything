@@ -12,7 +12,7 @@ type Req = Extract<ExtensionRequest, { op: (typeof CDP_OPS)[number] }>;
 const GONE = /noSuchActor|no such actor|not found/i;
 const POST_MAX = 1_000_000; // chars of a request body kept in the log view
 const TARGETS_MAX = 200; // live frame targets of one tab
-const BODY_MAX = 16_000_000; // chars of a response body read for `da req`
+export const BODY_MAX = 16_000_000; // chars of a response body read for `da req`
 
 // Resource packets of this tab's watcher -> its net and console logs.
 function feed(s: Tab, p: RdpPacket, kind: 'available' | 'updated') {
@@ -22,6 +22,7 @@ function feed(s: Tab, p: RdpPacket, kind: 'available' | 'updated') {
       if (type === 'network-event') s.net.handle(kind, r);
       else if (type === 'network-event-stacktrace') { if (kind === 'available') s.net.handle('stack', { ...r, actor: s.stackActors.get(p.from as string) }); }
       else if (kind === 'available' && (type === 'console-message' || type === 'error-message')) s.con.handle(type, r);
+      s.captureFeed?.(type, kind, r);
     }
   }
 }
@@ -67,7 +68,7 @@ async function ask(g: Gecko, e: NetEntry, type: string, to = e.requestId, params
   }
 }
 
-async function responseBody(g: Gecko, e: NetEntry, clip = false): Promise<BodyData | null> {
+export async function responseBody(g: Gecko, e: NetEntry, clip = false): Promise<BodyData | null> {
   const r = await ask(g, e, 'getResponseContent');
   const c = r?.content;
   if (!c || r!.contentDiscarded || c.text === undefined) return null;
@@ -119,12 +120,15 @@ export async function handleWatch(g: Gecko, req: Req, loc: Located): Promise<unk
   if (req.op === 'watch') {
     return g.withTab(loc, async (s) => {
       await startWatch(g, s);
+      s.keepWatch = true;
       if (req.reload) await reloaded(() => g.chrome(`${tabOf(s.bcid)}.linkedBrowser.browsingContext.currentWindowGlobal.innerWindowId`, 3000), () => g.request(s.desc, 'reloadDescriptor', {}));
       return { tabId, watching: true };
     });
   }
   if (req.op === 'unwatch') {
-    await g.detach(tabId);
+    const s = g.tabs.get(tabId);
+    if (s?.capture) s.keepWatch = false; // the capture goes on until its own stop
+    else await g.detach(tabId);
     return { tabId, watching: false };
   }
   const s = g.tabs.get(tabId);

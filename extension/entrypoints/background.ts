@@ -3,7 +3,8 @@ import { runsHere } from '../../shared/matchPattern.ts';
 import { tabMatches } from '../../shared/page.ts';
 import { readCapped } from '../lib/gmfetch.ts';
 import { handleActions } from '../lib/actions.ts';
-import { handleCdp, initCdp, setAwake } from '../lib/cdp.ts';
+import { handleCapture } from '../lib/capture.ts';
+import { dropCaptures, handleCdp, initCdp, setAwake } from '../lib/cdp.ts';
 import { handleDevice } from '../lib/device.ts';
 import { startRecord, stopRecord } from '../lib/record.ts';
 import { hasRecord, initRecorder, startEvents, stopEvents } from '../lib/recorder.ts';
@@ -77,6 +78,7 @@ export default defineBackground(() => {
       void userScriptsAvailable().then((userScriptsAvailable) => patchStatus({ userScriptsAvailable }));
     },
     onDown: (reason) => {
+      dropCaptures();
       void patchStatus({ connected: false, lastError: reason });
     },
     onMessage: onNative,
@@ -309,6 +311,7 @@ export default defineBackground(() => {
     }
     const tab = await resolveTab(req.tab);
     if (req.op === 'record') return import.meta.env.FIREFOX ? startEvents(tab) : startRecord(req, tab);
+    if (req.op === 'capture' && !import.meta.env.FIREFOX) return handleCapture(req, tab, link.post);
     if (!import.meta.env.FIREFOX && (CDP_OPS as readonly string[]).includes(req.op)) return limitOpResult(await handleCdp(req as Parameters<typeof handleCdp>[0], tab.id!));
     if (req.op === 'close') {
       await chrome.tabs.remove(tab.id!);

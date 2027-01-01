@@ -8,6 +8,7 @@ import { chromeConsole, evalIn, evalRaw, evalString, finite, EVAL_MS } from './e
 import { checkListener, checkSocket, sockHolders, lsofListeners, statSock } from './listener.ts';
 import { connectRdp, RdpRefused, type Rdp, type RdpPacket } from './rdp.ts';
 import { errMsg } from '../shared/error.ts';
+import type { Capture } from '../shared/capture.ts';
 import { createConsoleLog } from '../shared/consolelog.ts';
 import type { NetLog } from '../shared/netlog.ts';
 import { createRdpConsole } from './console.ts';
@@ -36,7 +37,7 @@ const sameUrl = (a: unknown, b: string) => typeof a === 'string' && a.split('#')
 const CLOSED = /connection closed/i;
 
 // A request of this host to the extension (the relay adds the id).
-export type Ask = <T = LocateResult>(req: Without<LocateRequest | Extract<ExtensionRequest, { op: 'device' | 'record' }>, 'id'>) => Promise<T>;
+export type Ask = <T = LocateResult>(req: Without<LocateRequest | Extract<ExtensionRequest, { op: 'device' | 'record' | 'capture' }>, 'id'>) => Promise<T>;
 /** Nothing listens: the browser runs without remote control (as opposed to a listener that fails the checks). */
 export class RemoteOff extends Error {}
 
@@ -49,6 +50,9 @@ export type Tab = {
   watching: boolean; targets: Map<string, string | undefined>; // frame/worker target actor -> its thread actor, kept by `watch`
   stackActors: Map<string, string>; // frame target actor -> its networkContent actor, which holds request stacks
   net: NetLog; con: ReturnType<typeof createConsoleLog>; watcher?: string; off?: () => void;
+  capture?: Capture; // `da capture`: no idle detach until its stop
+  keepWatch?: boolean; // `da watch` (or `record`) also runs: the watch stays after the capture
+  captureFeed?: (type: string, kind: 'available' | 'updated', resource: any) => void;
 };
 
 // shortcut: env override applies to every timer; test-only.
@@ -65,7 +69,7 @@ export function createGecko(open: () => Promise<Rdp>) {
 
   const reset = () => {
     sess = undefined;
-    for (const s of tabs.values()) clearTimeout(s.timer);
+    for (const s of tabs.values()) (clearTimeout(s.timer), s.capture?.end('the connection to the browser was lost'));
     tabs.clear();
     cache.clear();
   };
@@ -145,6 +149,7 @@ export function createGecko(open: () => Promise<Rdp>) {
     tabs.delete(tabId);
     clearTimeout(s.timer);
     s.off?.();
+    s.capture?.end('the tab was closed');
     s.watching = false;
     if (s.watcher && sess) void sess.then((r) => { r.oneway(s.watcher!, 'unwatchResources', { resourceTypes: WATCHED }); r.oneway(s.watcher!, 'unwatchTargets', { targetType: 'frame' }); }).catch(() => {});
     scheduleEnd(); // the logs go with the tab's state, unless a recording holds them
@@ -152,7 +157,7 @@ export function createGecko(open: () => Promise<Rdp>) {
 
   function touch(s: Tab) {
     clearTimeout(s.timer);
-    if (tabs.get(s.tabId) !== s) return;
+    if (tabs.get(s.tabId) !== s || s.capture) return;
     s.timer = setTimeout(() => void detach(s.tabId), idleMs(s.watching));
     s.timer.unref?.();
   }

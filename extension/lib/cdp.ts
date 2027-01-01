@@ -1,3 +1,4 @@
+import type { Capture } from '../../shared/capture.ts';
 import { createConsoleLog } from '../../shared/consolelog.ts';
 import { DEVICES, userAgentOverride } from '../../shared/device.ts';
 import type { Held } from '../../shared/device.ts';
@@ -22,6 +23,9 @@ export type CdpSession = {
   awake?: boolean; // `da awake`: held the same way
   left?: () => void; // removes the listener that ends `both` with its page
   rec?: Recording; // coverage or trace running: keeps the Debugger on and the session as long as a watch
+  capture?: Capture; // `da capture`: no idle detach until its stop
+  captureOff?: () => void; // removes its listener
+  keepWatch?: boolean; // `da watch` (or `record`) also runs: the watch stays after the capture
   listeners: Set<(method: string, params: any) => void>; // temporary hooks for one-shot calls
   listen(fn: (method: string, params: any) => void): () => void; // returns the remover
   net: ReturnType<typeof createNetLog>;
@@ -82,7 +86,7 @@ async function touch(s: CdpSession): Promise<void> {
   const ms = await idleMs(s.watching || !!s.rec);
   if (sessions.get(s.tabId) !== s) return; // detached meanwhile
   clearTimeout(s.timer);
-  if (held(s) && !s.watching && !s.rec) return;
+  if (s.capture || (held(s) && !s.watching && !s.rec)) return;
   s.timer = setTimeout(() => (cut(s.tabId, 'idle'), void release(s.tabId)), ms);
 }
 
@@ -100,6 +104,17 @@ async function release(tabId: number): Promise<void> {
   s.con = createConsoleLog();
 }
 
+// After `da capture stop`: only a watch of its own stays.
+export async function endWatch(s: CdpSession): Promise<void> {
+  s.captureOff?.();
+  s.capture = s.captureOff = undefined;
+  if (!s.keepWatch) await release(s.tabId);
+}
+// The host is gone, and the files with it.
+export function dropCaptures(): void {
+  for (const s of sessions.values()) if (s.capture) void (s.capture.end(), endWatch(s));
+}
+
 // Drops timer, buffers and map entry; the debugger is detached unless Chrome already did it.
 export async function detach(tabId: number, alreadyDetached = false): Promise<void> {
   const s = sessions.get(tabId);
@@ -107,6 +122,7 @@ export async function detach(tabId: number, alreadyDetached = false): Promise<vo
   sessions.delete(tabId);
   clearTimeout(s.timer);
   s.watching = false;
+  s.capture?.end(ended.get(tabId)?.slice(10) ?? 'the tab was closed or the debugger detached');
   s.listeners.clear();
   if (!alreadyDetached) await chrome.debugger.detach({ tabId }).catch(() => {});
 }
@@ -364,10 +380,12 @@ type CdpReq = Extract<ExtensionRequest, { op: (typeof CDP_OPS)[number] }>;
 export async function handleCdp(req: CdpReq, tabId: number): Promise<unknown> {
   if (req.op === 'watch') {
     return withSession(tabId, async (s) => {
+      const bodies = s.capture ? { maxTotalBufferSize: 200_000_000, maxResourceBufferSize: 20_000_000 } : { maxTotalBufferSize: 20_000_000, maxResourceBufferSize: 2_000_000 };
+      if (s.watching && s.capture) await s.send('Network.enable', bodies); // takes the new sizes
       if (!s.watching) {
         s.watching = true; // before enabling so early events are kept
         try {
-          await s.send('Network.enable', { maxTotalBufferSize: 20_000_000, maxResourceBufferSize: 2_000_000 });
+          await s.send('Network.enable', bodies);
           await s.send('Runtime.enable');
           await asyncStacks(s);
           await s.send('Log.enable');
@@ -377,13 +395,16 @@ export async function handleCdp(req: CdpReq, tabId: number): Promise<unknown> {
         }
         ended.delete(tabId);
       }
+      s.keepWatch = true;
       if (req.reload) await reloaded(async () => (await s.send('Page.getFrameTree')).frameTree.frame.loaderId, () => s.send('Page.reload'));
       return { tabId, watching: true };
     });
   }
   if (req.op === 'unwatch') {
     ended.delete(tabId);
-    await release(tabId);
+    const s = sessions.get(tabId);
+    if (s?.capture) s.keepWatch = false; // the capture goes on until its own stop
+    else await release(tabId);
     return { tabId, watching: false };
   }
   const s = await watched(tabId);

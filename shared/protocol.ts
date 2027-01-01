@@ -65,6 +65,9 @@ export type ExtensionRequest =
   | { id: number; op: 'trace'; tab: Tab; action: 'stop'; raw?: boolean }
   | { id: number; op: 'record'; tab: Tab; action: 'start'; reload?: boolean }
   | { id: number; op: 'record'; tab: Tab; action: 'stop'; raw?: boolean }
+  // `dir` is from da, for the host; the host names the capture with `key` and passes that on instead
+  | { id: number; op: 'capture'; tab: Tab; action: 'start'; dir?: string; key?: string; reload?: boolean }
+  | { id: number; op: 'capture'; tab: Tab; action: 'stop' | 'status'; key?: string }
   | { id: number; op: 'click'; tab: Tab; selector: string }
   | { id: number; op: 'type'; tab: Tab; selector: string; text: string }
   | { id: number; op: 'key'; tab: Tab; key: string }
@@ -97,7 +100,7 @@ export const ACTION_OPS = ['click', 'type', 'key', 'nav', 'wait'] as const;
 export const DEVTOOLS_OPS = [...CDP_OPS, ...INSPECT_OPS, ...ACTION_OPS] as const;
 
 export const EXTENSION_OPS = [
-  'tabs', 'eval', 'open', 'close', 'device', 'awake', 'record', ...DEVTOOLS_OPS, 'ls', 'cat', 'write', 'rm', 'enable', 'disable', 'review', 'version', 'sync', 'profile', 'status',
+  'tabs', 'eval', 'open', 'close', 'device', 'awake', 'record', 'capture', ...DEVTOOLS_OPS, 'ls', 'cat', 'write', 'rm', 'enable', 'disable', 'review', 'version', 'sync', 'profile', 'status',
 ] as const satisfies readonly ExtensionRequest['op'][];
 // The other direction: every request op is in the list, or the host would refuse it as unknown.
 true satisfies [Exclude<ExtensionRequest['op'], (typeof EXTENSION_OPS)[number]>] extends [never] ? true : false;
@@ -139,4 +142,5 @@ export type Without<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> :
 
 // extension -> host, no id: `{ op: 'hello', profile }`, first on every connection (the host's socket is named after the profile) and
 // again when its label changes. host -> extension, no id: `{ op: 'ready', import? }` once the host serves; `import`: this profile
-// may take the scripts on disk.
+// may take the scripts on disk. extension -> host, no id: `{ op: 'captured', key, event }`, one event of a running `da capture` (Chromium;
+// on Gecko the host makes them itself).

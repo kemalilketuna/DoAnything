@@ -52,6 +52,7 @@ DoAnything exists to put custom JS straight into the user's browser, so the runn
 - background tab that must keep working: `da awake <tab> [off]` (Chrome only). Chrome slows the timers of a tab that is not in front and stops its animations, so a page can hang half loaded or a count, a lazy list or a transition never end: `awake` makes it visible, focused and drawing until `off`, Cancel on the yellow bar, or the tab closes. It uses CPU: always run `off` when done. Not needed for `click`, `type` and `key`.
 - network: `da watch <tab> [--reload] | unwatch <tab> | net <tab> [--all] [--grep re] [--json] [--raw] | req <tab> <n> [--raw] | har <tab> <out.har> [--raw] | console <tab> [--clear] [--raw] | net-diff <a.json> <b.json>`
 - what happened, in order: `da record start <tab> [--reload] | record stop <tab> [--raw]`: what is done on the page, its requests and its console by time; see "Find out what happens"
+- evidence on disk: `da capture start <tab> <dir> [--reload] | capture stop <tab> | capture status <tab>`: every network and console event, without a limit in number or time; see "Evidence on disk"
 - code: `da listeners <tab> <selector> [--ancestors] | sources <tab> | source <tab> <id|url> [--grep re] [--lines a:b] | coverage start|stop <tab> | trace start <tab> --at <script>:<line>:<col> '<expr>, …' | trace start <tab> --xhr <url part> | trace start <tab> --event <type> | trace stop <tab> [--raw]`
 - actions (trusted input): `da click <tab> <selector> | type <tab> <selector> <text|-> | key <tab> <key> | nav <tab> <url> | wait <tab> <selector> [ms]`
 - scripts: `da ls | cat <id> | write <id> <file|-> | enable|disable|rm <id> | review <id> safe|caution|risky <note>`
@@ -71,6 +72,7 @@ For a problem on a page, a question about a site, reverse engineering, and befor
 | a name, URL or text to look for in the code | `da source <tab> <url> --grep <re>` |
 | a request in the log, and you need what it sent and got back | `da req <tab> <n>` |
 | only an interest in the traffic, over a long time, as a HAR file or two captures compared | `da watch`, then `da net`, `da har`, `da net-diff` |
+| a long or busy run whose whole network and console must be kept as evidence | `da capture` |
 | a question about the look or the DOM | `da shot`, `da eval` |
 
 When you do not know where to look, a recording usually leads to the rest:
@@ -98,6 +100,23 @@ Who acts:
 - The user, when it needs them (login, captcha, their own data), when you could not reproduce it, or when the action has an effect outside the page: paying, ordering, sending, posting, deleting. This is their real account, so never do those yourself to see what happens. Start the recording first (it waits for them, up to 15 minutes), then ask in one sentence for the action and a word when it is done ("Kaydı başlattım: sepete bir kez ekle, bitince yaz"), and run `da record stop` when they answer. If they are about to type a password, add that typed text is left out, except where the site puts it in a URL, a request or a message.
 
 Limits: it follows the tab over page loads and other sites, for 15 minutes; a `new tab` line gives the id of a tab the page opened (on Chrome only when the recorded one is in front), which is not recorded itself. A `note:` line says what is missing (Cancel on the yellow bar, tab closed): never read that as "nothing happened". On Chrome requests and console of cross-site iframes are missing.
+
+### Evidence on disk
+
+`da net` keeps the last 1000 requests, `da console` the last 500 messages, and a watch ends after 15 idle minutes. `da capture` has none of these limits: it writes each event to a folder as it comes. Use it when a run is long or busy, or when its record must be kept and checked later; for finding out what an action does, `da record` is shorter to read.
+
+```sh
+da capture start 12 ~/runs/checkout-1 --reload   # the folder must not exist yet, its parent must
+# … the run, as long as it takes …
+da capture stop 12                               # waits for open requests and bodies, prints manifest.json
+```
+
+- `manifest.json`: `status` is `complete` only when every event up to `stop` is in the file. `incomplete` (`stop` exits with 1) says why in `issues`: tab closed, Cancel on the yellow bar, browser quit, disk full, 4 GB reached. `recording` with no capture running means the host was killed. Never report `incomplete` or `recording` as a full record, and never delete such a folder yourself.
+- `missing` counts headers and bodies the browser no longer had (a page that went away, a body over its buffer). The capture is still `complete`; if a body matters, look for its `capture.missing` line.
+- `events.jsonl`: one event per line, `{ sequence, observedAt, method, params }`, no gaps in `sequence`. Chrome: the DevTools events (`Network.*`, `Runtime.consoleAPICalled`, `Runtime.exceptionThrown`, `Log.entryAdded`), WebSocket frames too. Zen/Firefox: `network-event.available` and `.updated`, `console-message.available`, `error-message.available`, without WebSocket frames. From `da` itself: `capture.responseBody`, `capture.requestBody`, `capture.headers` (Zen/Firefox), `capture.missing`, `capture.stopped`. Join them by `requestId` (on Zen/Firefox the `actor` of `network-event.available`). Read it with `jq` or `grep`, never whole.
+- Secrets are masked by name (as in `da req`) before they are written and there is no `--raw`. A secret under an ordinary name, or written into a page's source code, is not recognised, and page content and personal data stay too: keep the folder out of git and do not publish it.
+- `da net`, `req`, `record` and the rest work meanwhile, and `da unwatch` does not end a capture: always run `capture stop`, or the yellow bar stays and the file grows.
+- Not in it: what came before `start`, other tabs, workers, and on Chrome cross-site iframes.
 
 ### Trace
 
@@ -160,7 +179,7 @@ signal.addEventListener('abort', () => { window.fetch = of; XMLHttpRequest.proto
 
 ## Privacy and output
 
-- Credential headers, secret URL params (token, code, key, signature...), URL userinfo, URLs nested in param values, redirect/referer headers and initiator frame URLs are redacted by default (`da net --grep` matches the redacted URL); so are values of secret keys (`token`, `password`, `accessKey`...) in JSON and form bodies, WebSocket frames, console text, `da record` labels and `da trace` values. Use `--raw` only when the value itself is needed; never paste tokens or cookies into scripts or chat.
+- Credential headers, secret URL params (token, code, key, signature...), URL userinfo, URLs nested in param values, redirect/referer headers and initiator frame URLs are redacted by default (`da net --grep` matches the redacted URL); so are values of secret keys (`token`, `password`, `accessKey`...) in JSON and form bodies, WebSocket frames, console text, `da record` labels, `da trace` values and `da capture` files. Use `--raw` only when the value itself is needed; never paste tokens or cookies into scripts or chat.
 - Prefer `da net --grep` and `da source --grep` over dumping whole bodies or bundles.
 
 ## Script format

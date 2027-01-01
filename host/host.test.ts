@@ -126,6 +126,44 @@ test('da tabs and eval round trip', { timeout: TEST_MS }, async () => {
   assert.equal((await evm).out.trim(), '7');
 });
 
+test('da capture: events go to disk until stop; stop exits 1 when the browser cut it off; a start that fails leaves nothing', { timeout: TEST_MS }, async () => {
+  const dir = path.join(home, 'cap');
+  const event = (key: string, sequence: number, method: string, params = {}) => toHost({ op: 'captured', key, event: { sequence, observedAt: '', method, params } });
+  const begin = async (to: string) => {
+    const p = da('capture', 'start', '5', to);
+    const q = await next((m) => m.op === 'capture' && m.action === 'start');
+    assert.equal(q.dir, undefined);
+    event(q.key, 1, 'Network.requestWillBeSent', { request: { headers: { Cookie: 'S3CR3T' } } });
+    toHost({ id: q.id, ok: true, result: { tabId: 5, url: 'https://a.com/' } });
+    const r = await p;
+    assert.equal(r.code, 0, r.err);
+    return q.key as string;
+  };
+  const key = await begin(dir);
+  const live = await da('capture', 'status', '5');
+  assert.deepEqual([JSON.parse(live.out).status, JSON.parse(live.out).events], ['recording', 1]);
+  const stop = da('capture', 'stop', '5');
+  const q = await next((m) => m.op === 'capture' && m.action === 'stop');
+  await wait(1200); // longer than the time other requests get
+  event(key, 2, 'capture.stopped');
+  toHost({ id: q.id, ok: true, result: { tabId: 5 } });
+  const r = await stop;
+  assert.deepEqual([r.code, JSON.parse(r.out).status], [0, 'complete'], r.err);
+  assert.doesNotMatch(fs.readFileSync(path.join(dir, 'events.jsonl'), 'utf8'), /S3CR3T/);
+
+  event(await begin(path.join(home, 'cap2')), 2, 'capture.stopped', { reason: 'the tab was closed' });
+  const cut = await da('capture', 'stop', '5'); // the tab is gone: the host knows
+  assert.deepEqual([cut.code, JSON.parse(cut.out).issues], [1, ['the tab was closed']]);
+
+  const bad = da('capture', 'start', '6', path.join(home, 'cap3'));
+  const b = await next((m) => m.op === 'capture' && m.action === 'start');
+  toHost({ id: b.id, ok: false, error: 'no tab 6' });
+  assert.match((await bad).err, /no tab 6/);
+  assert.equal(fs.existsSync(path.join(home, 'cap3')), false);
+  assert.equal((await next((m) => m.op === 'capture' && m.action === 'stop')).key, b.key); // nothing may go on sending
+  assert.match((await da('capture', 'start', '5', dir)).err, /EEXIST/);
+});
+
 test('da open and close are forwarded', { timeout: TEST_MS }, async () => {
   const o = da('open', 'https://b.com/');
   const q = await next((m) => m.op === 'open');
