@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// End-to-end in a real Chrome for Testing. Run `pnpm build` first.
+// End-to-end in a real Chrome for Testing. Run `pnpm build` first. Headless: no window takes the focus from what you are doing.
 import { execFile, spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
@@ -271,17 +271,21 @@ document.documentElement.dataset.fromLink = '1';
   fs.mkdirSync(path.join(udd, 'Default'), { recursive: true });
   fs.writeFileSync(path.join(udd, 'Default/Preferences'), JSON.stringify({ download: { default_directory: dlDir, prompt_for_download: false } }));
   const bin = await chromeBinary();
-  chrome = spawn(
-    bin,
-    [`--user-data-dir=${udd}`, `--load-extension=${ext}`, `--ignore-certificate-errors-spki-list=${spki}`, '--host-resolver-rules=MAP e2e-link.example.com 127.0.0.1', '--remote-debugging-port=0', '--no-first-run', '--no-default-browser-check', '--window-size=1200,800', 'about:blank'],
-    { stdio: 'ignore' },
-  );
-  const exited = new Promise<void>((r) => chrome!.on('exit', () => r()));
-  const dta = await until('DevToolsActivePort', () => {
-    const p = path.join(udd, 'DevToolsActivePort');
-    return fs.existsSync(p) && fs.readFileSync(p, 'utf8').split('\n').length >= 2 ? fs.readFileSync(p, 'utf8').split('\n') : false;
-  });
-  const cdp = await Cdp.open(`ws://127.0.0.1:${dta[0]}${dta[1]}`);
+  const launch = async () => {
+    fs.rmSync(path.join(udd, 'DevToolsActivePort'), { force: true }); // of an earlier launch
+    const c = (chrome = spawn(
+      bin,
+      ['--headless=new', `--user-data-dir=${udd}`, `--load-extension=${ext}`, `--ignore-certificate-errors-spki-list=${spki}`, '--host-resolver-rules=MAP e2e-link.example.com 127.0.0.1', '--remote-debugging-port=0', '--no-first-run', '--no-default-browser-check', '--window-size=1200,800', 'about:blank'],
+      { stdio: 'ignore' },
+    ));
+    const exited = new Promise<void>((r) => c.on('exit', () => r()));
+    const dta = await until('DevToolsActivePort', () => {
+      const p = path.join(udd, 'DevToolsActivePort');
+      return fs.existsSync(p) && fs.readFileSync(p, 'utf8').split('\n').length >= 2 ? fs.readFileSync(p, 'utf8').split('\n') : false;
+    });
+    return { cdp: await Cdp.open(`ws://127.0.0.1:${dta[0]}${dta[1]}`), exited };
+  };
+  let { cdp, exited } = await launch();
 
   const da = async (...a: string[]) => (await execP(process.execPath, [path.join(repo, 'host/da.ts'), ...a], { env, timeout: 30000 })).stdout.trim();
   const put = async (id: string, code: string) => {
@@ -1144,14 +1148,26 @@ document.documentElement.dataset.runs = String(1 + Number(document.documentEleme
     await put('e2e-first', CSS);
     const mine = (await da('profiles')).split('\t')[2]!;
     const old = socks();
-    // The running Chrome takes this command and opens the profile in a window of its own, with --load-extension as at its start.
-    const second = spawn(bin, [`--user-data-dir=${udd}`, '--profile-directory=Profile 1', `--load-extension=${ext}`, '--no-first-run', '--no-default-browser-check', base + 'other'], { stdio: 'ignore' });
-    await new Promise((r) => second.on('exit', r));
+    // A running headless Chrome takes no command to open another profile, so it starts again with both.
+    await cdp.send('Browser.close').catch(() => {});
+    await Promise.race([exited, sleep(15000)]);
+    const stateFile = path.join(udd, 'Local State');
+    const state = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+    state.profile.last_active_profiles = ['Default', 'Profile 1'];
+    fs.writeFileSync(stateFile, JSON.stringify(state));
+    ({ cdp, exited } = await launch());
     await until('two sockets', () => socks().length === 2, 30000);
     await until('both answer', async () => (await da('profiles')).split('\n').length === 2);
     if (!old.every((s) => socks().includes(s))) throw new Error('the first profile lost its socket');
     const other = (await da('profiles')).split('\n').map((l) => l.split('\t')[2]!).find((id) => id !== mine)!;
     await da('profile', 'name', 'second', '--profile', other);
+    await da('open', base, '--profile', mine);
+    // The second profile has no window yet, and only its own extension can open one there. The blank tab stays: without a window Chrome unloads the profile.
+    const infos = (await cdp.send('Target.getTargets')).targetInfos as { targetId: string; type: string; url: string; browserContextId: string }[];
+    const first = infos.find((t) => t.type === 'page')!.browserContextId;
+    const sw = infos.find((t) => t.type === 'service_worker' && t.url.startsWith(`chrome-extension://${EXTENSION_ID}/`) && t.browserContextId !== first)!;
+    const { sessionId } = await cdp.send('Target.attachToTarget', { targetId: sw.targetId, flatten: true });
+    await cdp.evalIn(sessionId, `chrome.windows.create({ url: ['about:blank', ${JSON.stringify(base + 'other')}] }).then(() => 0)`);
     eq((await da('ls', '--profile', mine)).split('\t')[0], 'e2e-first', 'the first profile has its script');
     eq(await da('ls', '--profile', 'second'), '', 'the second starts empty');
     const err = await da('ls').then(() => '', (e) => String(e.stderr));

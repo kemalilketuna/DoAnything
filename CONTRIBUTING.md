@@ -23,7 +23,7 @@ pnpm typecheck:server && pnpm test:server   # when you touch server/
 
 End-to-end runs are by hand for now:
 
-- `pnpm build && pnpm e2e`: a real Chrome for Testing with temp homes.
+- `pnpm build && pnpm e2e`: a real Chrome for Testing, headless, with temp homes.
 - `pnpm build && pnpm e2e:firefox`: a real Zen, headless, with a temporary profile. Zen ignores `$HOME` for native messaging, so the test points its own Zen at a manifest in the temp folder; yours is not touched.
 - `pnpm e2e:sync`: a two-home sync round trip against your own deployed server (`pnpm sync:deploy`).
 
