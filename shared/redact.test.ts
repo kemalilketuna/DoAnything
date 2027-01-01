@@ -113,9 +113,20 @@ test('redactPairs: a secret field with lines that look like a boundary (PEM keys
   assert.equal(o, `--B\r\nContent-Disposition: form-data; name="private_key"\r\n\r\n<redacted ${pem.length * 2 + 2} chars>\r\n--B\r\nContent-Disposition: form-data; name="note"\r\n\r\nhello\r\n--B--\r\n`);
 });
 
+test('redactPairs: a secret field is found after an ordinary one, whatever the delimiter and the first header', () => {
+  for (const mark of ['--B', `--${'x'.repeat(300)}`, '-----------------------------12345'])
+    for (const first of ['', 'X-Part: 1\r\n', 'Content-Type: text/plain\r\n'])
+      for (const nl of ['\r\n', '\n']) {
+        const form = (pw: string, tok: string) => [`${mark}\r\n${first}Content-Disposition: form-data; name="note"\r\n\r\na\r\n-- b\r\n--c: d`, `${mark}\r\n${first}Content-Disposition: form-data; name="password"\r\n\r\n${pw}`,
+          `${mark}\r\n${first}Content-Disposition: form-data; name=token; filename="t"\r\n\r\n${tok}`, `${mark}\r\nContent-Disposition: form-data; name="secret"\r\n\r\n`, `${mark}--\r\n`].join('\r\n').replaceAll('\r\n', nl);
+        assert.equal(redactPairs(form('S3\n--CR\n--x: 3T', 'S3CR3T')), form('<redacted 15 chars>', '<redacted 6 chars>'), JSON.stringify([mark, first, nl]));
+      }
+  assert.doesNotMatch(redactPairs('Content-Disposition: form-data; name="password"\r\n\r\nS3CR3T\r\n--B--'), /S3CR3T/); // the delimiter is cut off
+});
+
 test('redactPairs: text made to be slow is not', () => {
   const head = 'content-disposition: form-data; name="a"';
-  for (const s of [`${head}\r\n`.repeat(20_000), head.repeat(20_000), head + '\r\nx'.repeat(300_000), `${head}\r\n\r\nx`.repeat(20_000), `${head}\r\n\r\n` + '\r\n--x'.repeat(200_000), 'content-disposition:' + '; '.repeat(400_000)]) {
+  for (const s of [`${head}\r\n`.repeat(20_000), head.repeat(20_000), head + '\r\nx'.repeat(300_000), `${head}\r\n\r\nx`.repeat(20_000), `${head}\r\n\r\n` + '\r\n--x'.repeat(200_000), 'content-disposition:' + '; '.repeat(400_000), `--B\r\n${head}\r\n\r\nx\r\n`.repeat(20_000), `--B\r\n${head.replace('"a"', '"token"')}\r\n\r\nx\r\n`.repeat(20_000), `${head.replace('"a"', '"token"')}\r\n\r\n`.repeat(20_000)]) {
     const from = performance.now();
     redactPairs(s);
     const ms = performance.now() - from;

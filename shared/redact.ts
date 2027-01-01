@@ -37,15 +37,30 @@ export const mask = (v: string) => `<redacted ${v.length} chars>`;
 const TOKEN_PATH = /(\/access[-_]?token\\?\/)([^/?#\s"'`<>\\]+)/gi;
 // Last of all masks: the blank in its own would end a value the others look for.
 const maskPath = (t: string) => t.replace(TOKEN_PATH, (_, at: string, v: string) => at + mask(v));
-// A field of a multipart form: its name, the rest of its headers, a blank line, the value up to the next boundary (or the end, when cut).
-// A boundary is a `--` line with another part's headers or nothing after it: a key in PEM form has `--` lines of its own.
-// Every run before the value is bounded: a page writes this text, and must not be able to keep the host busy with it.
-const PART = /(content-disposition:[^\r\n]{0,200}?;[ \t]{0,4}name="([^"\r\n]{1,64})"[^\r\n]{0,1000}(?:\r?\n[^\r\n]{1,1000}){0,5}\r?\n\r?\n)([\s\S]*?)(?=\r?\n--[^\r\n]{1,200}\r?\n(?:content-|$)|$)/gi;
+// The headers of one field of a multipart form, with its name. Every run is bounded: a page writes this text, and must not be able
+// to keep the host busy with it.
+const PART = /content-disposition:[^\r\n]{0,200}?;[ \t]{0,4}name=(?:"([^"\r\n]{1,64})"|([^"\s;]{1,64}))[^\r\n]{0,1000}(?:\r?\n[^\r\n]{1,1000}){0,5}\r?\n\r?\n/gi;
+// A secret field is masked up to the form's own delimiter, the `--` line before its headers: a value may have `--` lines too (a key
+// in PEM form). Without one, to the end.
+function maskParts(t: string): string {
+  let out = '', at = 0;
+  for (const m of t.matchAll(PART)) {
+    const from = m.index + m[0].length;
+    if (m.index < at || !isSensitiveParam(m[1] ?? m[2]!)) continue;
+    const line = `\n${t.slice(at, m.index)}`.lastIndexOf('\n--') + at; // where that line starts in `t`
+    const mark = line < at ? undefined : /^[^\r\n]*/.exec(t.slice(line, m.index))![0].trimEnd();
+    const next = mark === undefined ? -1 : t.indexOf(`\n${mark}`, from - 1);
+    const end = next < 0 ? t.length : Math.max(from, t[next - 1] === '\r' ? next - 1 : next);
+    out += t.slice(at, from) + (end > from ? mask(t.slice(from, end)) : '');
+    at = end < t.length ? t.indexOf('--', end) : end; // the delimiter opens the next field
+    out += t.slice(end, at);
+  }
+  return out + t.slice(at);
+}
 // Masks values of sensitive keys in JSON (`"k": "v"`), multipart and form/query/console (`k=v`) text, whole or truncated. `raw` leaves it as is.
 export function redactPairs(text: string, raw = false): string {
   if (raw || !text) return text;
-  return maskPath(text
-    .replace(PART, (m, head: string, k: string, v: string) => (v && isSensitiveParam(k) ? head + mask(v) : m))
+  return maskPath(maskParts(text)
     .replace(/("(?:[^"\\\n]{1,64})")(\s*:\s*)("(?:[^"\\]|\\.)*"|[^\s,}\]{["]+)/g, (m, k: string, c: string, v: string) => (isSensitiveParam(k.slice(1, -1)) ? `${k}${c}"${mask(v)}"` : m))
     .replace(/(^|[?&;\s,(])([\w.[\]%-]{1,64})=([^&\s"']*)/g, (m, sep: string, k: string, v: string) => (v && !v.startsWith('<redacted') && isSensitiveParam(k) ? `${sep}${k}=${mask(v)}` : m)));
 }
