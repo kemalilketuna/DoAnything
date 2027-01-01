@@ -82,3 +82,14 @@ test('redactUrl: state is masked anywhere in the fragment, not in the query', ()
   assert.match(redactUrl('https://a/cb#a=1&state=XYZ'), /state=<redacted 3 chars>/);
   assert.equal(redactUrl('https://a/cb?state=XYZ#a=1'), 'https://a/cb?state=XYZ#a=1');
 });
+
+test('an access token in the path is masked: in a URL, in a URL inside a param, in text and JSON', () => {
+  const u = '/form/1/task/2/access-token/synthetic%2Fvalue/outcome/1';
+  assert.equal(redactUrl(u), '/form/1/task/2/access-token/<redacted 17 chars>/outcome/1');
+  assert.equal(redactUrl(u, true), u);
+  assert.equal(redactUrl('https://a/access_token/abc?x=1'), 'https://a/access_token/<redacted 3 chars>?x=1');
+  assert.doesNotMatch(redactUrl(`https://a/?next=${encodeURIComponent(u)}`), /synthetic/);
+  assert.equal(redactUrl('/docs/access-token'), '/docs/access-token');
+  assert.equal(redactPairs(`loading ${u}`), 'loading /form/1/task/2/access-token/<redacted 17 chars>/outcome/1');
+  assert.doesNotMatch(redactPairs('{"u":"\\/access-token\\/abc\\/x"}'), /abc/);
+});

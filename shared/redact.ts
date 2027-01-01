@@ -32,23 +32,26 @@ export const isSensitiveParam = (name: string) => {
   return PARAM_EXACT.has(n) || /[_-]key$/.test(n) || KEY_SUFFIX.test(norm(n)) || PARAM_SUBSTR.some((s) => n.includes(s));
 };
 
-const mask = (v: string) => `<redacted ${v.length} chars>`;
+export const mask = (v: string) => `<redacted ${v.length} chars>`;
+// A token that is a part of the path: /access-token/<value>/… (`\\/` as JSON may write it).
+const TOKEN_PATH = /(\/access[-_]?token\\?\/)([^/?#\s"'`<>\\]+)/gi;
+const maskPath = (t: string) => t.replace(TOKEN_PATH, (_, at: string, v: string) => at + mask(v));
 // Masks values of sensitive keys in JSON (`"k": "v"`) and form/query/console (`k=v`) text, whole or truncated. `raw` leaves it as is.
 export function redactPairs(text: string, raw = false): string {
   if (raw || !text) return text;
-  return text
+  return maskPath(text)
     .replace(/("(?:[^"\\\n]{1,64})")(\s*:\s*)("(?:[^"\\]|\\.)*"|[^\s,}\]{["]+)/g, (m, k: string, c: string, v: string) => (isSensitiveParam(k.slice(1, -1)) ? `${k}${c}"${mask(v)}"` : m))
     .replace(/(^|[?&;\s,(])([\w.[\]%-]{1,64})=([^&\s"']*)/g, (m, sep: string, k: string, v: string) => (v && !v.startsWith('<redacted') && isSensitiveParam(k) ? `${sep}${k}=${mask(v)}` : m));
 }
 
-// Masks values of sensitive query/fragment params and URL userinfo, keeps the rest of the URL as is. Text-based so relative/odd URLs never throw.
+// Masks values of sensitive query/fragment params, URL userinfo and access tokens in the path, keeps the rest of the URL as is. Text-based so relative/odd URLs never throw.
 // A value that embeds a URL/query (`?next=https://y/%3Ftoken%3Dabc`) is masked whole when its decoded form holds a secret.
 export function redactUrl(url: string, raw = false): string {
   if (raw || !url) return url;
-  return String(url).replace(/^([a-z][a-z0-9+.-]*:)?\/\/[^/?#\s]*@/i, (_, s = '') => `${s}//<redacted>@`).replace(/([?&#;])([^=&#;\s]+)=([^&#;\s]*)/g, (m, sep: string, name: string, val: string, at: number, whole: string) => {
+  return maskPath(String(url)).replace(/^([a-z][a-z0-9+.-]*:)?\/\/[^/?#\s]*@/i, (_, s = '') => `${s}//<redacted>@`).replace(/([?&#;])([^=&#;\s]+)=([^&#;\s]*)/g, (m, sep: string, name: string, val: string, at: number, whole: string) => {
     let n = name, d = val;
     try { n = decodeURIComponent(name); } catch {}
     try { d = decodeURIComponent(val); } catch {}
-    return isSensitiveParam(n) || (n.toLowerCase() === 'state' && whole.lastIndexOf('#', at) >= 0) || (/[?&#;@]/.test(d) && redactUrl(d) !== d) ? `${sep}${name}=<redacted ${val.length} chars>` : m;
+    return isSensitiveParam(n) || (n.toLowerCase() === 'state' && whole.lastIndexOf('#', at) >= 0) || (/[?&#;@]|\/access[-_]?token\//i.test(d) && redactUrl(d) !== d) ? `${sep}${name}=<redacted ${val.length} chars>` : m;
   });
 }
