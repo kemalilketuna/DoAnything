@@ -13,15 +13,20 @@ import { checkUrl, type Summary, type SyncReply } from '../shared/sync.ts';
 import { clean } from '../shared/clean.ts';
 import { errMsg, isBug } from '../shared/error.ts';
 import { createLineDecoder } from '../shared/framing.ts';
+import { tabMatches } from '../shared/page.ts';
+import { checkLabel, type Profile } from '../shared/profile.ts';
 import { MAX_FILE } from '../shared/store.ts';
 import { parsePoint, splitExprs, type TraceOn } from '../shared/trace.ts';
 import { isLocalRequire } from '../shared/userscript.ts';
 import { MAX_NATIVE_MESSAGE } from './assets.ts';
 import { compiled, root } from './layout.ts';
+import type { Status } from './doctor.ts';
 import type { ExtensionRequest, LsEntry, Versions, Without } from '../shared/protocol.ts';
 
 const HELP = `da - DoAnything CLI
-  da tabs                      list tabs: id<TAB>url<TAB>title
+  da profiles                  list the connected browser profiles: browser<TAB>label<TAB>id
+  da profile name <label>      rename the profile (its label is the signed-in account until then)
+  da tabs                      list tabs: id<TAB>url<TAB>title; with several profiles connected, of all of them, and <TAB>browser/label
   da eval <tab> <code|-> [--main]  run JS in a tab (number = tab id, else host+path text such as youtube.com or github.com/foo; must match one tab); - reads stdin;
                                --main runs in the page's own world (page globals visible)
   da shot <tab> <out.png>      screenshot a tab to a PNG file
@@ -70,50 +75,95 @@ const HELP = `da - DoAnything CLI
   da version <id> use <n>      run version n again (da write edits the version that runs)
   da review <id> safe|caution|risky <note>  record your security verdict on a script from a link (shown to the user)
   da sync                      sync scripts with your server once: pushed/pulled/conflicts
-  da sync setup <url>          configure the server in the browser (token read from stdin or prompted, never argv), then sync
-  da sync status               last sync time/result/error and open <id>-conflict scripts
+  da sync setup <url> [--space <name>]
+                               configure the server in the profile (token read from stdin or prompted, never argv), then sync;
+                               --space: share the scripts of that space (default: a space of this profile's own)
+  da sync leave                stop syncing in this profile; its scripts stay, nothing changes on the server
+  da sync status               the space, last sync time/result/error and open <id>-conflict scripts
   da doctor [--home <dir>]     check every link (read-only): ✓/✗ per browser, with the fix command
-  --browser chrome|edge|brave|zen|firefox  (anywhere, or env DA_BROWSER) pick the browser when several are connected (a tab id finds its own)`;
+  --profile <label|id>         (anywhere, or env DA_PROFILE) pick the profile when several are connected: its label, a part of it, or its id
+                               (a tab open in one profile only finds its own)
+  --browser chrome|edge|brave|zen|firefox  (anywhere, or env DA_BROWSER) pick the browser, when a profile of several is connected`;
 
 class Fail extends Error {}
 const fail = (m: string): never => {
   throw new Fail(m);
 };
 
-let wanted: endpoint.Browser | undefined; // --browser / DA_BROWSER, set once by takeBrowser
-const alive = (b: endpoint.Browser) =>
-  new Promise<boolean>((r) => {
-    const s = net.connect(endpoint.sockPath(b));
-    s.on('connect', () => (s.destroy(), r(true)));
-    s.on('error', () => r(false));
-  });
+let wanted: { browser?: endpoint.Browser; profile?: string } = {}; // --browser and --profile (or their env), set once by takeChoice
 const notConnected = (b?: string) => `DoAnything is not connected to ${b ?? 'a browser'}: run "da doctor"`;
+class Gone extends Fail {} // nothing listens there: a closed browser, or a crashed host's leftover
 
-// A tab id open in one browser only names the browser too: a second browser that connects must not break work under way.
-async function pickBrowser(want: endpoint.Browser | undefined, tab?: unknown): Promise<endpoint.Browser> {
-  if (want) return (await alive(want)) ? want : fail(notConnected(want));
-  const up = (await Promise.all(endpoint.BROWSERS.map(async (b) => ((await alive(b)) ? b : null)))).filter((b) => b !== null);
-  if (up.length > 1 && typeof tab === 'number') {
-    const lists = await Promise.all(up.map((b) => call({ op: 'tabs' }, b).catch(() => null))) as ({ id: number }[] | null)[];
-    const has = up.filter((_, i) => lists[i]?.some((t) => t.id === tab));
-    if (has.length === 1 && lists.every(Boolean)) return has[0]!; // one that did not answer may have the same id
+// A connected browser profile. `id` is '' while we cannot name it (an older extension, a socket that is not ours): --profile never picks it.
+type Conn = { browser: endpoint.Browser; path: string } & Profile;
+const nameOf = (c: Conn) => `${c.browser}/${c.label}`;
+const names = (c: Conn[]) => c.map((x) => (x.id ? `${nameOf(x)} [${x.id}]` : nameOf(x))).join(', ');
+
+async function connections(): Promise<Conn[]> {
+  const all = await Promise.all(
+    endpoint.sockets().map(async ({ browser, path }): Promise<Conn[]> => {
+      try {
+        const { profile } = await exchange(path, undefined, 2000);
+        return [{ browser, path, ...(profile ?? { id: '', label: '(older extension, reload it)' }) }];
+      } catch (e) {
+        return e instanceof Gone ? [] : [{ browser, path, id: '', label: '(not answered by this DoAnything host)' }];
+      }
+    }),
+  );
+  return all.flat();
+}
+
+// The connected profiles that --browser and --profile leave; at least one.
+async function candidates(): Promise<Conn[]> {
+  const up = (await connections()).filter((c) => !wanted.browser || c.browser === wanted.browser);
+  if (!up.length) {
+    endpoint.sockPath('firefox', process.platform, '00000000'); // says so when no host can listen in this folder
+    fail(notConnected(wanted.browser));
   }
-  if (up.length > 1) fail(`several browsers are connected (${up.join(', ')}): pass --browser <name>`);
-  return up[0] ?? fail(notConnected());
+  if (wanted.profile === undefined) return up;
+  const q = wanted.profile.toLowerCase();
+  const named = up.filter((c) => c.id);
+  const exact = named.filter((c) => c.id === q || c.label.toLowerCase() === q);
+  const hits = exact.length ? exact : named.filter((c) => c.label.toLowerCase().includes(q));
+  if (hits.length === 1) return hits;
+  return fail(hits.length ? `--profile ${wanted.profile} fits several profiles (${names(hits)}): use the id` : `no connected profile fits --profile ${wanted.profile} (connected: ${names(up)})`);
+}
+
+// The one profile a request goes to, never a guess: a wrong one is another account. A tab open in one profile only names it.
+async function pick(tab?: number | string): Promise<Conn> {
+  const up = await candidates();
+  if (up.length === 1) return up[0]!;
+  if (tab !== undefined) {
+    const lists = await Promise.all(up.map((c) => ask(c, { op: 'tabs' }).catch(() => null))) as ({ id: number; url?: string }[] | null)[];
+    const has = up.filter((_, i) => lists[i]?.some((t) => (typeof tab === 'number' ? t.id === tab : tabMatches(t.url, tab))));
+    if (has.length > 1) fail(`tab ${tab} fits tabs in several profiles (${names(has)}): pass --profile <name>`);
+    if (has.length === 1 && lists.every(Boolean)) return has[0]!; // one that did not answer may have it too
+  }
+  return fail(`several profiles are connected (${names(up)}): pass --profile <name> or --browser <name>`);
+}
+
+// For ops an extension from before profiles does not know: it would take `sync leave` for a plain sync.
+async function pickCurrent(): Promise<Conn> {
+  const c = await pick();
+  return c.id ? c : fail(`${nameOf(c)}: this needs the current extension and host; reload the extension in the browser's extensions page`);
 }
 
 const timeoutMs = endpoint.requestTimeoutMs() + 2000;
+type Request = Without<ExtensionRequest, 'id'>;
 
-async function call(req: Without<ExtensionRequest, 'id'>, browser = wanted): Promise<unknown> {
-  const b = await pickBrowser(browser, 'tab' in req ? req.tab : undefined);
-  const path = endpoint.sockPath(b);
-  const key = endpoint.hostKey() ?? fail(notConnected(b));
+const call = async (req: Request): Promise<unknown> => ask(await pick('tab' in req ? req.tab : undefined), req);
+const ask = async (c: Conn, req: Request): Promise<unknown> => (await exchange(c.path, req, timeoutMs)).result;
+
+// One connection to a host: it proves itself and names its profile, then answers `req`, if any.
+function exchange(path: string, req: Request | undefined, ms: number): Promise<{ profile?: Profile; result?: unknown }> {
+  const key = endpoint.hostKey();
+  if (!key) return Promise.reject(new Gone(notConnected()));
   const nonce = crypto.randomBytes(16).toString('hex');
   const want = Buffer.from(endpoint.proof(key, nonce));
   return new Promise((resolve, reject) => {
     const sock = net.connect(path);
     let trusted = false;
-    const timer = setTimeout(() => (sock.destroy(), reject(new Fail('timeout waiting for the host'))), timeoutMs);
+    const timer = setTimeout(() => (sock.destroy(), reject(new Fail('timeout waiting for the host'))), ms);
     const done = (f: () => void) => (clearTimeout(timer), sock.destroy(), f());
     sock.setEncoding('utf8');
     // Nothing of the request goes out until the other end proves it holds our host key.
@@ -121,14 +171,18 @@ async function call(req: Without<ExtensionRequest, 'id'>, browser = wanted): Pro
     const lines = createLineDecoder((line) => {
       if (trusted) {
         const r = JSON.parse(line);
-        done(() => (r.ok ? resolve(r.result) : reject(new Fail(String(r.error)))));
+        done(() => (r.ok ? resolve({ result: r.result }) : reject(new Fail(String(r.error)))));
         return true;
       }
-      let got: unknown;
-      try { got = JSON.parse(line).proof; } catch {}
-      const g = Buffer.from(typeof got === 'string' ? got : '');
+      let got: { proof?: unknown; profile?: Profile } | undefined;
+      try { got = JSON.parse(line); } catch {}
+      const g = Buffer.from(typeof got?.proof === 'string' ? got.proof : '');
       if (g.length !== want.length || !crypto.timingSafeEqual(g, want)) {
         done(() => reject(new Fail(`${path} is not answered by this DoAnything host (an older host, or another program); reload the extension to restart it, then run "da doctor"`)));
+        return true;
+      }
+      if (!req) {
+        done(() => resolve({ profile: got?.profile }));
         return true;
       }
       trusted = true;
@@ -141,17 +195,7 @@ async function call(req: Without<ExtensionRequest, 'id'>, browser = wanted): Pro
         done(() => reject(new Fail(errMsg(e))));
       }
     });
-    sock.on('error', (e: NodeJS.ErrnoException) =>
-      done(() =>
-        reject(
-          new Fail(
-            e.code === 'ENOENT' || e.code === 'ECONNREFUSED'
-              ? notConnected(browser)
-              : e.message,
-          ),
-        ),
-      ),
-    );
+    sock.on('error', (e: NodeJS.ErrnoException) => done(() => reject(e.code === 'ENOENT' || e.code === 'ECONNREFUSED' ? new Gone(notConnected(wanted.browser)) : new Fail(e.message))));
     sock.on('close', () => done(() => reject(new Fail('host closed the connection'))));
   });
 }
@@ -245,18 +289,28 @@ async function sync(a: string[]): Promise<void> {
   if (a[1] === 'status') {
     const r = (await call({ op: 'sync', action: 'status' })) as SyncReply;
     const st = r.status;
+    if (r.space) say(`space: ${r.space}`);
     say(st ? `last sync: ${new Date(st.time).toISOString()}${st.summary ? `  ${summaryLine(st.summary)}` : ''}${st.error ? `\nerror: ${st.error}` : ''}` : r.configured ? 'never synced' : 'never synced (not configured: da sync setup <url>)');
     printGated(r);
     if (r.conflicts.length) console.log(`conflicts (disabled copies of your local edits, keep one):\n${r.conflicts.map((i) => `  ${i}`).join('\n')}`);
     return;
   }
   if (a[1] === 'setup') {
-    const url = checkUrl(arg(a, 2, 'sync setup <url>'));
+    const { pos, f } = flags(a, [], ['--space']);
+    const url = checkUrl(arg(pos, 1, 'sync setup <url> [--space <name>]'));
+    const c = await pickCurrent();
     const token = await readToken();
     if (!token) fail('empty token');
-    return printRun((await call({ op: 'sync', action: 'setup', url, token })) as SyncReply);
+    const r = (await ask(c, { op: 'sync', action: 'setup', url, token, space: f['--space'] })) as SyncReply;
+    say(`space: ${r.space}`);
+    if (r.spaces?.length) say(`other spaces on this server (to share one's scripts: da sync setup <url> --space <name>):\n${r.spaces.map((s) => `  ${s.name}  ${s.scripts} scripts`).join('\n')}`);
+    return printRun(r);
   }
-  fail('usage: da sync [setup <url> | status]');
+  if (a[1] === 'leave') {
+    await ask(await pickCurrent(), { op: 'sync', action: 'leave' });
+    return console.log('this profile no longer syncs; its scripts stay');
+  }
+  fail('usage: da sync [setup <url> [--space <name>] | leave | status]');
 }
 
 async function startBrowser(a: string[]): Promise<void> {
@@ -286,6 +340,7 @@ async function runDoctor(a: string[]): Promise<void> {
   const { defaultProfile } = await import('../gecko/profile.ts');
   const regRead = process.platform === 'win32' ? (await import('./winreg.ts')).winreg.read : undefined;
   const cfg = readConfig();
+  const up = await connections();
   const r = await doctor({
     home,
     platform: process.platform,
@@ -294,18 +349,17 @@ async function runDoctor(a: string[]): Promise<void> {
     exists: fs.existsSync,
     read: (p) => { try { return fs.readFileSync(p, 'utf8'); } catch { return undefined; } },
     profile: defaultProfile,
-    sock: alive,
-    status: async (b) => { try { return (await call({ op: 'status' }, b)) as never; } catch { return undefined; } },
+    profiles: async (b) => Promise.all(up.filter((c) => c.browser === b).map(async (c) => ({ label: c.label, status: (await ask(c, { op: 'status' }).catch(() => undefined)) as Status | undefined }))),
     remote: (await import('../gecko/launch.ts')).defaultDeps().remote,
     node: compiled ? undefined : process.versions.node,
     daOnPath: !!onPath('da'),
     repoVersion: JSON.parse(fs.readFileSync(path.join(root, 'extension', 'package.json'), 'utf8')).version,
-    syncConfigured: await (call({ op: 'sync', action: 'status' }).then((r) => (r as SyncReply).configured, () => undefined)), // undefined: no single connected browser to ask
+    syncConfigured: await (call({ op: 'sync', action: 'status' }).then((r) => (r as SyncReply).configured, () => undefined)), // undefined: no single connected profile to ask
     regRead,
     env: process.env,
     homeOpt: hi > 0,
   });
-  console.log(r.lines.join('\n'));
+  for (const l of r.lines) say(l);
   console.log(r.ok ? 'all good' : 'some checks failed; run the FIX commands above');
   if (!r.ok) process.exitCode = 1;
 }
@@ -320,10 +374,22 @@ async function main(a: string[]): Promise<void> {
       console.log(HELP);
       return;
     case 'tabs': {
-      const tabs = (await call({ op: 'tabs' })) as { id: number; url: string; title: string }[];
-      for (const t of tabs) say(tabLine(t));
+      const up = await candidates();
+      const lists = await Promise.allSettled(up.map((c) => ask(c, { op: 'tabs' }) as Promise<{ id: number; url: string; title: string }[]>));
+      for (const [i, l] of lists.entries()) {
+        if (l.status === 'fulfilled') for (const t of l.value) say(up.length > 1 ? `${tabLine(t)}\t${nameOf(up[i]!)}` : tabLine(t));
+        else if (up.length === 1) throw l.reason;
+        else (console.error(clean(`da: ${nameOf(up[i]!)}: ${errMsg(l.reason)}`)), (process.exitCode = 1));
+      }
       return;
     }
+    case 'profiles':
+      for (const c of await candidates()) say(`${c.browser}\t${c.label}\t${c.id || '-'}`);
+      return;
+    case 'profile':
+      if (a[1] !== 'name' || a[2] === undefined || a.length > 3) fail('usage: da profile name <label>');
+      await ask(await pickCurrent(), { op: 'profile', name: checkLabel(a[2]!) });
+      return;
     case 'eval': {
       const { pos, f } = flags(a, ['--main']);
       const code = arg(pos, 1, 'eval <tab> <code|-> [--main]');
@@ -529,17 +595,22 @@ async function main(a: string[]): Promise<void> {
   }
 }
 
-function takeBrowser(a: string[]): string[] {
-  const i = a.indexOf('--browser');
-  const v = i >= 0 ? a[i + 1] : process.env.DA_BROWSER;
-  if (i >= 0) a = a.filter((_, j) => j !== i && j !== i + 1);
-  if (v === undefined || v === '') return a;
-  if (!(endpoint.BROWSERS as readonly string[]).includes(v)) fail(`--browser must be one of: ${endpoint.BROWSERS.join(', ')}`);
-  wanted = v as endpoint.Browser;
+function takeChoice(a: string[]): string[] {
+  const take = (flag: string, env: string | undefined) => {
+    const i = a.indexOf(flag);
+    if (i < 0) return env || undefined;
+    const v = a[i + 1] || fail(`${flag} needs a value`);
+    a = a.filter((_, j) => j !== i && j !== i + 1);
+    return v;
+  };
+  const b = take('--browser', process.env.DA_BROWSER);
+  if (b && !(endpoint.BROWSERS as readonly string[]).includes(b)) fail(`--browser must be one of: ${endpoint.BROWSERS.join(', ')}`);
+  wanted = { browser: b as endpoint.Browser | undefined };
+  if (a[0] !== 'start') wanted.profile = take('--profile', process.env.DA_PROFILE); // `da start --profile` is the browser's profile folder
   return a;
 }
 
-Promise.resolve().then(() => main(takeBrowser(process.argv.slice(2)))).catch((e) => {
+Promise.resolve().then(() => main(takeChoice(process.argv.slice(2)))).catch((e) => {
   console.error(clean(`da: ${errMsg(e).split('\n')[0]}`));
   if (isBug(e)) console.error(clean(String((e as Error).stack)));
   process.exit(1);

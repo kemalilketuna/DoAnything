@@ -80,7 +80,8 @@ export type ExtensionRequest =
   | { id: number; op: 'disable'; script: string }
   | { id: number; op: 'review'; script: string; verdict: string; note: string }
   | { id: number; op: 'version'; script: string; new?: { code: string; note?: string; by?: string }; use?: number } // neither: list
-  | { id: number; op: 'sync'; action?: 'now' | 'status' | 'setup'; url?: string; token?: string } // default now; a SyncReply
+  | { id: number; op: 'sync'; action?: 'now' | 'status' | 'setup' | 'leave'; url?: string; token?: string; space?: string } // default now; a SyncReply
+  | { id: number; op: 'profile'; name: string } // rename this profile
   | { id: number; op: 'status' };
 export type LsEntry = { id: string; enabled: boolean; name: string; description: string };
 
@@ -96,7 +97,7 @@ export const ACTION_OPS = ['click', 'type', 'key', 'nav', 'wait'] as const;
 export const DEVTOOLS_OPS = [...CDP_OPS, ...INSPECT_OPS, ...ACTION_OPS] as const;
 
 export const EXTENSION_OPS = [
-  'tabs', 'eval', 'open', 'close', 'device', 'awake', 'record', ...DEVTOOLS_OPS, 'ls', 'cat', 'write', 'rm', 'enable', 'disable', 'review', 'version', 'sync', 'status',
+  'tabs', 'eval', 'open', 'close', 'device', 'awake', 'record', ...DEVTOOLS_OPS, 'ls', 'cat', 'write', 'rm', 'enable', 'disable', 'review', 'version', 'sync', 'profile', 'status',
 ] as const satisfies readonly ExtensionRequest['op'][];
 // The other direction: every request op is in the list, or the host would refuse it as unknown.
 true satisfies [Exclude<ExtensionRequest['op'], (typeof EXTENSION_OPS)[number]>] extends [never] ? true : false;
@@ -136,4 +137,6 @@ export type SyncImport = { url: string; token: string; state: Record<string, { r
 // A request as its sender writes it: the transport adds the id. Distributes over the union, so each op keeps its fields.
 export type Without<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 
-// host -> extension, no id: `{ op: 'ready' }` once the host runs (the extension's cue to import, and that the link works).
+// extension -> host, no id: `{ op: 'hello', profile }`, first on every connection (the host's socket is named after the profile) and
+// again when its label changes. host -> extension, no id: `{ op: 'ready', import? }` once the host serves; `import`: this profile
+// may take the scripts on disk.

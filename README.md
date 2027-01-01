@@ -65,7 +65,7 @@ Want `da` later? Run the normal install command. Or without the installer: downl
 powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\.doanything\app\install.ps1" --uninstall
 ```
 
-Scripts live in the extension, so removing the extension deletes them (turn on sync first to keep a copy). An old `~/.doanything/scripts` folder, if you had one, is left alone.
+Scripts live in the extension, one set per browser profile, so removing the extension deletes them (turn on sync first to keep a copy). An old `~/.doanything/scripts` folder, if you had one, is left alone.
 
 ## Docs
 

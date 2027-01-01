@@ -69,7 +69,7 @@ Every line for the user's browser must be `✓`. For each `✗` line run its `FI
 Tell the user:
 
 - It works now: they can ask you things like "on youtube.com hide the Shorts shelf". The skill loads in a new session of their agent, so they may need to restart it.
-- Scripts live in the browser's extension, each browser its own (`da ls`, `da cat`, `da write`); the popup turns them on and off.
+- Scripts live in the extension, each browser profile its own (`da ls`, `da cat`, `da write`; with several profiles connected, `da profiles` and `--profile`); the popup turns them on and off.
 - Update: rerun the install command, then reload the extension in the browser. Uninstall: `~/.doanything/app/install.sh --uninstall`, on Windows `powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\.doanything\app\install.ps1" --uninstall` (scripts live in the extension and stay until it is removed).
 
 Do not set up sync (`pnpm run sync:deploy`) unless the user asks: it deploys a server to their Cloudflare account.

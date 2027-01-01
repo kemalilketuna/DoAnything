@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { EXTENSION_ID, FIREFOX_EXTENSION_ID } from '../shared/constants.ts';
 import { doctor, type Deps } from './doctor.ts';
+import type { Browser } from './endpoint.ts';
 import { BRAVE_REG_KEY, CHROME_REG_KEY, EDGE_REG_KEY, MOZILLA_REG_KEY } from './winreg.ts';
 
 const zen = { app: 'zen', name: 'Zen', bin: '/z', profileRoot: '/h/zenroot', port: 9333 } as const;
@@ -13,12 +14,14 @@ const files: Record<string, string> = {
   '/h/zenprof/user.js': '// doanything:start\nuser_pref("xpinstall.signatures.required", false);\n// doanything:end\n',
 };
 const ok = { browser: 'x', version: '0.1.0', userScriptsAvailable: true };
+// One connected profile, `p`, per browser; `status` undefined: its extension does not answer.
+const up = (status: typeof ok | undefined, only: Partial<Record<Browser, { browser: string; version: string; userScriptsAvailable: boolean } | undefined>> = {}): Deps['profiles'] => async (b) => [{ label: 'p', status: b in only ? only[b] : status }];
 const base = (o: Partial<Deps> = {}): Deps => ({
   home: '/h', platform: 'darwin', geckoApps: [zen], ports: { zen: 1 },
   exists: (p) => p in files || p === '/bin/node' || p.endsWith('Google/Chrome'),
   read: (p) => files[p],
   profile: () => '/h/zenprof',
-  sock: async () => true, status: async () => ok, remote: async () => true,
+  profiles: up(ok), remote: async () => true,
   node: '22.18.0', daOnPath: true, repoVersion: '0.1.0', syncConfigured: true, ...o,
 });
 
@@ -31,21 +34,27 @@ test('all green', async () => {
 test('each failing check prints its fix', async () => {
   const r = await doctor(base({
     exists: (p) => p.endsWith('Google/Chrome'), read: () => undefined, profile: () => undefined,
-    sock: async (b) => b === 'chrome', status: async (b) => (b === 'chrome' ? { ...ok, userScriptsAvailable: false } : undefined), remote: async () => false,
+    profiles: async (b) => (b === 'chrome' ? [{ label: 'p', status: { ...ok, userScriptsAvailable: false } }] : []), remote: async () => false,
   }));
   const t = r.lines.join('\n');
   assert.equal(r.ok, false);
   assert.match(t, /chrome: native manifest FIX: (?:\/|[A-Za-z]:\\)\S+[/\\]install\.sh/);
-  assert.match(t, /chrome: userScripts granted FIX: turn on "Allow User Scripts"/);
+  assert.match(t, /chrome\/p: userScripts granted FIX: turn on "Allow User Scripts"/);
   assert.match(t, /zen: user\.js block FIX: (?:\/|[A-Za-z]:\\)\S+[/\\]install\.sh/);
   assert.match(t, /zen: remote control FIX: da start zen --restart/);
   assert.match(t, /zen: host connected FIX: da start zen/);
 });
 
 test('extension not connected when the host is up but status fails', async () => {
-  const r = await doctor(base({ geckoApps: [zen], status: async (b) => (b === 'zen' ? undefined : ok) }));
-  assert.match(r.lines.join('\n'), /zen: extension connected FIX/);
+  const r = await doctor(base({ geckoApps: [zen], profiles: up(ok, { zen: undefined }) }));
+  assert.match(r.lines.join('\n'), /zen\/p: extension connected FIX/);
   assert.equal(r.ok, false);
+});
+
+test('each connected profile gets its own lines', async () => {
+  const r = await doctor(base({ profiles: async (b) => (b === 'chrome' ? [{ label: 'me@a.com', status: ok }, { label: 'work', status: undefined }] : [{ label: 'p', status: ok }]) }));
+  const t = r.lines.join('\n');
+  assert.match(t, /✓ chrome\/me@a\.com: host connected[^]*✓ chrome\/me@a\.com: userScripts granted[^]*✓ chrome\/work: host connected[^]*✗ chrome\/work: extension connected FIX/);
 });
 
 test('uninstalled browsers are skipped and do not fail', async () => {
@@ -58,21 +67,21 @@ test('setup checks: node, da, version, ids, unsigned pref, sync info', async () 
   const bad = JSON.stringify({ path: '/h/.doanything/bin/host-gecko', allowed_extensions: ['other'] });
   const r = await doctor(base({
     node: '22.17.9', daOnPath: false, syncConfigured: false,
-    status: async () => ({ ...ok, version: '0.0.1' }),
+    profiles: up({ ...ok, version: '0.0.1' }),
     read: (p) => (p.endsWith('Mozilla/NativeMessagingHosts/com.doanything.host.json') ? bad : p.endsWith('user.js') ? '// doanything:start\n// doanything:end' : files[p]),
   }));
   const t = r.lines.join('\n');
   assert.match(t, /node: v22\.17\.9.*FIX: install a newer Node/);
   assert.match(t, /da: on PATH FIX: (?:\/|[A-Za-z]:\\)\S+[/\\]install\.sh/);
-  assert.match(t, /zen: extension version 0\.0\.1 \(repo 0\.1\.0\) FIX: da start zen --install <xpi>/);
+  assert.match(t, /zen\/p: extension version 0\.0\.1 \(repo 0\.1\.0\) FIX: da start zen --install <xpi>/);
   assert.match(t, /zen: native manifest FIX/);
   assert.match(t, /zen: unsigned add-ons allowed FIX/);
-  assert.match(t, /chrome: extension version .*FIX: (?:\/|[A-Za-z]:\\)\S+[/\\]install\.sh, then reload/);
+  assert.match(t, /chrome\/p: extension version .*FIX: (?:\/|[A-Za-z]:\\)\S+[/\\]install\.sh, then reload/);
   assert.match(t, /i sync: not configured/);
   assert.equal((await doctor(base({ syncConfigured: false }))).ok, true);
   assert.match((await doctor(base({ syncConfigured: undefined }))).lines.join('\n'), /i sync: unknown/);
   assert.match((await doctor(base({ syncConfigured: true }))).lines.join('\n'), /i sync: configured/);
-  assert.match((await doctor(base({ status: async () => ({ ...ok, userScriptsAvailable: false }) }))).lines.join('\n'), /chrome: userScripts granted FIX: turn on "Allow User Scripts"/);
+  assert.match((await doctor(base({ profiles: up({ ...ok, userScriptsAvailable: false }) }))).lines.join('\n'), /chrome\/p: userScripts granted FIX: turn on "Allow User Scripts"/);
 });
 
 test('the compiled da: no node line, its launcher counts while the binary is there', async () => {
@@ -150,8 +159,7 @@ const winBase = (o: Partial<Deps> = {}): Deps => ({
   read: (p) => winFiles[p],
   regRead: (k) => winRegs[k],
   profile: () => `${winHome}\\AppData\\Roaming\\zen\\p1`,
-  sock: async () => true,
-  status: async () => ok,
+  profiles: up(ok),
   remote: async () => true,
   node: '22.18.0',
   daOnPath: true,
@@ -177,7 +185,7 @@ test('win32: missing registry key, dangling node.exe, install.ps1 and edge://ext
   const r = await doctor(winBase({
     daOnPath: false,
     regRead: () => undefined,
-    status: async (b) => (b === 'edge' ? { browser: 'edge', version: '0.0.1', userScriptsAvailable: false } : ok),
+    profiles: up(ok, { edge: { browser: 'edge', version: '0.0.1', userScriptsAvailable: false } }),
     read: (p) => (p.endsWith('user.js') ? '// doanything:start\n// doanything:end' : winFiles[p]),
   }));
   const t = r.lines.join('\n');
@@ -185,8 +193,8 @@ test('win32: missing registry key, dangling node.exe, install.ps1 and edge://ext
   assert.match(t, /da: on PATH FIX: powershell -ExecutionPolicy Bypass -File ".*install\.ps1", or add C:\\Users\\me\\\.doanything\\bin to your User PATH/);
   assert.match(t, /✗ chrome: native manifest FIX: powershell -ExecutionPolicy Bypass -File ".*install\.ps1"/);
   assert.match(t, /✗ edge: native manifest FIX: powershell -ExecutionPolicy Bypass -File ".*install\.ps1"/);
-  assert.match(t, /✗ edge: extension version 0\.0\.1 \(repo 0\.1\.0\) FIX: powershell -ExecutionPolicy Bypass -File ".*install\.ps1", then reload the extension in edge:\/\/extensions/);
-  assert.match(t, /✗ edge: userScripts granted FIX: turn on "Allow User Scripts" \(edge:\/\/extensions, DoAnything, Details\)/);
+  assert.match(t, /✗ edge\/p: extension version 0\.0\.1 \(repo 0\.1\.0\) FIX: powershell -ExecutionPolicy Bypass -File ".*install\.ps1", then reload the extension in edge:\/\/extensions/);
+  assert.match(t, /✗ edge\/p: userScripts granted FIX: turn on "Allow User Scripts" \(edge:\/\/extensions, DoAnything, Details\)/);
   assert.match(t, /✗ zen: native manifest FIX: powershell -ExecutionPolicy Bypass -File ".*install\.ps1"/);
   assert.match(t, /✗ zen: unsigned add-ons allowed FIX: powershell -ExecutionPolicy Bypass -File ".*install\.ps1" --allow-unsigned/);
 
@@ -237,27 +245,27 @@ test('win32: Brave all green, checked by its Chromium registry key', async () =>
   assert.equal(r.ok, true, t);
   assert.match(t, /✓ brave: installed/);
   assert.match(t, /✓ brave: native manifest/);
-  assert.match(t, /✓ brave: host connected/);
-  assert.match(t, /✓ brave: userScripts granted/);
+  assert.match(t, /✓ brave\/p: host connected/);
+  assert.match(t, /✓ brave\/p: userScripts granted/);
   assert.match(t, /- chrome: not installed, skipped/);
 });
 
 test('win32: Brave failing checks print brave://extensions and install.ps1 fixes', async () => {
   const r = await doctor(winWithBrave({
     regRead: (k) => (k === BRAVE_REG_KEY ? undefined : winRegs[k]),
-    status: async (b) => (b === 'brave' ? { browser: 'chrome', version: '0.0.1', userScriptsAvailable: false } : ok),
+    profiles: up(ok, { brave: { browser: 'chrome', version: '0.0.1', userScriptsAvailable: false } }),
   }));
   const t = r.lines.join('\n');
   assert.equal(r.ok, false);
   assert.match(t, /✗ brave: native manifest FIX: powershell -ExecutionPolicy Bypass -File ".*install\.ps1"/);
-  assert.match(t, /✗ brave: extension version 0\.0\.1 \(repo 0\.1\.0\) FIX: .*install\.ps1", then reload the extension in brave:\/\/extensions/);
-  assert.match(t, /✗ brave: userScripts granted FIX: turn on "Allow User Scripts" \(brave:\/\/extensions, DoAnything, Details\)/);
+  assert.match(t, /✗ brave\/p: extension version 0\.0\.1 \(repo 0\.1\.0\) FIX: .*install\.ps1", then reload the extension in brave:\/\/extensions/);
+  assert.match(t, /✗ brave\/p: userScripts granted FIX: turn on "Allow User Scripts" \(brave:\/\/extensions, DoAnything, Details\)/);
 
   // The Chromium key pointing at Chrome's launcher would make Brave take the chrome pipe: not ok.
   const r2 = await doctor(winWithBrave({ regRead: (k) => (k === BRAVE_REG_KEY ? winManifests.chrome : winRegs[k]) }));
   assert.match(r2.lines.join('\n'), /✗ brave: native manifest/);
 
-  const r3 = await doctor(winWithBrave({ sock: async (b) => b !== 'brave' }));
+  const r3 = await doctor(winWithBrave({ profiles: async (b) => (b === 'brave' ? [] : up(ok)(b)) }));
   assert.match(r3.lines.join('\n'), /✗ brave: host connected FIX: open Brave with the DoAnything extension enabled/);
 });
 
@@ -282,7 +290,7 @@ test('posix (Linux): Brave is checked in its own folder with host-brave; absent 
     base({ platform: 'linux', geckoApps: [], exists: (p) => p in linFiles || p === '/bin/node' || p === dir, read: (p) => linFiles[p], ...o });
   const r = await doctor(linux());
   assert.equal(r.ok, true, r.lines.join('\n'));
-  assert.match(r.lines.join('\n'), /✓ brave: installed\n✓ brave: native manifest\n✓ brave: host connected/);
+  assert.match(r.lines.join('\n'), /✓ brave: installed\n✓ brave: native manifest\n✓ brave\/p: host connected/);
   const bad = await doctor(linux({ read: () => undefined }));
   assert.match(bad.lines.join('\n'), /✗ brave: native manifest FIX: (?:\/|[A-Za-z]:\\)\S+[/\\]install\.sh/);
   const none = await doctor(base({ platform: 'linux', geckoApps: [], exists: () => false }));

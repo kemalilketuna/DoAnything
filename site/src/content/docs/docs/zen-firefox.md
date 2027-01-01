@@ -33,4 +33,6 @@ The installer downloads the signed XPI and prints the command to open it (`open 
 - If `da start` says the DevTools server did not open: a first run of a new Zen profile can make Zen relaunch itself without the flag. Quit it and run `da start` again.
 - `da start --restart` asks you to quit the browser yourself and waits. It never quits it for you.
 
-When several browsers are connected, pass `--browser chrome|brave|edge|zen|firefox` (or set `DA_BROWSER`).
+- Remote control reaches one profile per app: the one `da start` opened. In another profile of the same browser the commands that need it fail (`could not match tab …`); `tabs`, `eval`, `open`, `close` and the script commands work in every profile.
+
+When several browsers or profiles are connected, pass `--browser` or `--profile`: see [Several profiles](/docs/chrome/#several-profiles).

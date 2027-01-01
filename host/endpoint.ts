@@ -39,18 +39,40 @@ export function hostKey(create = false): Buffer | undefined {
   return made;
 }
 export const proof = (key: Buffer, nonce: string) => crypto.createHmac('sha256', key).update(nonce).digest('hex');
+const PIPES = '\\\\.\\pipe\\';
 // Test-only override of how long a request may wait for the extension.
 export const requestTimeoutMs = () => Number(process.env.DOANYTHING_TIMEOUT_MS) || REQUEST_TIMEOUT_MS;
-export const sockPath = (b: Browser = 'chrome', platform: NodeJS.Platform = process.platform) => {
+// Each profile (`id`) has its own. Without an id: the one per browser that an extension from before profiles shares.
+export const sockPath = (b: Browser = 'chrome', platform: NodeJS.Platform = process.platform, id = '') => {
+  const of = id && `-${id}`;
   if (platform === 'win32') {
     // Pipes live in one machine-wide namespace, not in the private data dir. The default pipe DACL lets only us write,
     // libuv's first-instance flag keeps the host from joining a squatter's pipe, and da checks the host's proof of
     // hostKey before it sends anything, so another user who opens this name first gets nothing.
     const hash = crypto.createHash('sha256').update(path.win32.resolve(homeDir()).toLowerCase()).digest('hex').slice(0, 12);
-    return `\\\\.\\pipe\\doanything-${hash}-${b}`;
+    return `${PIPES}doanything-${hash}-${b}${of}`;
   }
-  return path.posix.join(homeDir(), b === 'chrome' ? 'da.sock' : `da-${b}.sock`);
+  const p = path.posix.join(homeDir(), b === 'chrome' && !id ? 'da.sock' : `da-${b}${of}.sock`);
+  if (Buffer.byteLength(p) > 103) throw new Error(`the socket path ${p} is longer than 103 bytes; point DOANYTHING_HOME at a shorter folder`);
+  return p;
 };
+// Every host's socket or pipe there is, a crashed host's leftover too: connecting tells. By browser, then name.
+export function sockets(platform: NodeJS.Platform = process.platform, readdir: (dir: string) => string[] = fs.readdirSync): { browser: Browser; path: string }[] {
+  const dir = platform === 'win32' ? PIPES : homeDir();
+  let names: string[];
+  try {
+    names = readdir(dir).sort();
+  } catch {
+    return [];
+  }
+  return BROWSERS.flatMap((browser) =>
+    names.flatMap((n) => {
+      const id = /-([0-9a-f]{8})(\.sock)?$/.exec(n)?.[1] ?? '';
+      const p = sockPath(browser, platform, id);
+      return p === (platform === 'win32' ? dir + n : path.posix.join(dir, n)) ? [{ browser, path: p }] : [];
+    }),
+  );
+}
 
 const posixParentComm = () => execFileSync('ps', ['-o', 'comm=', '-p', String(process.ppid)], { encoding: 'utf8' });
 // The Windows parent walk starts powershell.exe and asks WMI: hundreds of ms when idle, seconds on a loaded machine.

@@ -142,6 +142,7 @@ try {
   };
 
   const start = (...a: string[]) => execP(process.execPath, [path.join(repo, 'host/da.ts'), 'start', 'zen', '--profile', profile, ...a], { env: { ...env, MOZ_HEADLESS: '1' }, timeout: 60000 }).then((r) => console.log(r.stdout.trim()));
+  const zenSock = () => fs.readdirSync(dataDir).some((n) => /^da-zen-[0-9a-f]{8}\.sock$/.test(n));
   await start();
   zenPid = await until('the pid holding the profile lock', async () => lockPid(), 30000).catch(() => undefined);
   if (!zenPid) throw new Error('could not find the test Zen pid');
@@ -154,7 +155,7 @@ try {
   } finally { await parent.shutdown(); }
   await start('--install', xpi);
 
-  await until('extension connected through native messaging', async () => fs.existsSync(path.join(dataDir, 'da-zen.sock')) && (await da('tabs')) !== undefined, 60000);
+  await until('extension connected through native messaging', async () => zenSock() && (await da('tabs')) !== undefined, 60000);
 
   const idOf = (out: string) => out.split('\t')[0]!;
   const tabLine = async (sub: string) => (await da('tabs')).split('\n').find((l) => l.split('\t')[1]?.includes(sub));
@@ -179,7 +180,7 @@ try {
 
   const one = base + 'one'; // T2 (below) holds plain base, so use a distinct url
   await check('1. socket + tabs / eval / open / close', async () => {
-    if (!fs.existsSync(path.join(dataDir, 'da-zen.sock'))) throw new Error('no da-zen.sock');
+    if (!zenSock()) throw new Error('no da-zen-<id>.sock');
     const opened = await da('open', one);
     const id = idOf(opened);
     if (!/^\d+$/.test(id)) throw new Error(`bad open output: ${opened}`);

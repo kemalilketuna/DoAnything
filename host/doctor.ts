@@ -17,8 +17,7 @@ export interface Deps {
   exists: (p: string) => boolean;
   read: (p: string) => string | undefined;
   profile: (root: string) => string | undefined;
-  sock: (b: Browser) => Promise<boolean>;
-  status: (b: Browser) => Promise<Status | undefined>; // the extension's status op
+  profiles: (b: Browser) => Promise<{ label: string; status?: Status }[]>; // the connected ones; status: the extension's status op, if it answers
   remote: (target: string | number) => Promise<boolean>; // the DevTools server answers: a socket path, or on Windows a port
   node?: string; // process.versions.node; undefined in the compiled `da`, which needs no Node
   daOnPath: boolean;
@@ -82,18 +81,20 @@ export async function doctor(d: Deps): Promise<Report> {
     return !!mf && manifestFile(mf, name, key, id);
   };
 
-  const live = async (who: string, b: Browser, where: string) => {
-    const up = await d.sock(b);
-    row(who, up, 'host connected', where);
-    if (!up) return;
-    const s = await d.status(b);
-    row(who, !!s, 'extension connected', where);
-    if (!s) return;
-    const page = extPage[b];
-    const reloadFix = page ? `${installCmd}, then reload the extension in ${page}` : `da start ${who} --install <xpi>`;
-    const grantFix = b === 'chrome' ? chromeGrant : b === 'edge' ? edgeGrant : b === 'brave' ? braveGrant : grant;
-    row(who, s.version === d.repoVersion, `extension version ${s.version}${s.version === d.repoVersion ? '' : ` (repo ${d.repoVersion})`}`, reloadFix);
-    row(who, s.userScriptsAvailable, 'userScripts granted', grantFix);
+  const live = async (app: string, b: Browser, where: string) => {
+    const up = await d.profiles(b);
+    if (!up.length) row(app, false, 'host connected', where);
+    for (const { label, status: s } of up) {
+      const who = `${app}/${label}`;
+      row(who, true, 'host connected', where);
+      row(who, !!s, 'extension connected', where);
+      if (!s) continue;
+      const page = extPage[b];
+      const reloadFix = page ? `${installCmd}, then reload the extension in ${page}` : `da start ${app} --install <xpi>`;
+      const grantFix = b === 'chrome' ? chromeGrant : b === 'edge' ? edgeGrant : b === 'brave' ? braveGrant : grant;
+      row(who, s.version === d.repoVersion, `extension version ${s.version}${s.version === d.repoVersion ? '' : ` (repo ${d.repoVersion})`}`, reloadFix);
+      row(who, s.userScriptsAvailable, 'userScripts granted', grantFix);
+    }
   };
 
   if (d.node !== undefined) row('node', atLeast(d.node, [22, 18, 0]), `v${d.node} (need >= 22.18)`, 'install a newer Node (https://nodejs.org)');
@@ -166,6 +167,6 @@ export async function doctor(d: Deps): Promise<Report> {
     row(a.app, await d.remote(isWin ? (d.ports[a.app] ?? a.port) : p.join(dataDirIn(d.home, d.platform), `gecko-${a.app}.sock`)), 'remote control', `da start ${a.app} --restart`);
     await live(a.app, browserOf(a.app), `da start ${a.app}`);
   }
-  lines.push(`i sync: ${d.syncConfigured === undefined ? 'unknown (no single connected browser to ask; pass --browser)' : d.syncConfigured ? 'configured' : 'not configured (da sync setup <url>)'}`);
+  lines.push(`i sync: ${d.syncConfigured === undefined ? 'unknown (no single connected profile to ask; pass --profile)' : d.syncConfigured ? 'configured' : 'not configured (da sync setup <url>)'}`);
   return { lines, ok };
 }

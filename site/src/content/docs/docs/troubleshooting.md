@@ -5,6 +5,8 @@ description: What each failing da doctor line means and the command that fixes i
 
 Start with `da doctor`. It checks every link, changes nothing, and prints one `FIX:` command per `✗` line. Lines for browsers you do not use can be ignored.
 
+Lines about a connected profile name it: `chrome/me@example.com: …`.
+
 | Line | What is wrong | Fix |
 | --- | --- | --- |
 | `node: vX (need >= 22.18)` | Only in a clone (or on musl Linux), where `da` runs on Node: it is too old | Install a newer Node |
@@ -27,7 +29,8 @@ Start with `da doctor`. It checks every link, changes nothing, and prints one `F
 - **A script is written but does not apply:** "Allow User Scripts" is off in the extension's details. The popup shows the status.
 - **A script throws:** `da eval <tab> 'globalThis.__da?.errors'` lists errors of scripts in the page's world; scripts with extension grants log to `da console <tab>`.
 - **`da shot` fails:** it only captures the visible tab of a window.
-- **Scripts differ between browsers:** each browser keeps its own. Copy one: `da cat --browser chrome <id> | da write --browser zen <id> -`.
-- **Several browsers connected:** pass `--browser chrome|brave|edge|zen|firefox`, or set `DA_BROWSER`.
+- **Scripts differ between browsers or profiles:** each profile keeps its own. Copy one: `da cat --profile work <id> | da write --profile home <id> -`.
+- **"several profiles are connected":** pass `--profile <label>` (`da profiles` lists them) or `--browser <name>`, or set `DA_PROFILE` or `DA_BROWSER`.
+- **A profile is missing, or is listed as `(older extension, reload it)`:** reload the extension in that profile's extensions page.
 - **"socket … is held by …" or "… is accessible to other users" on Zen or Firefox:** `da` only talks to a DevTools socket that is yours, in a folder only you can open, held by your browser. Fix the folder (`chmod 700 ~/.doanything`) or quit the other program. On Windows the message names a port instead: free it or pass `--port`.
 - **Coverage misses an iframe:** cross-site iframes are not covered on Chrome or Zen/Firefox, and on Zen/Firefox neither are iframes added after `da coverage start`. Coverage slows each function's first 20 calls, so start it right before the action and stop it right after.

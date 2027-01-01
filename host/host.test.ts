@@ -12,6 +12,7 @@ import * as endpoint from './endpoint.ts';
 
 const code = (n = 'x') => `// ==UserScript==\n// @name ${n}\n// @match https://a.com/*\n// ==/UserScript==\n`;
 const here = import.meta.dirname;
+const ID = '0a1b2c3d';
 type Msg = Record<string, any>;
 
 let home: string;
@@ -58,6 +59,7 @@ before(async () => {
   exited = new Promise((r) => host.on('exit', r));
   const dec = createFrameDecoder((m) => (inbox.push(m as Msg), waiters.splice(0).forEach((w) => w())));
   host.stdout!.on('data', (d) => dec.push(d));
+  toHost({ op: 'hello', profile: { id: ID, label: 'me@a.com' } });
 });
 after(() => {
   if (host.exitCode === null && host.signalCode === null) host.kill();
@@ -65,7 +67,7 @@ after(() => {
 });
 
 test('the host says ready, pushes nothing, and ignores a script change', { timeout: TEST_MS }, async () => {
-  assert.deepEqual(await next(), { op: 'ready' });
+  assert.deepEqual(await next(), { op: 'ready', import: true }); // the first profile here: it may take the scripts on disk
   putScript('two', code('y'));
   await wait(400);
   assert.equal(inbox.length, 0);
@@ -261,7 +263,7 @@ const sockAlive = (p: string) =>
   });
 
 test('a socket line with no end is cut off at MAX_FRAME, the host keeps serving', { timeout: TEST_MS }, async () => {
-  const s = net.connect(endpoint.sockPath());
+  const s = net.connect(endpoint.sockPath('chrome', process.platform, ID));
   let got = '';
   s.setEncoding('utf8').on('data', (d) => (got += d));
   const closed = new Promise((r) => s.on('close', r));
@@ -269,7 +271,7 @@ test('a socket line with no end is cut off at MAX_FRAME, the host keeps serving'
   s.write('x'.repeat(MAX_FRAME + 1));
   await closed;
   assert.match(got, /line too long/);
-  assert.ok(await sockAlive(endpoint.sockPath()));
+  assert.ok(await sockAlive(endpoint.sockPath('chrome', process.platform, ID)));
 });
 
 test('da script commands are relayed to the extension with their lib files', { timeout: TEST_MS }, async () => {
@@ -316,7 +318,7 @@ test('da script commands are relayed to the extension with their lib files', { t
 });
 
 test('da sync is relayed to the extension: setup hands over the token, status and now print its reply', { timeout: TEST_MS }, async () => {
-  const reply = (summary: unknown) => ({ configured: true, status: { time: 0, summary: { pushed: 1, pulled: 2, conflicts: 0, errors: [] } }, summary, gated: [{ id: 'g', reasons: ['new script'] }], conflicts: ['c-conflict'] });
+  const reply = (summary: unknown, more = {}) => ({ configured: true, space: 'default', ...more, status: { time: 0, summary: { pushed: 1, pulled: 2, conflicts: 0, errors: [] } }, summary, gated: [{ id: 'g', reasons: ['new script'] }], conflicts: ['c-conflict'] });
   const ask = async (args: string[], result: unknown) => {
     const r = da(...args);
     const q = await next((m) => m.op === 'sync');
@@ -328,18 +330,36 @@ test('da sync is relayed to the extension: setup hands over the token, status an
   assert.match(now.r.out, /pushed 1, pulled 2, conflicts 0, errors 0\n.*turned off[^]*g: new script/);
   const st = await ask(['sync', 'status'], reply(undefined));
   assert.equal(st.q.action, 'status');
-  assert.match(st.r.out, /last sync: 1970-01-01T00:00:00.000Z  pushed 1[^]*g: new script[^]*c-conflict/);
+  assert.match(st.r.out, /^space: default\nlast sync: 1970-01-01T00:00:00.000Z  pushed 1[^]*g: new script[^]*c-conflict/);
   assert.match((await ask(['sync'], reply(null))).r.out, /still syncing/);
   stdin = 'secret-token\n';
-  const setup = await ask(['sync', 'setup', 'https://s.example/'], reply({ pushed: 0, pulled: 0, conflicts: 0, errors: [] }));
-  assert.deepEqual([setup.q.action, setup.q.url, setup.q.token], ['setup', 'https://s.example', 'secret-token']);
+  const setup = await ask(['sync', 'setup', 'https://s.example/'], reply({ pushed: 0, pulled: 0, conflicts: 0, errors: [] }, { space: `profile-${ID}`, spaces: [{ name: 'default', scripts: 3 }] }));
+  assert.deepEqual([setup.q.action, setup.q.url, setup.q.token, setup.q.space], ['setup', 'https://s.example', 'secret-token', undefined]);
+  assert.match(setup.r.out, /^space: profile-0a1b2c3d\nother spaces [^]*--space <name>[^]*default  3 scripts\npushed 0/);
+  stdin = 'secret-token\n';
+  assert.equal((await ask(['sync', 'setup', 'https://s.example/', '--space', 'default'], reply(null))).q.space, 'default');
+  const left = await ask(['sync', 'leave'], { configured: false, status: null, gated: [], conflicts: [] });
+  assert.deepEqual([left.q.action, left.r.out], ['leave', 'this profile no longer syncs; its scripts stay\n']);
   assert.doesNotMatch(setup.r.out + setup.r.err, /secret-token/);
   const bad = await da('sync', 'setup', 'http://example.com');
   assert.match(bad.err, /https/);
 });
 
+test('da profiles and profile name: the label comes from the extension, and a new one shows at once', { timeout: TEST_MS }, async () => {
+  assert.equal((await da('profiles')).out, `chrome\tme@a.com\t${ID}\n`);
+  const r = da('profile', 'name', 'Work');
+  const q = await next((m) => m.op === 'profile');
+  assert.equal(q.name, 'Work');
+  toHost({ op: 'hello', profile: { id: ID, label: 'Work' } });
+  toHost({ id: q.id, ok: true, result: null });
+  assert.equal((await r).code, 0);
+  assert.equal((await da('profiles')).out, `chrome\tWork\t${ID}\n`);
+  assert.match((await da('profile', 'name', 'a\tb')).err, /profile name/);
+  assert.match((await da('profile')).err, /usage/);
+});
+
 test('stdin close removes socket and exits', { timeout: TEST_MS }, async () => {
-  const sock = endpoint.sockPath();
+  const sock = endpoint.sockPath('chrome', process.platform, ID);
   if (process.platform === 'win32') assert.ok(await sockAlive(sock));
   else assert.ok(fs.existsSync(sock));
   host.stdin!.end();

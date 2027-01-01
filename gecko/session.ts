@@ -208,7 +208,7 @@ export function createGecko(open: () => Promise<Rdp>) {
     if (!hit) {
       cache.delete(r.tabId);
       const found = (await Promise.all(cands.map(async (t: any) => ((await has(t)) ? t : undefined)))).filter(Boolean);
-      if (found.length !== 1) throw new Error(`could not match tab ${r.tabId} to a browser tab; reload the tab and retry${why.size ? ` (${[...why].slice(0, 3).join('; ')})` : ''}`);
+      if (found.length !== 1) throw new Error(`could not match tab ${r.tabId} to a browser tab; reload the tab and retry (remote control reaches only the profile that "da start" opened)${why.size ? ` (${[...why].slice(0, 3).join('; ')})` : ''}`);
       hit = found[0];
     }
     cache.set(r.tabId, hit.actor);

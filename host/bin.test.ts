@@ -54,7 +54,7 @@ test('the compiled da installs, hosts and uninstalls without Node or the .ts fil
   assert.equal((await da('tabs')).stdout.trim(), '7\thttps://a.com/\tA');
   const report = (await da('doctor', '--home', home)).stdout;
   if (!isWin) assert.match(report, /✓ chrome: native manifest/); // Windows: --home never writes the real registry
-  assert.match(report, /✓ chrome: host connected/);
+  assert.match(report, /✓ chrome\/.*: host connected/);
   assert.doesNotMatch(report, /node:/);
   assert.ok(!fs.existsSync(path.join(tmp, 'pwned')), 'the binary ran a bunfig.toml preload from the current folder');
   host.stdin.end();

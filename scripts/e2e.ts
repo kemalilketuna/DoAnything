@@ -20,7 +20,7 @@ const shots = fs.mkdtempSync('/tmp/da-shots-'); // outlives the run (tmp is remo
 const tmp = fs.mkdtempSync('/tmp/da-');
 const home = path.join(tmp, 'h');
 const udd = path.join(tmp, 'u');
-const sock = path.join(dataDirIn(home), 'da.sock');
+const socks = () => fs.readdirSync(dataDirIn(home)).filter((n) => /^da-chrome-[0-9a-f]{8}\.sock$/.test(n)).map((n) => path.join(dataDirIn(home), n)); // one per profile
 const execP = promisify(execFile);
 
 // ---- minimal CDP over the global WebSocket ----
@@ -1099,7 +1099,7 @@ document.documentElement.dataset.runs = String(1 + Number(document.documentEleme
   await check('27b. install from a link with the host stopped; the script runs on a page', async () => {
     // Chrome starts the host from this launcher: moved away, a reconnect finds no host. Only the pid this test started is stopped.
     const launcher = path.join(dataDirIn(home), 'bin', 'host');
-    const pid = Number((await execP('lsof', ['-t', sock]).catch(() => ({ stdout: '' }))).stdout.split('\n')[0]);
+    const pid = Number((await execP('lsof', ['-t', socks()[0]!]).catch(() => ({ stdout: '' }))).stdout.split('\n')[0]);
     if (!pid) throw new Error('could not find host pid via lsof');
     fs.renameSync(launcher, launcher + '.off');
     try {
@@ -1137,15 +1137,39 @@ document.documentElement.dataset.runs = String(1 + Number(document.documentEleme
     await da('rm', 'e2e-yt');
   });
 
+  await check('27d. a second profile of the same Chrome: its own socket, no scripts, no tab mixed up', async () => {
+    await put('e2e-first', CSS);
+    const mine = (await da('profiles')).split('\t')[2]!;
+    const old = socks();
+    // The running Chrome takes this command and opens the profile in a window of its own, with --load-extension as at its start.
+    const second = spawn(bin, [`--user-data-dir=${udd}`, '--profile-directory=Profile 1', `--load-extension=${ext}`, '--no-first-run', '--no-default-browser-check', base + 'other'], { stdio: 'ignore' });
+    await new Promise((r) => second.on('exit', r));
+    await until('two sockets', () => socks().length === 2, 30000);
+    await until('both answer', async () => (await da('profiles')).split('\n').length === 2);
+    if (!old.every((s) => socks().includes(s))) throw new Error('the first profile lost its socket');
+    const other = (await da('profiles')).split('\n').map((l) => l.split('\t')[2]!).find((id) => id !== mine)!;
+    await da('profile', 'name', 'second', '--profile', other);
+    eq((await da('ls', '--profile', mine)).split('\t')[0], 'e2e-first', 'the first profile has its script');
+    eq(await da('ls', '--profile', 'second'), '', 'the second starts empty');
+    const err = await da('ls').then(() => '', (e) => String(e.stderr));
+    if (!/several profiles are connected .*chrome\/second/.test(err)) throw new Error(`a guess instead of a refusal: ${err}`);
+    await until('the page of the second profile is listed as its own', async () => (await da('tabs')).split('\n').some((l) => l.includes(base + 'other') && l.endsWith('\tchrome/second')));
+    const id = (await da('tabs', '--profile', 'second')).split('\n').find((l) => l.includes(base + 'other'))!.split('\t')[0]!;
+    await da('close', id); // the id alone finds its profile
+    if ((await da('tabs', '--profile', 'second')).includes(base + 'other')) throw new Error('not closed');
+    if (!(await da('tabs', '--profile', mine)).includes(base)) throw new Error('a tab of the first profile is gone');
+    await da('rm', 'e2e-first', '--profile', mine);
+  });
+
   await check('28. clean shutdown: host exits, socket removed', async () => {
-    const pid = Number((await execP('lsof', ['-t', sock]).catch(() => ({ stdout: '' }))).stdout.split('\n')[0]);
+    const pid = Number((await execP('lsof', ['-t', socks()[0]!]).catch(() => ({ stdout: '' }))).stdout.split('\n')[0]);
     if (!pid) throw new Error('could not find host pid via lsof');
     await cdp.send('Browser.close').catch(() => {});
     await Promise.race([exited, sleep(15000)]);
     await until('host exit', () => {
       try { process.kill(pid, 0); return false; } catch { return true; }
     });
-    await until('socket removed', () => !fs.existsSync(sock));
+    await until('socket removed', () => !socks().length);
   });
 } catch (e) {
   console.log(`FAIL setup\n     ${e instanceof Error ? e.stack : e}`);

@@ -23,6 +23,7 @@ import { makeStore } from '../../shared/store.ts';
 import { checkUrl, fetchChecked, makeAssets } from '../lib/assets.ts';
 import { importFromHost, importSync } from '../lib/import.ts';
 import { chromeKv } from '../lib/kv.ts';
+import { makeProfile } from '../lib/profile.ts';
 import { coalesce, makeSerial } from '../lib/serial.ts';
 import { makeSync } from '../lib/sync.ts';
 import { readStatus, STATUS_KEY, writeUpdates } from '../lib/status.ts';
@@ -62,14 +63,19 @@ export default defineBackground(() => {
   }
 
   // ---- native connection ----
+  const profile = makeProfile(chromeKv);
+  const hello = async () => link.post({ op: 'hello', profile: await profile.read() }); // tells the host which profile it serves
+  chrome.identity?.onSignInChanged?.addListener(() => void hello().catch((e) => log('hello', e)));
   const link = createHostLink({
     connect: () => chrome.runtime.connectNative(HOST_NAME),
     lastError: () => chrome.runtime.lastError?.message,
     onUp: () => {
       void patchStatus({ connected: true, lastError: null });
-      void importOnce().catch((e) => log('import', e));
     },
-    onOpen: () => void userScriptsAvailable().then((userScriptsAvailable) => patchStatus({ userScriptsAvailable })),
+    onOpen: () => {
+      void hello().catch((e) => log('hello', e));
+      void userScriptsAvailable().then((userScriptsAvailable) => patchStatus({ userScriptsAvailable }));
+    },
     onDown: (reason) => {
       void patchStatus({ connected: false, lastError: reason });
     },
@@ -87,7 +93,11 @@ export default defineBackground(() => {
 
   function onNative(m: any): boolean {
     // The store is the truth: a (legacy) host push of scripts changes nothing.
-    if (m?.op === 'scripts' || m?.op === 'ready') return true;
+    if (m?.op === 'scripts') return true;
+    if (m?.op === 'ready') {
+      if (m.import) void importOnce().catch((e) => log('import', e));
+      return true;
+    }
     if (import.meta.env.FIREFOX && m?.op === 'locate') {
       answer(m.id, locate(m as LocateRequest));
     } else if ((EXTENSION_OPS as readonly string[]).includes(m?.op)) {
@@ -107,6 +117,7 @@ export default defineBackground(() => {
   // Sync writes scripts like any other writer (the queue), and applies once when a run has changed any.
   const sync = makeSync({
     kv: chromeKv,
+    ownSpace: async () => `profile-${await profile.id()}`,
     store: {
       list: () => store.list(),
       write: (id, code, off, files) => writes(() => store.write(id, code, off, files, true)),
@@ -278,14 +289,17 @@ export default defineBackground(() => {
       return store.versions(req.script);
     }
     if (req.op === 'sync') {
-      if (req.action === 'setup') await sync.configure(String(req.url), String(req.token));
-      else if (req.action === 'status') return sync.report();
+      if (req.action === 'status') return sync.report();
+      if (req.action === 'leave') return sync.leave().then(() => sync.report());
       // Within the host's request timeout: a run that takes longer carries on and `da sync status` shows its result.
+      const late = new Promise<null>((r) => setTimeout(() => r(null), 8000));
+      const spaces = req.action === 'setup' ? await sync.configure(String(req.url), String(req.token), req.space === undefined ? undefined : String(req.space)) : undefined;
       const run = syncNow();
       run.catch(() => {}); // after the race is lost, a failure is only in the status
-      const summary = await Promise.race([run, new Promise<null>((r) => setTimeout(() => r(null), 8000))]);
-      return { ...(await sync.report()), summary };
+      const summary = await Promise.race([run, late]);
+      return { ...(await sync.report()), summary, ...(spaces ? { spaces } : {}) };
     }
+    if (req.op === 'profile') return profile.rename(String(req.name)).then(hello).then(() => null);
     if (req.op === 'status')
       return { browser: import.meta.env.FIREFOX ? 'firefox' : 'chrome', version: chrome.runtime.getManifest().version, userScriptsAvailable: await userScriptsAvailable() };
     if (req.op === 'record' && req.action === 'stop') {
@@ -333,7 +347,7 @@ export default defineBackground(() => {
     return r?.result ?? null;
   }
 
-  // The first time a host is there: take over its scripts from disk, once per browser. Interrupted (link down): not done, tried again.
+  // When the host offers its scripts on disk (to one profile only): take them over, once. Interrupted (link down): not done, tried again.
   let importing: Promise<void> | null = null;
   function importOnce(): Promise<void> {
     return (importing ??= (async () => {

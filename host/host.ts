@@ -4,11 +4,12 @@ import { createFrameDecoder, createLineDecoder, encodeFrame } from '../shared/fr
 import { EXTENSION_OPS, unknownOp } from '../shared/protocol.ts';
 import type { HostRequest } from '../shared/protocol.ts';
 import { gmAbort, gmChunk, gmFetch } from './gmfetch.ts';
-import { importIds, importScript, importSyncConfig } from './import.ts';
+import { claimImport, importIds, importScript, importSyncConfig } from './import.ts';
 import * as store from './store.ts';
 import * as endpoint from './endpoint.ts';
 import { createRelay } from './relay.ts';
 import { errMsg } from '../shared/error.ts';
+import { isProfileId, MAX_LABEL, type Profile } from '../shared/profile.ts';
 
 // stdout is reserved for native-messaging frames: log to stderr only.
 const log = (...a: unknown[]) => console.error('[da-host]', ...a);
@@ -21,7 +22,6 @@ const KEY = endpoint.hostKey(true)!;
 // Once: on Windows a gecko host without DOANYTHING_GECKO_APP finds its app by a (slow) parent-process walk.
 const APP = endpoint.hostApp();
 const BROWSER = endpoint.browserOf(APP);
-const SOCK = endpoint.sockPath(BROWSER);
 
 // Gecko only: devtools ops run over the browser's DevTools server in this process; Chromium hosts never load the driver.
 const isChromium = BROWSER === 'chrome' || BROWSER === 'edge' || BROWSER === 'brave';
@@ -41,8 +41,8 @@ function handleHostRequest(m: HostRequest): void {
   try {
     let result: unknown = null;
     switch (m.op) {
-      case 'import': result = m.scriptId === undefined ? importIds() : importScript(String(m.scriptId)); break;
-      case 'syncimport': result = importSyncConfig(); break;
+      case 'import': mayImport(); result = m.scriptId === undefined ? importIds() : importScript(String(m.scriptId)); break;
+      case 'syncimport': mayImport(); result = importSyncConfig(); break;
       case 'gmchunk': result = gmChunk(String(m.key), Number(m.n)); break;
       case 'gmabort': gmAbort(String(m.key)); break;
       default: unknownOp(m);
@@ -53,13 +53,32 @@ function handleHostRequest(m: HostRequest): void {
   }
 }
 
+// ---- the profile this host serves ----
+let profile: Profile | undefined;
+let SOCK: string | undefined; // set once we listen
+function mayImport(): void {
+  if (!profile) throw new Error('this extension is older than the host: reload it');
+  if (!claimImport(profile.id)) throw new Error('another profile has already imported ~/.doanything');
+}
+// The extension's first message names its profile, and so our socket. A later one only renames it.
+function onHello(p: Partial<Profile> | undefined): void {
+  if (!isProfileId(p?.id)) throw new Error('bad profile id');
+  if (SOCK && profile?.id !== p.id) throw new Error('the profile came after the host began to serve'); // shuts down: the extension connects again
+  profile = { id: p.id, label: String(p.label).slice(0, MAX_LABEL) };
+  if (!SOCK) listen();
+}
+// An extension from before profiles never says hello: it is served on the browser's one shared socket, as it was.
+const HELLO_MS = 3000;
+const noHello = setTimeout(() => listen(), HELLO_MS);
+
 // ---- da CLI socket ----
 function reply(sock: net.Socket, msg: unknown): void {
   if (!sock.destroyed) sock.write(JSON.stringify(msg) + '\n');
 }
 
 const decoder = createFrameDecoder((msg) => {
-  const m = msg as { id?: number; op?: string; ok?: boolean; result?: unknown; error?: string };
+  const m = msg as { id?: number; op?: string; ok?: boolean; result?: unknown; error?: string; profile?: Partial<Profile> };
+  if (m.op === 'hello') return onHello(m.profile);
   if (typeof m.id !== 'number') return;
   if (m.op) handleHostRequest(m as HostRequest);
   else relay.onReply(m.id, m as { ok: boolean });
@@ -79,7 +98,7 @@ const server = net.createServer((sock) => {
     }
     // da's handshake: prove we hold the key before it trusts this socket (endpoint.hostKey).
     if (typeof req.hello === 'string' && req.hello.length <= 64) {
-      reply(sock, { proof: endpoint.proof(KEY, req.hello) });
+      reply(sock, { proof: endpoint.proof(KEY, req.hello), ...(profile ? { profile } : {}) });
       return;
     }
     if (!(EXTENSION_OPS as readonly string[]).includes(String(req.op))) {
@@ -103,7 +122,7 @@ const server = net.createServer((sock) => {
   sock.on('close', drop);
   sock.on('error', drop);
 });
-const isPipe = SOCK.startsWith('\\\\.\\pipe\\');
+const isPipe = process.platform === 'win32';
 let sockIno: number | undefined;
 let listenTries = 0;
 let listenRetry: NodeJS.Timeout | undefined;
@@ -118,15 +137,19 @@ server.on('error', (e: NodeJS.ErrnoException) => {
   shutdown();
 });
 
-if (!isPipe) fs.rmSync(SOCK, { force: true }); // stale socket from a crashed host
 server.once('listening', () => {
   if (!isPipe) {
-    store.chmodIfPosix(SOCK, 0o600);
-    sockIno = fs.statSync(SOCK).ino;
+    store.chmodIfPosix(SOCK!, 0o600);
+    sockIno = fs.statSync(SOCK!).ino;
   }
-  send({ op: 'ready' });
+  send({ op: 'ready', ...(profile && claimImport(profile.id) ? { import: true } : {}) });
 });
-server.listen(SOCK);
+function listen(): void {
+  clearTimeout(noHello);
+  SOCK = endpoint.sockPath(BROWSER, process.platform, profile?.id);
+  if (!isPipe) fs.rmSync(SOCK, { force: true }); // stale socket from a crashed host
+  server.listen(SOCK);
+}
 
 // ---- lifecycle ----
 let closing = false;
@@ -134,11 +157,12 @@ function shutdown(): void {
   if (closing) return;
   closing = true;
   clearTimeout(listenRetry);
+  clearTimeout(noHello);
   relay.close();
   for (const s of sockets) s.destroy();
   server.close();
-  // A newer host (another profile, a reconnect) may have taken the path since; its socket is not ours to remove.
-  if (!isPipe && sockIno !== undefined && fs.statSync(SOCK, { throwIfNoEntry: false })?.ino === sockIno) fs.rmSync(SOCK, { force: true });
+  // A newer host (the same profile's reconnect) may have taken the path since; its socket is not ours to remove.
+  if (!isPipe && SOCK && sockIno !== undefined && fs.statSync(SOCK, { throwIfNoEntry: false })?.ino === sockIno) fs.rmSync(SOCK, { force: true });
   // The DevTools connection must end before exit; capped so a stuck browser cannot hold the host.
   void Promise.race([driver.then((d) => d?.shutdown()).catch(() => {}), new Promise((r) => setTimeout(r, 2000))]).then(() => process.exit(0));
 }

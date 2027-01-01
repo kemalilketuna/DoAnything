@@ -89,6 +89,11 @@ test('sockPath and launcherPath names (POSIX and Windows)', () => {
   assert.equal(endpoint.sockPath('brave', 'linux'), '/h/da-brave.sock');
   assert.equal(endpoint.sockPath('zen', 'darwin'), '/h/da-zen.sock');
   assert.equal(endpoint.sockPath('firefox', 'darwin'), '/h/da-firefox.sock');
+  assert.equal(endpoint.sockPath('chrome', 'darwin', P1), `/h/da-chrome-${P1}.sock`);
+  const names = ['da.sock', `da-chrome-${P2}.sock`, `da-chrome-${P1}.sock`, 'da-zen.sock', 'gecko-zen.sock', 'da-chrome-../../x.sock', 'da-chrome-zz.sock', 'host.key'];
+  assert.deepEqual(endpoint.sockets('darwin', () => names).map((s) => `${s.browser} ${s.path}`), [`chrome /h/da-chrome-${P1}.sock`, `chrome /h/da-chrome-${P2}.sock`, 'chrome /h/da.sock', 'zen /h/da-zen.sock']);
+  process.env.DOANYTHING_HOME = '/' + 'h'.repeat(90);
+  assert.throws(() => endpoint.sockPath('chrome', 'darwin', P1), /longer than 103 bytes; point DOANYTHING_HOME at a shorter folder/);
 
   process.env.DOANYTHING_HOME = 'C:\\Users\\Alice\\.doanything';
   const chromePipe = endpoint.sockPath('chrome', 'win32');
@@ -96,6 +101,10 @@ test('sockPath and launcherPath names (POSIX and Windows)', () => {
   const zenPipe = endpoint.sockPath('zen', 'win32');
   assert.match(chromePipe, /^\\\\\.\\pipe\\doanything-[0-9a-f]{12}-chrome$/);
   assert.equal(edgePipe, chromePipe.replace(/-chrome$/, '-edge'));
+  const mine = endpoint.sockPath('chrome', 'win32', P1);
+  assert.equal(mine, `${chromePipe}-${P1}`);
+  const other = mine.replace(/doanything-[0-9a-f]{12}/, 'doanything-000000000000'); // another user's or home's host
+  assert.deepEqual(endpoint.sockets('win32', () => [mine, zenPipe, other, '\\\\.\\pipe\\x'].map((p) => p.slice(9))), [{ browser: 'chrome', path: mine }, { browser: 'zen', path: zenPipe }]);
   assert.equal(endpoint.sockPath('brave', 'win32'), chromePipe.replace(/-chrome$/, '-brave'));
   assert.equal(zenPipe, chromePipe.replace(/-chrome$/, '-zen'));
   process.env.DOANYTHING_HOME = 'C:\\Users\\Bob\\.doanything';
@@ -177,27 +186,29 @@ function startHost(home: string, env: Record<string, string>) {
   };
 }
 
-const sockFor = (home: string, name: endpoint.Browser) => inHome(home, () => endpoint.sockPath(name));
+const sockFor = (home: string, name: endpoint.Browser, id?: string) => inHome(home, () => endpoint.sockPath(name, process.platform, id));
 
 // A fake host that answers da's handshake with `key` (the home's host key by default) and every request with its name.
-function fake(home: string, name: endpoint.Browser, key = inHome(home, () => endpoint.hostKey(true)!), seen: string[] = [], tabId = 1): Promise<net.Server> {
+// With an `id` it is a profile's own host, labelled `label`; without one a host from before profiles.
+type Fake = { key?: Buffer; seen?: string[]; tabId?: number; url?: string; id?: string; label?: string };
+function fake(home: string, name: endpoint.Browser, { key = inHome(home, () => endpoint.hostKey(true)!), seen = [], tabId = 1, url = name, id, label = '' }: Fake = {}): Promise<net.Server> {
   const srv = net.createServer((s) =>
     s.on('data', (d) => {
       for (const line of String(d).split('\n').filter(Boolean)) {
         const m = JSON.parse(line);
-        if (m.hello) s.write(JSON.stringify({ proof: endpoint.proof(key, m.hello) }) + '\n');
-        else (seen.push(m.op), s.write(JSON.stringify({ id: m.id, ok: true, result: [{ id: tabId, url: name, title: name }] }) + '\n'));
+        if (m.hello) s.write(JSON.stringify({ proof: endpoint.proof(key, m.hello), ...(id ? { profile: { id, label } } : {}) }) + '\n');
+        else (seen.push(m.op), s.write(JSON.stringify({ id: m.id, ok: true, result: [{ id: tabId, url, title: name }] }) + '\n'));
       }
     }),
   );
-  return new Promise((r) => srv.listen(sockFor(home, name), () => r(srv)));
+  return new Promise((r) => srv.listen(sockFor(home, name, id), () => r(srv)));
 }
 
 test('da sends nothing to a socket that cannot prove the host key', { timeout: TEST_MS }, async () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'da-'));
   inHome(home, () => endpoint.hostKey(true));
   const seen: string[] = [];
-  const impostor = await fake(home, 'chrome', crypto.randomBytes(32), seen);
+  const impostor = await fake(home, 'chrome', { key: crypto.randomBytes(32), seen });
   try {
     const r = await da(home, ['tabs']);
     assert.equal(r.code, 1);
@@ -220,8 +231,9 @@ test('da picks the browser that is connected', { timeout: TEST_MS }, async () =>
   const zen = await fake(home, 'zen');
   assert.equal((await da(home, ['tabs'])).out, '1\tzen\tzen\n');
   const chrome = await fake(home, 'chrome');
-  const two = await da(home, ['tabs']);
-  assert.match(two.err, /several browsers are connected \(chrome, zen\): pass --browser <name>/);
+  const two = await da(home, ['tabs']); // all of them, each tab with its browser
+  assert.equal(two.out, '1\tchrome\tchrome\tchrome/(older extension, reload it)\n1\tzen\tzen\tzen/(older extension, reload it)\n');
+  assert.match((await da(home, ['ls'])).err, /several profiles are connected \(chrome\/[^/]*, zen\/[^/]*\): pass --profile <name> or --browser <name>/);
   assert.equal((await da(home, ['--browser', 'chrome', 'tabs'])).out, '1\tchrome\tchrome\n');
   assert.equal((await da(home, ['tabs'], { DA_BROWSER: 'zen' })).out, '1\tzen\tzen\n');
   assert.equal((await da(home, ['tabs', '--browser', 'zen'])).out, '1\tzen\tzen\n');
@@ -229,7 +241,7 @@ test('da picks the browser that is connected', { timeout: TEST_MS }, async () =>
   assert.equal((await da(home, ['tabs', '--browser', 'edge'])).out, '1\tedge\tedge\n');
   const brave = await fake(home, 'brave');
   assert.equal((await da(home, ['tabs', '--browser', 'brave'])).out, '1\tbrave\tbrave\n');
-  assert.match((await da(home, ['tabs'])).err, /several browsers are connected \(chrome, edge, brave, zen\)/);
+  assert.match((await da(home, ['ls'])).err, /several profiles are connected \(chrome.*edge.*brave.*zen.*\)/);
   edge.close();
   zen.close();
   chrome.close();
@@ -240,18 +252,131 @@ test('da picks the browser that is connected', { timeout: TEST_MS }, async () =>
 test('a tab id open in one browser only is enough when several are connected', { timeout: TEST_MS }, async () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'da-'));
   const chromeOps: string[] = [], zenOps: string[] = [];
-  const servers = [await fake(home, 'chrome', undefined, chromeOps, 700), await fake(home, 'zen', undefined, zenOps, 3)];
+  const servers = [await fake(home, 'chrome', { seen: chromeOps, tabId: 700 }), await fake(home, 'zen', { seen: zenOps, tabId: 3 })];
   try {
     assert.equal((await da(home, ['close', '700'])).code, 0);
     assert.deepEqual([chromeOps, zenOps], [['tabs', 'close'], ['tabs']]);
     assert.equal((await da(home, ['close', '3'])).code, 0);
     assert.equal(zenOps.at(-1), 'close');
-    assert.match((await da(home, ['close', '9'])).err, /several browsers are connected/); // in none
-    servers.push(await fake(home, 'edge', undefined, [], 700));
-    assert.match((await da(home, ['close', '700'])).err, /several browsers are connected/); // in two
+    assert.match((await da(home, ['close', '9'])).err, /several profiles are connected/); // in none
+    servers.push(await fake(home, 'edge', { tabId: 700 }));
+    assert.match((await da(home, ['close', '700'])).err, /fits tabs in several profiles \(chrome.*edge/); // in two
     assert.equal(chromeOps.filter((o) => o === 'close').length, 1);
   } finally {
     for (const s of servers) s.close();
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+const P1 = '0a1b2c3d', P2 = '4e5f6a7b';
+
+test('two profiles of one browser: nothing is guessed, and --profile picks one', { timeout: TEST_MS }, async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'da-'));
+  const a: string[] = [], b: string[] = [];
+  const servers = [
+    await fake(home, 'chrome', { id: P1, label: 'me@a.com', seen: a, tabId: 1, url: 'https://mail.example.com/me' }),
+    await fake(home, 'chrome', { id: P2, label: 'me@work.org', seen: b, tabId: 2, url: 'https://mail.example.com/work' }),
+  ];
+  try {
+    assert.equal((await da(home, ['profiles'])).out, `chrome\tme@a.com\t${P1}\nchrome\tme@work.org\t${P2}\n`);
+    assert.equal((await da(home, ['tabs'])).out, '1\thttps://mail.example.com/me\tchrome\tchrome/me@a.com\n2\thttps://mail.example.com/work\tchrome\tchrome/me@work.org\n');
+    a.length = b.length = 0;
+    for (const args of [['ls'], ['rm', 'x'], ['open', 'https://x.com/'], ['ls', '--browser', 'chrome'], ['sync', 'leave']])
+      assert.match((await da(home, args)).err, /several profiles are connected \(chrome\/me@a\.com \[0a1b2c3d\], chrome\/me@work\.org \[4e5f6a7b\]\)/, args.join(' '));
+    assert.match((await da(home, ['click', 'mail.example.com', '#send'])).err, /tab mail\.example\.com fits tabs in several profiles \(chrome\/me@a\.com \[0a1b2c3d\], chrome\/me@work\.org/);
+    assert.deepEqual([a, b], [['tabs'], ['tabs']]); // only asked for their tabs
+    assert.equal((await da(home, ['click', 'mail.example.com/work', '#send'])).code, 0); // open in one only
+    assert.equal((await da(home, ['click', '2', '#send'])).code, 0);
+    assert.deepEqual([a.includes('click'), b.filter((o) => o === 'click').length], [false, 2]);
+    for (const p of ['work', 'ME@WORK.ORG', P2]) assert.equal((await da(home, ['rm', 'x', '--profile', p])).code, 0);
+    assert.equal((await da(home, ['rm', 'x'], { DA_PROFILE: 'work' })).code, 0);
+    assert.deepEqual([a.includes('rm'), b.filter((o) => o === 'rm').length], [false, 4]);
+    assert.match((await da(home, ['ls', '--profile', 'me@'])).err, /fits several profiles/);
+    assert.match((await da(home, ['ls', '--profile', 'nobody'])).err, /no connected profile fits --profile nobody \(connected: chrome\/me@a\.com/);
+    assert.match((await da(home, ['ls', '--profile', ''])).err, /--profile needs a value/);
+    servers.pop()!.close();
+    assert.match((await da(home, ['ls', '--profile', 'work'])).err, /no connected profile fits/); // the only one left is not it
+  } finally {
+    for (const s of servers) s.close();
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('hosts of two profiles live side by side; one that stops, reconnects or crashed leaves the other alone', { timeout: TEST_MS }, async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'da-'));
+  const start = (id: string) => {
+    const h = startHost(home, {});
+    h.h.stdin!.write(encodeFrame({ op: 'hello', profile: { id, label: `l-${id}` } }));
+    return h;
+  };
+  const listed = async () => (await da(home, ['profiles'])).out.trim().split('\n').map((l) => l.split('\t')[2]);
+  const hosts: ReturnType<typeof startHost>[] = [];
+  try {
+    if (process.platform !== 'win32') fs.writeFileSync(sockFor(home, 'chrome', P2), ''); // a crashed host's leftover
+    for (const id of [P1, P2]) hosts.push(start(id));
+    for (const id of [P1, P2]) assert.ok(await waitSock(sockFor(home, 'chrome', id)), id);
+    assert.deepEqual(await listed(), [P1, P2]);
+    await hosts[0]!.stop();
+    assert.deepEqual(await listed(), [P2]);
+    hosts.push(start(P1)); // the same profile again, on its own socket
+    assert.ok(await waitSock(sockFor(home, 'chrome', P1)));
+    assert.deepEqual(await listed(), [P1, P2]);
+  } finally {
+    for (const h of hosts) await h.stop();
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('the scripts on disk go to one profile only, also after a reconnect; an older extension is told to reload', { timeout: TEST_MS }, async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'da-'));
+  // One connection: what the host answers to the profile's hello and to an import.
+  const connect = async (id?: string) => {
+    const h = startHost(home, {});
+    const frames: any[] = [];
+    const dec = createFrameDecoder((m) => frames.push(m));
+    h.h.stdout!.on('data', (d) => dec.push(d));
+    const got = async (f: (m: any) => boolean) => {
+      for (const end = Date.now() + SLOW_MS; Date.now() < end; await new Promise((r) => setTimeout(r, 20))) if (frames.some(f)) return frames.find(f);
+      throw new Error('no frame');
+    };
+    try {
+      if (id) h.h.stdin!.write(encodeFrame({ op: 'hello', profile: { id, label: 'l' } }));
+      const ready = await got((m) => m.op === 'ready');
+      const replies = [];
+      for (const [n, op] of ['import', 'syncimport'].entries()) {
+        h.h.stdin!.write(encodeFrame({ id: n + 1, op }));
+        replies.push(await got((m) => m.id === n + 1));
+      }
+      return { offered: ready.import, replies };
+    } finally {
+      await h.stop();
+    }
+  };
+  try {
+    fs.mkdirSync(path.join(home, 'scripts'));
+    fs.writeFileSync(path.join(home, 'sync.json'), JSON.stringify({ url: 'https://s.example', token: 't' }));
+    const old = await connect();
+    assert.equal(old.offered, undefined);
+    assert.match(old.replies[0].error, /reload it/);
+    const first = await connect(P1);
+    assert.deepEqual([first.offered, first.replies.map((r) => r.ok)], [true, [true, true]]);
+    const second = await connect(P2);
+    assert.deepEqual([second.offered, second.replies.map((r) => r.error)], [undefined, Array(2).fill('another profile has already imported ~/.doanything')]);
+    assert.equal((await connect(P1)).offered, true); // an interrupted import goes on
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('ops an older extension would misread are refused with "reload"', { timeout: TEST_MS }, async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'da-'));
+  const seen: string[] = [];
+  const old = await fake(home, 'chrome', { seen });
+  try {
+    for (const args of [['sync', 'leave'], ['sync', 'setup', 'https://s.example'], ['profile', 'name', 'x']]) assert.match((await da(home, args)).err, /reload the extension/);
+    assert.deepEqual(seen, []);
+  } finally {
+    old.close();
     fs.rmSync(home, { recursive: true, force: true });
   }
 });

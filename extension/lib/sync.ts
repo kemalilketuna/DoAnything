@@ -1,10 +1,10 @@
 import { errMsg } from '../../shared/error.ts';
-import { conflictIds, checkUrl } from '../../shared/sync.ts';
-import type { Summary, SyncReply, SyncStatus } from '../../shared/sync.ts';
+import { conflictIds, checkUrl, DEFAULT_SPACE } from '../../shared/sync.ts';
+import type { Space, Summary, SyncReply, SyncStatus } from '../../shared/sync.ts';
 import type { Kv } from '../../shared/store.ts';
-import { widensCode, writeHeader } from '../../shared/userscript.ts';
+import { isValidId, widensCode, writeHeader } from '../../shared/userscript.ts';
 import { readCapped } from './gmfetch.ts';
-import { coalesce } from './serial.ts';
+import { coalesce, makeSerial } from './serial.ts';
 
 // Script sync with the user's own server (server/): the host's old sync, now in the extension, same API and rules.
 export type Remote = { id: string; code: string; enabled: boolean; deleted: boolean; rev: number; updated_at: number };
@@ -20,7 +20,8 @@ export type SyncStore = {
   remove(id: string): Promise<void>;
 };
 
-export const CONFIG_KEY = 'sync:config'; // { url, token }: the token is a secret, only this module and the import read it
+type Config = { url: string; token: string; space?: string }; // no space: set up before spaces, so `default`
+export const CONFIG_KEY = 'sync:config'; // a Config: the token is a secret, only this module and the import read it
 export const STATE_KEY = 'sync:state'; // Record<id, Base>
 export const STATUS_KEY = 'sync:status';
 const MAX_LIST_BYTES = 50 * 1024 * 1024;
@@ -62,18 +63,25 @@ export function conflictId(id: string, taken: Set<string>): string {
   }
 }
 
-export function makeSync({ kv, store, fetchFn = (...a) => fetch(...a), timeoutMs = 30_000, now = Date.now }: { kv: Kv; store: SyncStore; fetchFn?: typeof fetch; timeoutMs?: number; now?: () => number }) {
-  const config = async () => (await kv.get(CONFIG_KEY)) as { url: string; token: string } | undefined;
+// The server's path for a space. `default` keeps the old routes, so it also works on a server from before spaces.
+const spacePath = (space = DEFAULT_SPACE) => (space === DEFAULT_SPACE ? '' : `/spaces/${space}`);
+const NO_SPACES = 'this sync server has no spaces (HTTP 404): redeploy it with `pnpm run sync:deploy`, or check the URL';
+
+export function makeSync({ kv, store, ownSpace, fetchFn = (...a) => fetch(...a), timeoutMs = 30_000, now = Date.now }: { kv: Kv; store: SyncStore; ownSpace: () => Promise<string>; fetchFn?: typeof fetch; timeoutMs?: number; now?: () => number }) {
+  const config = async () => (await kv.get(CONFIG_KEY)) as Config | undefined;
   const states = async () => ((await kv.get(STATE_KEY)) as Record<string, Base> | undefined) ?? {};
   const status = async () => ((await kv.get(STATUS_KEY)) as SyncStatus | undefined) ?? null;
 
-  async function syncOnce(cfg: { url: string; token: string }): Promise<Summary> {
+  const request = (cfg: Config, p: string, init?: RequestInit, ms = timeoutMs) =>
+    fetchFn(cfg.url.replace(/\/+$/, '') + p, { ...init, credentials: 'omit', signal: AbortSignal.timeout(ms), headers: { authorization: `Bearer ${cfg.token}`, 'content-type': 'application/json' } });
+
+  async function syncOnce(cfg: Config): Promise<Summary> {
     const out: Summary = { pushed: 0, pulled: 0, conflicts: 0, errors: [] };
-    const call = (p: string, init?: RequestInit) =>
-      fetchFn(cfg.url.replace(/\/+$/, '') + p, { ...init, credentials: 'omit', signal: AbortSignal.timeout(timeoutMs), headers: { authorization: `Bearer ${cfg.token}`, 'content-type': 'application/json' } });
+    const call = (p: string, init?: RequestInit) => request(cfg, spacePath(cfg.space) + p, init);
     const base = await states();
     try {
       const res = await call('/scripts');
+      if (res.status === 404 && spacePath(cfg.space)) throw new Error(NO_SPACES);
       if (!res.ok) throw new Error(`GET /scripts: HTTP ${res.status}`);
       const text = await readCapped(res, MAX_LIST_BYTES + 1);
       if (new TextEncoder().encode(text).length > MAX_LIST_BYTES) throw new Error(`GET /scripts: response over ${MAX_LIST_BYTES} bytes`);
@@ -159,12 +167,27 @@ export function makeSync({ kv, store, fetchFn = (...a) => fetch(...a), timeoutMs
   }
 
   // One run at a time; a call during a run shares one more run after it.
-  const runner = coalesce(async () => {
+  // Setup and leave wait for it: a run that ends after them would write the old space's base over theirs.
+  const serial = makeSerial();
+  const runner = coalesce(() => serial(async () => {
     const cfg = await config();
     if (!cfg?.url || !cfg?.token) throw new Error('sync is not configured: run `da sync setup <url>`');
     const summary = await syncOnce(cfg);
     await kv.set(STATUS_KEY, { time: now(), summary, ...(summary.errors.length ? { error: summary.errors.join('; ') } : {}) } satisfies SyncStatus);
-  });
+  }));
+  // The config goes first: cut off half way, no config is left beside another space's base.
+  const forget = async () => {
+    for (const k of [CONFIG_KEY, STATE_KEY, STATUS_KEY]) await kv.remove(k);
+  };
+  async function spaces(cfg: Config): Promise<Space[]> {
+    const res = await request(cfg, '/spaces', undefined, 8000); // `da` waits 10 s
+    if (res.status === 404 && !spacePath(cfg.space)) return []; // `default` needs no spaces
+    if (res.status === 404) throw new Error(NO_SPACES);
+    if (!res.ok) throw new Error(`GET /spaces: HTTP ${res.status}`);
+    const list = (JSON.parse(await readCapped(res, MAX_LIST_BYTES)) as { spaces?: Space[] } | null)?.spaces;
+    if (!Array.isArray(list)) throw new Error('GET /spaces: malformed response (spaces is not an array)');
+    return list.map((s) => ({ name: String(s.name), scripts: Number(s.scripts) }));
+  }
 
   // Pulled scripts still waiting for the user to turn them on.
   async function gated() {
@@ -174,11 +197,23 @@ export function makeSync({ kv, store, fetchFn = (...a) => fetch(...a), timeoutMs
 
   return {
     configured: async () => !!(await config()),
-    // `da sync setup`: the token is stored, never returned.
-    async configure(url: string, token: string): Promise<void> {
-      if (!token) throw new Error('empty token');
-      await kv.set(CONFIG_KEY, { url: checkUrl(url), token });
-    },
+    // `da sync setup`: the token is stored, never returned. Without a space: the one in use at this URL, else this profile's own.
+    // Another space or URL starts with no base: its rows were never synced here, so nothing missing on either side reads as
+    // a delete. Answers the server's other spaces; a server that refuses changes nothing.
+    configure: (url: string, token: string, space?: string): Promise<Space[]> =>
+      serial(async () => {
+        if (!token) throw new Error('empty token');
+        const cur = await config();
+        const same = cur && checkUrl(cur.url) === checkUrl(url);
+        const next = { url: checkUrl(url), token, space: space ?? (same ? (cur.space ?? DEFAULT_SPACE) : await ownSpace()) };
+        if (!isValidId(next.space)) throw new Error(`invalid space name: ${next.space} (a-z, 0-9 and -)`);
+        const all = await spaces(next);
+        if (!same || (cur.space ?? DEFAULT_SPACE) !== next.space) await forget();
+        await kv.set(CONFIG_KEY, next satisfies Config);
+        return all.filter((s) => s.name !== next.space);
+      }),
+    // `da sync leave`: this profile stops; its scripts stay and the server is not told.
+    leave: () => serial(forget),
     // A sync now. Throws when not configured. The summary is the last run's (the one this call waited for).
     async run(): Promise<Summary> {
       await runner();
@@ -186,7 +221,8 @@ export function makeSync({ kv, store, fetchFn = (...a) => fetch(...a), timeoutMs
     },
     async report(): Promise<SyncReply> {
       const ids = (await store.list()).map((s) => s.id);
-      return { configured: !!(await config()), status: await status(), gated: await gated(), conflicts: conflictIds(ids) };
+      const cfg = await config();
+      return { configured: !!cfg, ...(cfg ? { space: cfg.space ?? DEFAULT_SPACE } : {}), status: await status(), gated: await gated(), conflicts: conflictIds(ids) };
     },
   };
 }

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { makeStore, type Kv } from '../../shared/store.ts';
 import { checkUrl, conflictIds } from '../../shared/sync.ts';
-import { conflictId, hashOf, makeSync, planOne, STATE_KEY, STATUS_KEY, type Remote } from './sync.ts';
+import { CONFIG_KEY, conflictId, hashOf, makeSync, planOne, STATE_KEY, STATUS_KEY, type Remote } from './sync.ts';
 
 const code = (n = 'x') => `// ==UserScript==\n// @name ${n}\n// @match https://a.com/*\n// ==/UserScript==\nconsole.log(1)\n`;
 const withHeader = (extra: string, n = 'x') => `// ==UserScript==\n// @name ${n}\n// @match https://a.com/*\n${extra}// ==/UserScript==\nconsole.log(1)\n`;
@@ -17,14 +17,18 @@ const memKv = (): Kv => {
 
 // Fake server: in-memory rows, same CAS semantics as server/src/index.ts.
 function fakeServer(rows: Remote[] = []) {
-  const db = new Map(rows.map((r) => [r.id, r]));
+  const db = new Map(rows.map((r) => [r.id, r])); // the space `default`
+  const spaces = new Map([['default', db]]);
   const puts: string[] = [];
   let beforePut: (() => Promise<void> | void) | undefined;
   const fetchFn = (async (url: string, init?: RequestInit) => {
     assert.equal((init!.headers as any).authorization, 'Bearer tok');
     const p = new URL(url).pathname;
+    if (p === '/spaces') return Response.json({ spaces: [...spaces].map(([name, m]) => ({ name, scripts: m.size })) });
+    const [, space = 'default', id = ''] = /^(?:\/spaces\/([^/]+))?\/scripts(?:\/([^/]+))?$/.exec(p)!;
+    if (!spaces.has(space)) spaces.set(space, new Map());
+    const db = spaces.get(space)!;
     if (!init!.method) return Response.json({ scripts: [...db.values()] });
-    const id = decodeURIComponent(p.split('/')[2]!);
     puts.push(id);
     const f = beforePut;
     beforePut = undefined;
@@ -36,15 +40,15 @@ function fakeServer(rows: Remote[] = []) {
     db.set(id, row);
     return Response.json({ script: row });
   }) as typeof fetch;
-  return { db, puts, fetchFn, onFirstPut: (f: () => Promise<void> | void) => (beforePut = f) };
+  return { db, puts, spaces, fetchFn, onFirstPut: (f: () => Promise<void> | void) => (beforePut = f) };
 }
 
 // One browser: its own kv, script store and sync, against `fetchFn`.
 async function browser(fetchFn: typeof fetch, configured = true) {
   const kv = memKv();
   const st = makeStore(kv);
-  const sync = makeSync({ kv, store: { list: () => st.list(), write: (i, c, off, f) => st.write(i, c, off, f, true), files: (i) => st.files(i), setEnabled: (i, e) => st.setEnabled(i, e), remove: (i) => st.remove(i) }, fetchFn });
-  if (configured) await sync.configure('https://s.example/', 'tok');
+  const sync = makeSync({ kv, ownSpace: async () => 'profile-0a1b2c3d', store: { list: () => st.list(), write: (i, c, off, f) => st.write(i, c, off, f, true), files: (i) => st.files(i), setEnabled: (i, e) => st.setEnabled(i, e), remove: (i) => st.remove(i) }, fetchFn });
+  if (configured) await kv.set(CONFIG_KEY, { url: 'https://s.example', token: 'tok' }); // as set up before spaces
   return { kv, st, sync, gated: async () => (await sync.report()).gated, state: async () => (await kv.get(STATE_KEY)) as Record<string, { rev: number }> };
 }
 const none = { pushed: 0, pulled: 0, conflicts: 0, errors: [] };
@@ -113,7 +117,9 @@ test('run: not configured throws; HTTP failure is reported, scripts untouched', 
   await b.st.write('a', code());
   await assert.rejects(b.sync.run(), /not configured/);
   assert.equal((await b.sync.report()).configured, false);
-  await b.sync.configure('https://s.example', 'tok');
+  await assert.rejects(b.sync.configure('https://s.example', 'tok'), /HTTP 401/);
+  assert.equal((await b.sync.report()).configured, false); // a setup the server refuses stores nothing
+  await b.kv.set(CONFIG_KEY, { url: 'https://s.example', token: 'tok' });
   const r = await b.sync.run();
   assert.match(r.errors[0]!, /HTTP 401/);
   assert.equal((await b.st.read('a')).code, code());
@@ -125,8 +131,8 @@ test('run: not configured throws; HTTP failure is reported, scripts untouched', 
 test('run: a hung request times out into errors', async () => {
   const hung = ((_u: string, init: RequestInit) => new Promise((_, rej) => init.signal!.addEventListener('abort', () => rej(init.signal!.reason)))) as unknown as typeof fetch;
   const kv = memKv();
-  const sync = makeSync({ kv, store: { list: async () => [], write: async () => {}, files: async () => ({}), setEnabled: async () => {}, remove: async () => {} }, fetchFn: hung, timeoutMs: 50 });
-  await sync.configure('https://s.example', 'tok');
+  const sync = makeSync({ kv, ownSpace: async () => 'x', store: { list: async () => [], write: async () => {}, files: async () => ({}), setEnabled: async () => {}, remove: async () => {} }, fetchFn: hung, timeoutMs: 50 });
+  await kv.set(CONFIG_KEY, { url: 'https://s.example', token: 'tok' });
   assert.equal((await sync.run()).errors.length, 1);
 });
 
@@ -224,7 +230,7 @@ test('run: an empty or reset server with stale bases never deletes local scripts
   const b2 = await browser(fresh.fetchFn, false);
   await b2.kv.set(STATE_KEY, await b.state());
   for (const x of await b.st.list()) await b2.st.write(x.id, x.code);
-  await b2.sync.configure('https://s.example', 'tok');
+  await b2.kv.set(CONFIG_KEY, { url: 'https://s.example', token: 'tok' });
   const r = await b2.sync.run();
   assert.deepEqual([r.pushed, r.pulled, r.conflicts, r.errors], [1, 0, 0, []]);
   assert.deepEqual((await b2.st.list()).map((x) => x.id), ['a']);
@@ -388,6 +394,82 @@ test('pull gate: a pulled code edit of a locally-off script lands off and gated'
   await b.sync.run();
   assert.deepEqual([(await b.st.read('a')).code, (await b.st.read('a')).enabled], [code('v2'), false]);
   assert.deepEqual(await b.gated(), [{ id: 'a', reasons: ['edited while off'] }]);
+});
+
+const own = 'profile-0a1b2c3d';
+const deletes = (s: ReturnType<typeof fakeServer>) => [...s.spaces].flatMap(([n, m]) => [...m.values()].filter((r) => r.deleted).map((r) => `${n}/${r.id}`));
+
+test('spaces: setup takes the profile\'s own, apart from default, and names the others; the same URL again keeps it', async () => {
+  const s = fakeServer([{ ...R('v1', 1), id: 'theirs' }]);
+  const b = await browser(s.fetchFn, false);
+  await b.st.write('mine', code('mine'));
+  assert.deepEqual(await b.sync.configure('https://s.example/', 'tok'), [{ name: 'default', scripts: 1 }]);
+  assert.deepEqual(await b.sync.run(), { ...none, pushed: 1 });
+  assert.deepEqual([(await b.sync.report()).space, [...s.db.keys()], [...s.spaces.get(own)!.keys()]], [own, ['theirs'], ['mine']]);
+  assert.deepEqual((await b.st.list()).map((x) => x.id), ['mine']);
+
+  const old = await browser(s.fetchFn); // set up before spaces
+  await old.sync.run();
+  const base = await old.state();
+  await old.sync.configure('https://s.example', 'tok'); // a new token, say
+  assert.deepEqual([(await old.sync.report()).space, await old.state()], ['default', base]);
+  await assert.rejects(old.sync.configure('https://s.example', 'tok', '../x'), /invalid space name/);
+});
+
+test('spaces: a switch never sends a delete, and deletes nothing here', async () => {
+  const s = fakeServer();
+  const b = await browser(s.fetchFn);
+  for (const id of ['x', 'y']) await b.st.write(id, code(id));
+  await b.sync.run();
+  await b.st.remove('y'); // not synced yet: against default's base this is a delete
+  s.spaces.set('work', new Map([['y', { ...R('work-y', 1), id: 'y' }]])); // the same rev as the base of default's y
+  await b.sync.configure('https://s.example', 'tok', 'work');
+  assert.deepEqual(await b.state(), undefined);
+  assert.deepEqual(await b.sync.run(), { ...none, pushed: 1, pulled: 1 });
+  assert.deepEqual([deletes(s), [...s.db.keys()], (await b.st.list()).map((x) => x.id)], [[], ['x', 'y'], ['x', 'y']]);
+  await b.sync.configure('https://s.example', 'tok', 'default'); // and back
+  await b.sync.run();
+  assert.deepEqual([deletes(s), (await b.st.read('x')).code], [[], code('x')]);
+});
+
+test('spaces: leave keeps the scripts here, and what is removed after it stays on the server', async () => {
+  const s = fakeServer();
+  const b = await browser(s.fetchFn);
+  await b.st.write('x', code('x'));
+  await b.sync.run();
+  const sent = s.puts.length;
+  await b.sync.leave();
+  assert.deepEqual([(await b.sync.report()).configured, await b.state(), (await b.st.list()).length], [false, undefined, 1]);
+  await b.st.remove('x');
+  await assert.rejects(b.sync.run(), /not configured/);
+  assert.deepEqual([s.puts.length, s.db.get('x')!.deleted], [sent, false]);
+  await b.sync.configure('https://s.example', 'tok', 'default'); // linked again: it comes back, no delete goes out
+  await b.sync.run();
+  assert.deepEqual([deletes(s), (await b.st.list()).map((x) => x.id)], [[], ['x']]);
+});
+
+test('spaces: a leave during a run is not undone by that run', async () => {
+  const s = fakeServer();
+  const b = await browser(s.fetchFn);
+  await b.st.write('x', code('x'));
+  let left: Promise<void> | undefined;
+  s.onFirstPut(() => void (left = b.sync.leave()));
+  await b.sync.run().catch(() => {});
+  await left;
+  assert.deepEqual([(await b.sync.report()).configured, await b.state()], [false, undefined]);
+});
+
+test('spaces: a server without them is refused, never read as empty; default still works there', async () => {
+  const s = fakeServer([{ ...R('v1', 1), id: 'a' }]);
+  const before = (async (u: string, i?: RequestInit) => (new URL(u).pathname.startsWith('/spaces') ? Response.json({ error: 'not found' }, { status: 404 }) : s.fetchFn(u, i))) as typeof fetch;
+  const b = await browser(before, false);
+  await assert.rejects(b.sync.configure('https://s.example', 'tok'), /no spaces \(HTTP 404\): redeploy/);
+  assert.equal((await b.sync.report()).configured, false);
+  assert.deepEqual(await b.sync.configure('https://s.example', 'tok', 'default'), []);
+  assert.equal((await b.sync.run()).pulled, 1);
+  await b.kv.set(CONFIG_KEY, { url: 'https://s.example', token: 'tok', space: 'work' }); // the server was rolled back
+  assert.match((await b.sync.run()).errors[0]!, /no spaces \(HTTP 404\)/);
+  assert.equal((await b.st.list()).length, 1);
 });
 
 // What scripts/sync-e2e.ts did against a real server with two host homes, now with two stores and a fake server.

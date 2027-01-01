@@ -67,7 +67,7 @@ The installer ends by listing the browser steps left. Then connect your browser:
 
 Ask your agent, for example: "on youtube.com hide the Shorts shelf". The skill loads in a new session of your agent, so restart it once after installing.
 
-The skill (`skills/doanything/SKILL.md`) goes to `~/.claude/skills` and `~/.agents/skills`, which Claude Code, Codex, Cursor and OpenCode read. Scripts live in the browser's extension, each browser its own. The extension's popup and manager page turn them on and off and edit them; `da ls`, `da cat <id>` and `da write <id> <file>` do the same from the terminal, and `da disable <id>` or `da rm <id>` undoes one. With several browsers connected, pass `--browser`.
+The skill (`skills/doanything/SKILL.md`) goes to `~/.claude/skills` and `~/.agents/skills`, which Claude Code, Codex, Cursor and OpenCode read. Scripts live in the extension, each browser profile its own. The extension's popup and manager page turn them on and off and edit them; `da ls`, `da cat <id>` and `da write <id> <file>` do the same from the terminal, and `da disable <id>` or `da rm <id>` undoes one. With several browsers connected, pass `--browser`.
 
 ## For agents
 
