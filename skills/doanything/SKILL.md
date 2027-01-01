@@ -24,7 +24,7 @@ Each browser profile is another person's or another account's world: its own log
 
 1. `da tabs` lists tabs (`id<TAB>url<TAB>title`). Find the site's tab. If it is not open, `da open <url>` opens a background tab (user's view is not disturbed; with several profiles connected it needs `--profile`); `da close <tab>` when done.
 2. Probe the live page with `da eval <tab> '<js>'`: `querySelectorAll`, `getComputedStyle`, `outerHTML` of small subtrees. Keep outputs small (slice, count, pick attributes). `<tab>` is a tab id, or a host or host+path (`youtube.com`, `github.com/foo`; whole host labels, query and fragment ignored) that must match exactly one tab. `da eval` runs in an isolated world (DOM shared, page JS globals not visible); add `--main` to read page globals or app state (`window.__NEXT_DATA__`, framework stores) and `__da.errors` of `@world main` scripts.
-3. Write the script: `da write <id> -` (heredoc on stdin) or a file. Editing an existing one: `da cat <id>` first. Check `da ls` for ids in use.
+3. Write the script: `da write <id> -` (heredoc on stdin) or a file. If it adds something to the page, follow "What you add looks like the site's own". Editing an existing one: `da cat <id>` first. Check `da ls` for ids in use.
 4. Verify with `da eval`: element gone / style applied, and `da eval <tab> 'globalThis.__da?.errors'` is empty.
 5. For `@run-at document-start` behavior, verify after `da eval <tab> 'location.reload()'` (wait a moment, then probe again).
 6. Report briefly: what changed and the script id (`da disable|rm <id>` undoes it).
@@ -35,6 +35,17 @@ Never use the site's public or official API (developer REST API, API keys, OAuth
 
 - Data: from what the frontend already has: the DOM, app state in memory (`da eval --main`: `__NEXT_DATA__`, Apollo/Relay/Redux stores, framework props), responses it already fetched (hook them as in the recipe below).
 - Actions: imitate the request or event the UI sends, not the click. Find it as in "Find out what happens", then send it the same way: same endpoint, cookies, headers and body, with changing values (versions, tokens, ids) read from the page at run time, never made up.
+
+## What you add looks like the site's own
+
+Everything a script puts on a page (button, menu item, panel, badge, dialog, message) looks and behaves as if the site had made it: nobody should be able to tell which part was added. This is the default, so do not ask about it; only when the user wants another look, follow that instead.
+
+- Before you write, find the site's nearest element of the same kind (for a button, the button it will stand next to) and read it: its `outerHTML` and `getComputedStyle` with `da eval` (font, size, weight, colors, border, radius, padding, height, gap, shadow, transition), and a `da shot` of the place.
+- Use what the site has, in this order: a clone of that element with a new label, icon and handler (drop its `id`, links, and the `data-*`/`aria-*` that tie it to the old action); the site's classes and CSS variables; only then values of your own, copied from what you measured. Take generated class names from the live element at run time, never write them into the script.
+- If the site has nothing of that kind, build it from its parts: the same font, colors, radius, spacing and icon style.
+- Put it where the site would, inside its own row, menu or toolbar. No box floating in a corner, no layout that jumps, and no look of your own (gradient, emoji, a script's name or logo).
+- It goes along with the site: hover, focus, pressed, disabled and loading states, light and dark theme, narrow widths, the keyboard. Labels are in the page's language, in its tone and letter case.
+- Before you report, compare it with its neighbours in a `da shot`, in the other theme too if the site has one, and fix what stands out.
 
 ## Browser first, repo last
 
