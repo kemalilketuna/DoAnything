@@ -93,3 +93,26 @@ test('an access token in the path is masked: in a URL, in a URL inside a param, 
   assert.equal(redactPairs(`loading ${u}`), 'loading /form/1/task/2/access-token/<redacted 17 chars>/outcome/1');
   assert.doesNotMatch(redactPairs('{"u":"\\/access-token\\/abc\\/x"}'), /abc/);
 });
+
+test('a secret param whose value holds a token path is masked whole', () => {
+  assert.equal(redactUrl('https://a/?token=/access-token/abc/rest&x=1'), 'https://a/?token=<redacted 22 chars>&x=1');
+  assert.doesNotMatch(redactUrl('https://a/?next=/access-token/abc/rest'), /abc/);
+  assert.equal(redactPairs('token=/access-token/abc/rest'), 'token=<redacted 22 chars>');
+  assert.equal(redactPairs('{"token":"/access-token/abc/rest"}'), '{"token":"<redacted 24 chars>"}');
+});
+
+test('redactPairs: secret fields of a multipart form, the last one cut off too', () => {
+  const part = (name: string, value: string) => `--B\r\nContent-Disposition: form-data; name="${name}"\r\nContent-Type: text/plain\r\n\r\n${value}`;
+  assert.equal(redactPairs([part('password', 'two\r\nlines'), part('note', 'hello'), part('token', 'abc')].join('\r\n')),
+    [part('password', '<redacted 10 chars>'), part('note', 'hello'), part('token', '<redacted 3 chars>')].join('\r\n'));
+});
+
+test('redactPairs: text made to be slow is not', () => {
+  const head = 'content-disposition: form-data; name="a"';
+  for (const s of [`${head}\r\n`.repeat(20_000), head.repeat(20_000), head + '\r\nx'.repeat(300_000), `${head}\r\n\r\nx`.repeat(20_000), 'content-disposition:' + '; '.repeat(400_000)]) {
+    const from = performance.now();
+    redactPairs(s);
+    const ms = performance.now() - from;
+    assert.ok(ms < 2000, `${ms} ms for ${JSON.stringify(s.slice(0, 60))}`);
+  }
+});

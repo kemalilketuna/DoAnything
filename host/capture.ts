@@ -4,7 +4,6 @@ import path from 'node:path';
 import type { CaptureEvent } from '../shared/capture.ts';
 import { CONSOLE_TEXT_MAX, redactText } from '../shared/consolelog.ts';
 import { errMsg } from '../shared/error.ts';
-import { TEXTY } from '../shared/netlog.ts';
 import { isSensitiveParam, mask, redactHeaders, redactPairs, redactUrl, type Headers } from '../shared/redact.ts';
 
 // `da capture`: the events of a tab on disk, as they come, so no ring buffer can lose them.
@@ -24,6 +23,10 @@ export type Manifest = {
 const DROP = new Set(['headersText', 'requestHeadersText', 'associatedCookies', 'blockedCookies', 'exemptedCookies', 'postDataEntries']);
 const text = (s: string) => (s.length > CONSOLE_TEXT_MAX ? redactPairs(s) : redactText(s)).replace(/\bBearer\s+[\w.~+/-]{16,}=*/gi, (m) => `Bearer ${mask(m.slice(7))}`);
 
+const MEDIA = /^(image|audio|video|font)\//i; // left as they are: a match in them would be chance
+// Any other base64 may be text, whatever its type says. latin1 keeps every byte, whatever the charset.
+const text64 = (b: string) => Buffer.from(text(Buffer.from(b, 'base64').toString('latin1')), 'latin1').toString('base64');
+
 // Protocol events with every secret masked as `da req` and `da console` do. Nothing unmasked reaches the disk; there is no --raw.
 export function redactEvent(v: unknown, key = ''): unknown {
   if (typeof v === 'string') return /url(fragment)?$/i.test(key) ? redactUrl(v) : text(v);
@@ -32,8 +35,8 @@ export function redactEvent(v: unknown, key = ''): unknown {
   if (/headers$/i.test(key)) return redactHeaders(v as Headers);
   const o = { ...(v as Record<string, unknown>) };
   if (typeof o.name === 'string' && isSensitiveParam(o.name) && 'value' in o) return { ...o, value: mask(String(o.value)) }; // a logged object's property
-  // latin1 keeps every byte, whatever the charset
-  if (o.base64Encoded === true && typeof o.body === 'string' && TEXTY.test(String(o.mimeType))) return { ...o, body: Buffer.from(text(Buffer.from(o.body, 'base64').toString('latin1')), 'latin1').toString('base64') };
+  if (o.base64Encoded === true && typeof o.body === 'string') return { ...o, body: MEDIA.test(String(o.mimeType)) ? o.body : text64(o.body) };
+  if (o.opcode === 2 && typeof o.payloadData === 'string') return { ...o, payloadData: text64(o.payloadData) }; // a binary WebSocket frame
   for (const [k, x] of Object.entries(o)) {
     if (DROP.has(k)) delete o[k];
     else o[k] = x && (typeof x === 'string' || typeof x === 'object') && isSensitiveParam(k) ? '<redacted>' : redactEvent(x, k);
