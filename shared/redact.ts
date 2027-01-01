@@ -38,17 +38,17 @@ const TOKEN_PATH = /(\/access[-_]?token\\?\/)([^/?#\s"'`<>\\]+)/gi;
 // Last of all masks: the blank in its own would end a value the others look for.
 const maskPath = (t: string) => t.replace(TOKEN_PATH, (_, at: string, v: string) => at + mask(v));
 // The headers of one field of a multipart form, with its name. Every run is bounded: a page writes this text, and must not be able
-// to keep the host busy with it.
-const PART = /content-disposition:[^\r\n]{0,200}?;[ \t]{0,4}name=(?:"([^"\r\n]{1,64})"|([^"\s;]{1,64}))[^\r\n]{0,1000}(?:\r?\n[^\r\n]{1,1000}){0,5}\r?\n\r?\n/gi;
+// to keep the host busy with it. No header line starts with `--`: that is a delimiter, and the next field's headers come after it.
+const PART = /content-disposition:[^\r\n]{0,200}?;[ \t]{0,4}name=(?:"([^"\r\n]{1,64})"|([^"\s;]{1,64}))[^\r\n]{0,1000}(?:\r?\n(?!--)[^\r\n]{1,1000}){0,5}\r?\n\r?\n/gi;
 // A secret field is masked up to the form's own delimiter, the `--` line before its headers: a value may have `--` lines too (a key
-// in PEM form). Without one, to the end.
+// in PEM form). Without one, or with one far over the 70 characters of the standard, to the end.
 function maskParts(t: string): string {
   let out = '', at = 0;
   for (const m of t.matchAll(PART)) {
     const from = m.index + m[0].length;
     if (m.index < at || !isSensitiveParam(m[1] ?? m[2]!)) continue;
     const line = `\n${t.slice(at, m.index)}`.lastIndexOf('\n--') + at; // where that line starts in `t`
-    const mark = line < at ? undefined : /^[^\r\n]*/.exec(t.slice(line, m.index))![0].trimEnd();
+    const mark = line < at ? undefined : /^[^\r\n]{2,400}(?![^\r\n])/.exec(t.slice(line, m.index))?.[0].trimEnd();
     const next = mark === undefined ? -1 : t.indexOf(`\n${mark}`, from - 1);
     const end = next < 0 ? t.length : Math.max(from, t[next - 1] === '\r' ? next - 1 : next);
     out += t.slice(at, from) + (end > from ? mask(t.slice(from, end)) : '');

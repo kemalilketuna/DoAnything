@@ -124,9 +124,21 @@ test('redactPairs: a secret field is found after an ordinary one, whatever the d
   assert.doesNotMatch(redactPairs('Content-Disposition: form-data; name="password"\r\n\r\nS3CR3T\r\n--B--'), /S3CR3T/); // the delimiter is cut off
 });
 
+test('redactPairs: a value that ends like the headers of a field does not hide the secret field after it', () => {
+  const head = (name: string) => `--B\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n`;
+  for (const name of ['password', 'note'])
+    for (const nl of ['\r\n', '\n']) {
+      const o = redactPairs(`${head(name)}abc\r\nContent-Disposition: form-data; name="x"\r\n${head('token')}S3CR3T\r\n${head('last')}hello\r\n--B--\r\n`.replaceAll('\r\n', nl));
+      assert.doesNotMatch(o, /S3CR3T/, name);
+      assert.match(o, /name="token"\s+<redacted 6 chars>\r?\n--B\r?\n[^]*hello\r?\n--B--/, name);
+    }
+  const long = `--${'x'.repeat(500)}\r\n`;
+  assert.doesNotMatch(redactPairs(`${long}${head('token').slice(5)}S3CR3T\r\n${long}`), /S3CR3T/);
+});
+
 test('redactPairs: text made to be slow is not', () => {
   const head = 'content-disposition: form-data; name="a"';
-  for (const s of [`${head}\r\n`.repeat(20_000), head.repeat(20_000), head + '\r\nx'.repeat(300_000), `${head}\r\n\r\nx`.repeat(20_000), `${head}\r\n\r\n` + '\r\n--x'.repeat(200_000), 'content-disposition:' + '; '.repeat(400_000), `--B\r\n${head}\r\n\r\nx\r\n`.repeat(20_000), `--B\r\n${head.replace('"a"', '"token"')}\r\n\r\nx\r\n`.repeat(20_000), `${head.replace('"a"', '"token"')}\r\n\r\n`.repeat(20_000)]) {
+  for (const s of [`${head}\r\n`.repeat(20_000), head.repeat(20_000), head + '\r\nx'.repeat(300_000), `${head}\r\n\r\nx`.repeat(20_000), `${head}\r\n\r\n` + '\r\n--x'.repeat(200_000), 'content-disposition:' + '; '.repeat(400_000), `--${'-'.repeat(100_000)}\r\n${head.replace('"a"', '"token"')}\r\n\r\n` + '\n-'.repeat(1000) + '-'.repeat(1_000_000), `--B\r\n${head}\r\n\r\nx\r\n`.repeat(20_000), `--B\r\n${head.replace('"a"', '"token"')}\r\n\r\nx\r\n`.repeat(20_000), `${head.replace('"a"', '"token"')}\r\n\r\n`.repeat(20_000)]) {
     const from = performance.now();
     redactPairs(s);
     const ms = performance.now() - from;
