@@ -78,7 +78,7 @@ test('no secret reaches the disk, wherever the protocol puts it', () => {
   assert.equal(o.args[1].preview.properties[1].value, '1');
   const body = (mimeType: string, s: string) => Buffer.from((redactEvent({ base64Encoded: true, mimeType, body: b64(s) }) as any).body, 'base64').toString('latin1');
   assert.equal(body('application/json', `{"access_token":"${S}","ad":"\xfe"}`), '{"access_token":"<redacted 8 chars>","ad":"\xfe"}');
-  for (const type of ['application/octet-stream', 'undefined']) assert.doesNotMatch(body(type, `{"token":"${S}"}`), /S3CR3T/, type);
+  for (const type of ['application/octet-stream', 'undefined', 'image/svg+xml', 'audio/mpegurl']) assert.doesNotMatch(body(type, `{"token":"${S}"}`), /S3CR3T/, type);
   const frame = redactEvent({ response: { opcode: 2, payloadData: b64(`\x00\xff{"token":"${S}"}`) } }) as any;
   assert.equal(Buffer.from(frame.response.payloadData, 'base64').toString('latin1'), '\x00\xff{"token":"<redacted 8 chars>"}');
   assert.equal(body('image/png', `\x89 key=${S}`), `\x89 key=${S}`); // a picture stays as it is

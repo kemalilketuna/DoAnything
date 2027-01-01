@@ -38,8 +38,9 @@ const TOKEN_PATH = /(\/access[-_]?token\\?\/)([^/?#\s"'`<>\\]+)/gi;
 // Last of all masks: the blank in its own would end a value the others look for.
 const maskPath = (t: string) => t.replace(TOKEN_PATH, (_, at: string, v: string) => at + mask(v));
 // A field of a multipart form: its name, the rest of its headers, a blank line, the value up to the next boundary (or the end, when cut).
+// A boundary is a `--` line with another part's headers or nothing after it: a key in PEM form has `--` lines of its own.
 // Every run before the value is bounded: a page writes this text, and must not be able to keep the host busy with it.
-const PART = /(content-disposition:[^\r\n]{0,200}?;[ \t]{0,4}name="([^"\r\n]{1,64})"[^\r\n]{0,1000}(?:\r?\n[^\r\n]{1,1000}){0,5}\r?\n\r?\n)([\s\S]*?)(?=\r?\n--|$)/gi;
+const PART = /(content-disposition:[^\r\n]{0,200}?;[ \t]{0,4}name="([^"\r\n]{1,64})"[^\r\n]{0,1000}(?:\r?\n[^\r\n]{1,1000}){0,5}\r?\n\r?\n)([\s\S]*?)(?=\r?\n--[^\r\n]{1,200}\r?\n(?:content-|$)|$)/gi;
 // Masks values of sensitive keys in JSON (`"k": "v"`), multipart and form/query/console (`k=v`) text, whole or truncated. `raw` leaves it as is.
 export function redactPairs(text: string, raw = false): string {
   if (raw || !text) return text;

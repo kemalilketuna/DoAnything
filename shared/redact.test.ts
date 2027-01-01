@@ -107,9 +107,15 @@ test('redactPairs: secret fields of a multipart form, the last one cut off too',
     [part('password', '<redacted 10 chars>'), part('note', 'hello'), part('token', '<redacted 3 chars>')].join('\r\n'));
 });
 
+test('redactPairs: a secret field with lines that look like a boundary (PEM keys) is masked to its real end', () => {
+  const pem = '-----BEGIN PRIVATE KEY-----\r\nAAA\r\n-----END PRIVATE KEY-----';
+  const o = redactPairs(`--B\r\nContent-Disposition: form-data; name="private_key"\r\n\r\n${pem}\r\n${pem}\r\n--B\r\nContent-Disposition: form-data; name="note"\r\n\r\nhello\r\n--B--\r\n`);
+  assert.equal(o, `--B\r\nContent-Disposition: form-data; name="private_key"\r\n\r\n<redacted ${pem.length * 2 + 2} chars>\r\n--B\r\nContent-Disposition: form-data; name="note"\r\n\r\nhello\r\n--B--\r\n`);
+});
+
 test('redactPairs: text made to be slow is not', () => {
   const head = 'content-disposition: form-data; name="a"';
-  for (const s of [`${head}\r\n`.repeat(20_000), head.repeat(20_000), head + '\r\nx'.repeat(300_000), `${head}\r\n\r\nx`.repeat(20_000), 'content-disposition:' + '; '.repeat(400_000)]) {
+  for (const s of [`${head}\r\n`.repeat(20_000), head.repeat(20_000), head + '\r\nx'.repeat(300_000), `${head}\r\n\r\nx`.repeat(20_000), `${head}\r\n\r\n` + '\r\n--x'.repeat(200_000), 'content-disposition:' + '; '.repeat(400_000)]) {
     const from = performance.now();
     redactPairs(s);
     const ms = performance.now() - from;

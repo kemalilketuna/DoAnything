@@ -23,7 +23,7 @@ export type Manifest = {
 const DROP = new Set(['headersText', 'requestHeadersText', 'associatedCookies', 'blockedCookies', 'exemptedCookies', 'postDataEntries']);
 const text = (s: string) => (s.length > CONSOLE_TEXT_MAX ? redactPairs(s) : redactText(s)).replace(/\bBearer\s+[\w.~+/-]{16,}=*/gi, (m) => `Bearer ${mask(m.slice(7))}`);
 
-const MEDIA = /^(image|audio|video|font)\//i; // left as they are: a match in them would be chance
+const MEDIA = /^(image|audio|video|font)\/(?!.*(svg|xml|text|json|mpegurl))/i; // left as they are: a match in them would be chance
 // Any other base64 may be text, whatever its type says. latin1 keeps every byte, whatever the charset.
 const text64 = (b: string) => Buffer.from(text(Buffer.from(b, 'base64').toString('latin1')), 'latin1').toString('base64');
 
